@@ -50,7 +50,7 @@
       buildNoDefaultFeatures = true;
       nativeBuildInputs = [pkgs.makeWrapper pkgs.pkg-config];
       # Linked at build time, through pkg-config.
-      buildInputs = [pkgs.fontconfig];
+      buildInputs = [pkgs.fontconfig pkgs.aws-lc pkgs.sqlite];
       # The HTTP client loads the system's CA certificates even for the
       # tests' local servers; the sandbox has none.
       nativeCheckInputs = [pkgs.cacert];
