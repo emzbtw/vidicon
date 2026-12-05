@@ -32,9 +32,15 @@ same shape for a feed), `src/import.rs`.
     more than one channel, and how many match only once `v` and `vs`
     are treated alike;
   - fixtures per day ahead, and typical programme length.
-- Fetched twice, 4 h apart (`--probe-fixtures-again <h>` or a pause,
-  whichever is simpler): how many fixtures were added, dropped or
-  retimed.
+- When the feed changes: the feed updates about every 4 h, but not at
+  fixed times. Record whether it sends `ETag`, `Last-Modified` and a
+  `<tv date>` attribute. Then poll it every 30 min for about 9 h with
+  conditional requests (a full GET when it sends no validators): at
+  which clock times it changed, the gaps between changes, how far
+  `Last-Modified` and `<tv date>` sit from the change seen, and how
+  many fixtures each change added, dropped or retimed. A `--poll`
+  option or a separate flag, whichever is simpler; it runs in the
+  background and prints one line per poll.
 - Run against the demo feed, then by the user against the M3U
   provider's playlist feed.
 - Findings in SPEC 6 (a fixtures note beside the EPG sources one),
@@ -44,6 +50,7 @@ same shape for a feed), `src/import.rs`.
 ## Acceptance
 
 - [ ] Run by the user against the M3U provider's feed; numbers recorded.
+- [ ] Ticket 02's schedule chosen from the polling numbers.
 - [ ] Every "Open" entry in the milestone settled, or carried into the
   hub tickets with the numbers behind it.
 - [ ] The hub's tickets written in `.scratch/sports-hub/`.

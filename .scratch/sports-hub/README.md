@@ -8,4 +8,4 @@ tickets are written once 01's numbers are in.
 | # | Ticket | Blocked by |
 |---|---|---|
 | 01 | Measure fixtures in the guide | none |
-| 02 | M3U playlist feeds every 4 h | none |
+| 02 | Fetch M3U playlist feeds when they update | 01 |

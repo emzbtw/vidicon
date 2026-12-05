@@ -66,11 +66,13 @@ matching: a guide programme already belongs to its channel.
 - **No live scores.** ESPN's API is unofficial and can change without
   notice; any other source is a new outside service with a key and a
   limit. Scores also spoil a match kept for catch-up or a recording.
-- **4 h playlist feeds (ticket 02):** the M3U provider's feed updates
-  every 4 h, so an M3U playlist's header feeds are due every 4 h,
-  fixed, instead of on `refresh_hours`. Conditional requests make a
-  check of an unchanged feed a 304. `refresh_hours` stays 12 or 6, so
-  Xtream providers and the playlist itself keep their pace.
+- **Playlist feeds on their own schedule (ticket 02):** the M3U
+  provider's feed updates about every 4 h, at no fixed times. An M3U
+  playlist's header feeds get fetched soon after they change, likely
+  timed from the feed's `Last-Modified`, with hourly conditional checks
+  as the fallback; ticket 01's polling picks between them.
+  `refresh_hours` stays 12 or 6, so Xtream providers and the playlist
+  itself keep their pace.
 
 ## Open, decided after ticket 01
 
