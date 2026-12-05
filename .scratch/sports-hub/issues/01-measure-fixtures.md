@@ -16,7 +16,7 @@ same shape for a feed), `src/import.rs`.
 
 ## Scope
 
-- `--probe-fixtures <url-or-path>`: streams an XMLTV feed (gzip, xz or
+- `--probe-fixtures [url-or-path]`: streams an XMLTV feed (gzip, xz or
   plain) and prints counts only, no URLs, hosts, team, competition or
   channel names:
   - programmes, and how many look like fixtures by title pattern:
@@ -41,8 +41,17 @@ same shape for a feed), `src/import.rs`.
   many fixtures each change added, dropped or retimed. A `--poll`
   option or a separate flag, whichever is simpler; it runs in the
   background and prints one line per poll.
+- No secrets in its input or output:
+  - With no argument, it reads the active M3U provider's header feeds
+    from the stored playlist and names them `feed 1`, `feed 2`, so
+    the URL (often holding the account's username and password) never
+    goes on the command line or into a transcript.
+  - `ETag` and `Last-Modified` reported as present or absent, never
+    their values.
+  - Every error goes through `xtream::redact`, so a failed fetch never
+    prints the URL with its credentials.
 - Run against the demo feed, then by the user against the M3U
-  provider's playlist feed.
+  provider's playlist feed, with no argument.
 - Findings in SPEC 6 (a fixtures note beside the EPG sources one),
   rounded, naming no host.
 - AGENTS.md devtools note for the flag.
@@ -50,6 +59,7 @@ same shape for a feed), `src/import.rs`.
 ## Acceptance
 
 - [ ] Run by the user against the M3U provider's feed; numbers recorded.
+- [ ] A test that a failed fetch's message holds no URL credentials.
 - [ ] Ticket 02's schedule chosen from the polling numbers.
 - [ ] Every "Open" entry in the milestone settled, or carried into the
   hub tickets with the numbers behind it.
