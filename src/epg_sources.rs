@@ -13,6 +13,7 @@ use crate::import::{
     ChunkReader, EPG_KEEP_AHEAD, EPG_KEEP_PAST, FeedChannel, Item, Writer, days_from_civil,
     parse_xmltv_items, unix_now, unpacked,
 };
+use crate::refresh::{FEED_CHECK, FEED_MAX_AGE};
 use crate::store::{self, NewProgramme, SourceFetch, name_norm};
 use crate::xtream::{self, Chunk};
 use reqwest::StatusCode;
@@ -35,6 +36,9 @@ pub struct Planned {
     pub turn: bool,
     /// Marked for a whole fetch by a mapping (EPG sources ticket 05).
     pub reimport: bool,
+    /// One of an M3U playlist's guide feeds, due on [`FEED_CHECK`] or
+    /// [`FEED_MAX_AGE`] rather than `every_hours`.
+    pub feed: bool,
 }
 
 /// How far a source's fetch has got, for its refresh panel row (EPG
@@ -92,20 +96,43 @@ enum Plan {
 /// Requests a scheduled fetch leaves under `max_per_day`, kept for `r`.
 const RESERVE: usize = 2;
 
+/// The least gap between scheduled fetches of URL `source`, last fetched
+/// as `f`, in seconds: its `every_hours`, or for a playlist's guide `feed`
+/// (sports hub ticket 02) [`FEED_CHECK`] when its last answer gave a
+/// validator, so an unchanged feed costs a 304, else [`FEED_MAX_AGE`].
+fn interval(source: &EpgSource, feed: bool, f: &SourceFetch) -> i64 {
+    if !feed {
+        source.every()
+    } else if f.etag.is_some() || f.last_modified.is_some() {
+        FEED_CHECK
+    } else {
+        FEED_MAX_AGE
+    }
+}
+
 /// Whether source `source`, last fetched as `f`, is fetched at `now`. A
-/// URL is due once `every_hours` have passed since its last request, a
+/// URL is due once [`interval`] has passed since its last request, a
 /// path when its modification time `mtime` is not the one last read; a new
 /// one, one marked for a re-import, one whose backoff has ended, or any
 /// with `force` (`r`) at once.
 /// Then a backoff holds it, and so does `max_per_day` over the last 24 h,
 /// less [`RESERVE`] unless `force`.
-fn plan(source: &EpgSource, f: &SourceFetch, mtime: Option<i64>, force: bool, now: i64) -> Plan {
+fn plan(
+    source: &EpgSource,
+    feed: bool,
+    f: &SourceFetch,
+    mtime: Option<i64>,
+    force: bool,
+    now: i64,
+) -> Plan {
     let due = force
         || f.new
         || f.reimport
         || f.retry_at.is_some()
         || match source.url {
-            Some(_) => f.fetched.is_none_or(|t| now - t >= source.every()),
+            Some(_) => f
+                .fetched
+                .is_none_or(|t| now - t >= interval(source, feed, f)),
             None => mtime != f.mtime,
         };
     if !due {
@@ -149,19 +176,11 @@ pub fn feeds(conn: &Connection, provider: &Provider) -> Vec<EpgSource> {
 
 /// Stores the provider's sources in their order, its own guide first unless
 /// an entry places it, its playlist's feeds after it, and returns the
-/// enabled external ones in order. The feeds stand in for the provider's
-/// guide, so they are due on its age, `max_age` (`refresh_hours`), not
-/// every 12 h.
-pub fn sync(
-    conn: &mut Connection,
-    provider: &Provider,
-    max_age: i64,
-    now: i64,
-) -> Result<Vec<Planned>, String> {
-    let mut feeds = feeds(conn, provider);
-    for feed in &mut feeds {
-        feed.every_hours = u32::try_from(max_age / 3600).ok();
-    }
+/// enabled external ones in order. The feeds are due on [`interval`]'s
+/// schedule for them, not `every_hours` nor `refresh_hours`.
+pub fn sync(conn: &mut Connection, provider: &Provider, now: i64) -> Result<Vec<Planned>, String> {
+    let feeds = feeds(conn, provider);
+    let feed_idents: Vec<String> = feeds.iter().map(EpgSource::ident).collect();
     let sources = feed_order(provider, &feeds);
     let idents: Vec<String> = sources.iter().map(EpgSource::ident).collect();
     let entries: Vec<store::SourceEntry> = sources
@@ -182,13 +201,15 @@ pub fn sync(
             let f = store::source_fetch(conn, id, now)
                 .map_err(|e| format!("reading guide sources: {e}"))?;
             let mtime = source.path.as_deref().and_then(file_mtime);
-            let plan = plan(&source, &f, mtime, false, now);
+            let feed = feed_idents.contains(&source.ident());
+            let plan = plan(&source, feed, &f, mtime, false, now);
             Ok(Planned {
                 id,
                 source,
                 due: plan == Plan::Fetch,
                 turn: plan != Plan::Wait,
                 reimport: f.reimport,
+                feed,
             })
         })
         .collect()
@@ -210,7 +231,7 @@ pub async fn import(
     let result = {
         let conn = writer.lock().unwrap_or_else(|e| e.into_inner());
         store::source_fetch(&conn, id, now).and_then(|f| {
-            let plan = plan(source, &f, mtime, force, now);
+            let plan = plan(source, planned.feed, &f, mtime, force, now);
             if plan == Plan::Fetch && source.url.is_some() {
                 store::source_requested(&conn, id, now)?;
             }
@@ -229,7 +250,15 @@ pub async fn import(
     let shift = source.shift_minutes * 60;
     let provider_id = provider_id.to_owned();
     let result = match (&source.url, &source.path) {
-        (Some(url), _) => fetch(writer, &provider_id, id, url, &f, shift, now, meter).await,
+        (Some(url), _) => {
+            log::debug!(
+                "guide source {}: asking, If-None-Match {}, If-Modified-Since {}",
+                source.label(),
+                f.etag.is_some(),
+                f.last_modified.is_some()
+            );
+            fetch(writer, &provider_id, id, url, &f, shift, now, meter).await
+        }
         (None, Some(path)) => {
             let (job_writer, path) = (writer.clone(), path.clone());
             let read = tokio::task::spawn_blocking(move || {
@@ -757,7 +786,7 @@ mod tests {
 
     /// Syncs `epg` and imports source A from [`feed`]; returns its id.
     fn with_source(conn: &mut Connection, epg: Vec<EpgSource>) -> i64 {
-        let planned = sync(conn, &provider(epg), 12 * H, NOW).unwrap();
+        let planned = sync(conn, &provider(epg), NOW).unwrap();
         let a = planned[0].id;
         let shift = planned[0].source.shift_minutes * 60;
         write_source(conn, "p", a, feed().as_bytes(), shift, NOW).unwrap();
@@ -798,10 +827,7 @@ mod tests {
             url("https://epg.example.net/a.xml?token=2"),
             provider_guide(true),
         ];
-        assert_eq!(
-            sync(&mut conn, &provider(epg), 12 * H, NOW).unwrap()[0].id,
-            a
-        );
+        assert_eq!(sync(&mut conn, &provider(epg), NOW).unwrap()[0].id, a);
         assert_eq!(
             guides(&conn),
             [gid("h1"), gid("kestrel.ext"), None, gid("jun")]
@@ -851,7 +877,7 @@ mod tests {
         // names already is that entry's.
         let header = format!("{url_a},{url_b},https://epg.example.net/c.xml?t=2");
         let p = m3u(&mut conn, vec![c.clone(), provider_guide(true)], &header);
-        let planned = sync(&mut conn, &p, 12 * H, NOW).unwrap();
+        let planned = sync(&mut conn, &p, NOW).unwrap();
         let idents: Vec<String> = planned.iter().map(|s| s.source.ident()).collect();
         assert_eq!(
             idents,
@@ -881,7 +907,7 @@ mod tests {
             ["P", "a.xml", "a.xml 2", "m.example"]
         );
         let p = m3u(&mut conn, vec![provider_guide(true), c], &header);
-        let planned = sync(&mut conn, &p, 12 * H, NOW).unwrap();
+        let planned = sync(&mut conn, &p, NOW).unwrap();
         let (a, b, c) = (planned[0].id, planned[1].id, planned[2].id);
         assert!(planned.iter().all(|s| s.due), "new, so due at once");
 
@@ -913,7 +939,7 @@ mod tests {
 
         // The guide's entry off turns its feeds off, their data kept.
         let p = m3u(&mut conn, vec![provider_guide(false)], &header);
-        let planned = sync(&mut conn, &p, 12 * H, NOW).unwrap();
+        let planned = sync(&mut conn, &p, NOW).unwrap();
         assert!(
             planned
                 .iter()
@@ -922,7 +948,7 @@ mod tests {
         assert_eq!(m3u_guides(&conn), [None, None, None]);
         // A feed gone from the header goes, and B takes over.
         let p = m3u(&mut conn, vec![provider_guide(true)], url_b);
-        let planned = sync(&mut conn, &p, 12 * H, NOW).unwrap();
+        let planned = sync(&mut conn, &p, NOW).unwrap();
         assert_eq!(planned.iter().map(|s| s.id).collect::<Vec<_>>(), [b]);
         assert_eq!(
             m3u_guides(&conn),
@@ -930,8 +956,11 @@ mod tests {
         );
     }
 
+    /// A playlist's feed is checked every 30 min while it has a validator,
+    /// every 4 h without (sports hub ticket 02); a source in the file keeps
+    /// its own 12 h. `refresh_hours` does not reach [`sync`].
     #[test]
-    fn playlist_feeds_follow_refresh_hours() {
+    fn playlist_feeds_check_on_their_validators() {
         let (_dir, mut conn) = db();
         let own = url("https://epg.example.net/c.xml");
         let p = m3u(
@@ -939,19 +968,33 @@ mod tests {
             vec![provider_guide(true), own],
             "https://g.example/a.xml",
         );
-        for s in sync(&mut conn, &p, 6 * H, NOW).unwrap() {
-            write_source(&mut conn, "p", s.id, doc(&[], &[]).as_bytes(), 0, NOW).unwrap();
-            store::source_requested(&conn, s.id, NOW).unwrap();
+        let ids: Vec<i64> = sync(&mut conn, &p, NOW)
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        for &id in &ids {
+            write_source(&mut conn, "p", id, doc(&[], &[]).as_bytes(), 0, NOW).unwrap();
+            store::source_requested(&conn, id, NOW).unwrap();
         }
-        let mut due = |at| -> Vec<bool> {
-            let planned = sync(&mut conn, &p, 6 * H, at).unwrap();
+        let mut due = |etag: Option<&str>, modified: Option<&str>, at| -> Vec<bool> {
+            store::source_current(&conn, ids[0], etag, modified).unwrap();
+            let planned = sync(&mut conn, &p, at).unwrap();
+            assert_eq!(
+                planned.iter().map(|s| s.feed).collect::<Vec<_>>(),
+                [true, false]
+            );
             planned.iter().map(|s| s.due).collect()
         };
-        // The feed is due on the provider's age; the file's source keeps
-        // its own 12 h.
-        assert_eq!(due(NOW + 6 * H - 1), [false, false]);
-        assert_eq!(due(NOW + 6 * H), [true, false]);
-        assert_eq!(due(NOW + 12 * H), [true, true]);
+        let lm = Some("Mon, 07 Dec 2026 10:00:00 GMT");
+        for (etag, modified) in [(Some("\"v1\""), None), (None, lm)] {
+            assert_eq!(due(etag, modified, NOW + 20 * 60), [false, false]);
+            assert_eq!(due(etag, modified, NOW + 30 * 60), [true, false]);
+        }
+        assert_eq!(due(None, None, NOW + 30 * 60), [false, false]);
+        assert_eq!(due(None, None, NOW + 3 * H), [false, false]);
+        assert_eq!(due(None, None, NOW + 4 * H), [true, false]);
+        assert_eq!(due(Some("\"v1\""), None, NOW + 12 * H), [true, true]);
     }
 
     /// One feed, 2k channels by 3 days of half hours (288k programmes),
@@ -978,7 +1021,6 @@ mod tests {
         let source = sync(
             &mut conn,
             &provider(vec![url("https://e.example/f.xml")]),
-            12 * H,
             NOW,
         )
         .unwrap()[0]
@@ -1132,7 +1174,7 @@ mod tests {
         std::fs::write(&feed_file, feed()).unwrap();
         let mut a = url("");
         (a.url, a.path) = (None, Some(feed_file.clone()));
-        let planned = sync(&mut conn, &provider(vec![a]), 12 * H, NOW).unwrap();
+        let planned = sync(&mut conn, &provider(vec![a]), NOW).unwrap();
         let writer: Writer = std::sync::Arc::new(std::sync::Mutex::new(conn));
         // The real clock: the fixture's programmes are long past.
         assert_eq!(
@@ -1167,7 +1209,7 @@ mod tests {
         let mut off = url("https://epg.example.net/a.xml");
         off.enabled = false;
         assert!(
-            sync(&mut conn, &provider(vec![off]), 12 * H, NOW)
+            sync(&mut conn, &provider(vec![off]), NOW)
                 .unwrap()
                 .is_empty()
         );
@@ -1177,13 +1219,12 @@ mod tests {
         sync(
             &mut conn,
             &provider(vec![url("https://epg.example.net/a.xml")]),
-            12 * H,
             NOW,
         )
         .unwrap();
         assert_eq!(guides(&conn)[3], Some(store::source_guide_id(a, "jun")));
         // Gone from the file: its data goes.
-        sync(&mut conn, &provider(vec![]), 12 * H, NOW).unwrap();
+        sync(&mut conn, &provider(vec![]), NOW).unwrap();
         assert_eq!(count(&conn, "SELECT count(*) FROM programme"), 1);
         assert_eq!(count(&conn, "SELECT count(*) FROM source_channel"), 0);
         assert_eq!(count(&conn, "SELECT count(*) FROM source_match"), 0);
@@ -1215,7 +1256,7 @@ mod tests {
             enabled: false,
             ..a
         };
-        sync(&mut conn, &provider(vec![off]), 12 * H, NOW).unwrap();
+        sync(&mut conn, &provider(vec![off]), NOW).unwrap();
         assert_eq!(store::only_provider_guide(&conn, "p").unwrap(), 1);
     }
 
@@ -1283,16 +1324,16 @@ mod tests {
         // Off, the pin is skipped and kept; on again, it is back.
         let mut off = source.clone();
         off.enabled = false;
-        sync(&mut conn, &provider(vec![off]), 12 * H, NOW).unwrap();
+        sync(&mut conn, &provider(vec![off]), NOW).unwrap();
         assert_eq!(guides(&conn)[0].as_deref(), Some("h1"));
         assert_eq!(count(&conn, "SELECT count(*) FROM source_pin"), 1);
-        sync(&mut conn, &provider(vec![source.clone()]), 12 * H, NOW).unwrap();
+        sync(&mut conn, &provider(vec![source.clone()]), NOW).unwrap();
         assert_eq!(guides(&conn)[0].as_deref(), Some(g.as_str()));
 
         // Pinned to the provider's guide below A, with a shift: a copy of
         // the provider's programmes, made again by its import.
         let order = vec![source.clone(), provider_guide(true)];
-        sync(&mut conn, &provider(order.clone()), 12 * H, NOW).unwrap();
+        sync(&mut conn, &provider(order.clone()), NOW).unwrap();
         store::set_pin(&mut conn, "p", 1, Some((own, -30))).unwrap();
         let g = guides(&conn)[0].clone().unwrap();
         assert_eq!(start_now(&conn, &g), Some(NOW - H / 2 - 1800));
@@ -1309,7 +1350,7 @@ mod tests {
 
         // A pin to a source removed goes with it.
         store::set_pin(&mut conn, "p", 2, Some((a, 5))).unwrap();
-        sync(&mut conn, &provider(vec![]), 12 * H, NOW).unwrap();
+        sync(&mut conn, &provider(vec![]), NOW).unwrap();
         assert_eq!(count(&conn, "SELECT count(*) FROM source_pin"), 0);
     }
 
@@ -1327,7 +1368,7 @@ mod tests {
         assert_eq!(guides(&conn)[2], None);
         assert!(fetch(&conn).reimport);
         assert_eq!(fetch(&conn).etag, None);
-        let planned = sync(&mut conn, &provider(vec![source.clone()]), 12 * H, NOW).unwrap();
+        let planned = sync(&mut conn, &provider(vec![source.clone()]), NOW).unwrap();
         assert!(planned[0].due && planned[0].reimport);
         let sources = store::channel_sources(&conn, "p", 3).unwrap();
         assert_eq!(sources[1].mapped.as_deref(), Some("summit.b"));
@@ -1361,7 +1402,7 @@ mod tests {
 
         // Removed, its mappings stay for a source with the same identity;
         // forgotten, they go.
-        sync(&mut conn, &provider(vec![]), 12 * H, NOW).unwrap();
+        sync(&mut conn, &provider(vec![]), NOW).unwrap();
         assert_eq!(count(&conn, "SELECT count(*) FROM source_mapping"), 1);
         let renewed = url("https://epg.example.net/a.xml?token=2");
         let b = with_source(&mut conn, vec![renewed]);
@@ -1482,11 +1523,14 @@ mod tests {
         let mut a = url("https://epg.example.net/a.xml");
         a.every_hours = Some(2);
         a.max_per_day = Some(5);
-        assert_eq!(plan(&a, &fetched(&[]), None, false, NOW), Plan::Fetch);
+        assert_eq!(
+            plan(&a, false, &fetched(&[]), None, false, NOW),
+            Plan::Fetch
+        );
         // An hour since the last: waits, unless `r`.
         let f = fetched(&[NOW - H]);
-        assert_eq!(plan(&a, &f, None, false, NOW), Plan::Wait);
-        assert_eq!(plan(&a, &f, None, true, NOW), Plan::Fetch);
+        assert_eq!(plan(&a, false, &f, None, false, NOW), Plan::Wait);
+        assert_eq!(plan(&a, false, &f, None, true, NOW), Plan::Fetch);
         // Three in 24 h: scheduled fetches stop 2 short of 5, until the
         // oldest is a day old; `r` may use the 2.
         let three = fetched(&[NOW - 23 * H, NOW - 10 * H, NOW - 3 * H]);
@@ -1497,8 +1541,11 @@ mod tests {
                 next,
             })
         };
-        assert_eq!(plan(&a, &three, None, false, NOW), at_cap(3, NOW + H));
-        assert_eq!(plan(&a, &three, None, true, NOW), Plan::Fetch);
+        assert_eq!(
+            plan(&a, false, &three, None, false, NOW),
+            at_cap(3, NOW + H)
+        );
+        assert_eq!(plan(&a, false, &three, None, true, NOW), Plan::Fetch);
         // Five: `r` skips too.
         let five = fetched(&[
             NOW - 23 * H,
@@ -1507,14 +1554,14 @@ mod tests {
             NOW - 3 * H,
             NOW - H,
         ]);
-        assert_eq!(plan(&a, &five, None, true, NOW), at_cap(5, NOW + H));
+        assert_eq!(plan(&a, false, &five, None, true, NOW), at_cap(5, NOW + H));
         assert_eq!(
-            plan(&a, &five, None, false, NOW + H),
+            plan(&a, false, &five, None, false, NOW + H),
             at_cap(5, NOW + 14 * H)
         );
         // No cap: the interval alone.
         a.max_per_day = None;
-        assert_eq!(plan(&a, &five, None, false, NOW + H), Plan::Fetch);
+        assert_eq!(plan(&a, false, &five, None, false, NOW + H), Plan::Fetch);
     }
 
     #[test]
@@ -1525,10 +1572,10 @@ mod tests {
             mtime: Some(5),
             ..SourceFetch::default()
         };
-        assert_eq!(plan(&p, &f, Some(5), false, NOW), Plan::Wait);
-        assert_eq!(plan(&p, &f, Some(6), false, NOW), Plan::Fetch);
-        assert_eq!(plan(&p, &f, None, false, NOW), Plan::Fetch, "gone");
-        assert_eq!(plan(&p, &f, Some(5), true, NOW), Plan::Fetch);
+        assert_eq!(plan(&p, false, &f, Some(5), false, NOW), Plan::Wait);
+        assert_eq!(plan(&p, false, &f, Some(6), false, NOW), Plan::Fetch);
+        assert_eq!(plan(&p, false, &f, None, false, NOW), Plan::Fetch, "gone");
+        assert_eq!(plan(&p, false, &f, Some(5), true, NOW), Plan::Fetch);
     }
 
     #[test]
@@ -1570,7 +1617,7 @@ mod tests {
         let (dir, mut conn) = db();
         let mut a = url(&format!("{}/guide.xml?token=tok-9x", fake.url()));
         a.max_per_day = Some(4);
-        let planned = sync(&mut conn, &provider(vec![a.clone()]), 12 * H, now).unwrap();
+        let planned = sync(&mut conn, &provider(vec![a.clone()]), now).unwrap();
         assert!(planned[0].due, "new");
         let writer: Writer = Arc::new(Mutex::new(conn));
         let meter = Meter::default();
@@ -1584,7 +1631,7 @@ mod tests {
         drop(writer);
 
         let mut conn = store::open(&dir.path().join("v.db")).unwrap();
-        let planned = sync(&mut conn, &provider(vec![a.clone()]), 12 * H, now).unwrap();
+        let planned = sync(&mut conn, &provider(vec![a.clone()]), now).unwrap();
         assert!(!planned[0].due);
         let writer: Writer = Arc::new(Mutex::new(conn));
         assert_eq!(
@@ -1592,7 +1639,7 @@ mod tests {
             Some(Outcome::Unchanged)
         );
         a.shift_minutes = 30;
-        let planned = sync(&mut writer.lock().unwrap(), &provider(vec![a]), 12 * H, now).unwrap();
+        let planned = sync(&mut writer.lock().unwrap(), &provider(vec![a]), now).unwrap();
         assert_eq!(
             import(&writer, "p", &planned[0], true, &Meter::default()).await,
             Some(Outcome::Fetched(1))
@@ -1624,7 +1671,7 @@ mod tests {
         let (_dir, mut conn) = db();
         let now = unix_now();
         let p = provider(vec![url(&format!("{}/guide.xml", fake.url()))]);
-        let planned = sync(&mut conn, &p, 12 * H, now).unwrap();
+        let planned = sync(&mut conn, &p, now).unwrap();
         let writer: Writer = Arc::new(Mutex::new(conn));
         let Some(Outcome::Backoff { retry_at }) =
             import(&writer, "p", &planned[0], false, &Meter::default()).await
@@ -1638,7 +1685,7 @@ mod tests {
             Some(Outcome::Backoff { retry_at })
         );
         assert_eq!(fake.targets().len(), 1);
-        let due = |at| sync(&mut writer.lock().unwrap(), &p, 12 * H, at).unwrap()[0].due;
+        let due = |at| sync(&mut writer.lock().unwrap(), &p, at).unwrap()[0].due;
         assert!(!due(now));
         // Then due at once, not in 12 h.
         assert!(due(retry_at));

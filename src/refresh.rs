@@ -17,6 +17,14 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 /// each, so once a day rather than with the channels (SPEC 7.2).
 const VOD_MAX_AGE: i64 = 24 * 3600;
 
+/// How often an M3U playlist's guide feed is due, in seconds, while its
+/// last answer gave an `ETag` or `Last-Modified`: an unchanged feed then
+/// costs a 304 (sports hub ticket 02, SPEC 7.2).
+pub const FEED_CHECK: i64 = 30 * 60;
+/// How often a playlist's guide feed without a validator is due, in
+/// seconds: each check downloads the whole feed.
+pub const FEED_MAX_AGE: i64 = 4 * 3600;
+
 /// Account details for the status bar and the dashboard (SPEC 6.3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccountInfo {
@@ -413,7 +421,7 @@ impl Refresher {
     /// provider, so sources edited in the file since are the ones used.
     fn sync_sources(&self, now: i64) -> Result<Vec<Planned>, String> {
         let mut conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        epg_sources::sync(&mut conn, &self.client.provider(), self.max_age, now)
+        epg_sources::sync(&mut conn, &self.client.provider(), now)
     }
 
     /// The account check (SPEC 6.3), once per refresh: sends what it found
@@ -1401,6 +1409,103 @@ mod tests {
             )
             .unwrap();
         assert_eq!(guided, 1);
+    }
+
+    /// With data fresh, a playlist feed past [`FEED_CHECK`] is asked alone,
+    /// with its `ETag`, whatever `refresh_hours`; a 304 keeps its programmes
+    /// (sports hub ticket 02).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_due_feed_is_asked_alone_with_its_etag() {
+        let now = import::unix_now();
+        let feed = format!(
+            r#"<tv><channel id="h"><display-name>Harbour One</display-name></channel><programme start="{}" stop="{}" channel="h"><title>News</title></programme></tv>"#,
+            fake_xtream::xmltv_stamp(now - HOUR, 0),
+            fake_xtream::xmltv_stamp(now + HOUR, 0)
+        );
+        let heads: Arc<Mutex<Vec<String>>> = Arc::default();
+        let playlist = Arc::new(Mutex::new(String::new()));
+        let (seen, serve) = (heads.clone(), playlist.clone());
+        let fake = FakeXtream::start_head(move |head| {
+            let head = head.to_ascii_lowercase();
+            seen.lock().unwrap().push(head.clone());
+            let reply = |status, body: &str| fake_xtream::Reply {
+                status,
+                body: body.as_bytes().to_vec(),
+                delay: Duration::ZERO,
+            };
+            if !head.contains(" /g.xml") {
+                (reply(200, &serve.lock().unwrap()), String::new())
+            } else if head.contains("if-none-match: \"v1\"") {
+                (reply(304, ""), String::new())
+            } else {
+                (reply(200, &feed), "ETag: \"v1\"\r\n".into())
+            }
+        })
+        .await;
+        *playlist.lock().unwrap() = M3U.replace(
+            "#EXTM3U",
+            &format!("#EXTM3U x-tvg-url=\"{}/g.xml\"", fake.url()),
+        );
+        let programmes = |setup: &Setup| -> i64 {
+            let conn = setup.writer.lock().unwrap();
+            conn.query_row("SELECT count(*) FROM programme", [], |r| r.get(0))
+                .unwrap()
+        };
+        for hours in [12, 6] {
+            let setup = setup();
+            let (mut r, mut rx) = m3u_refresher(&setup, format!("{}/tv.m3u", fake.url()));
+            r.max_age = hours * HOUR;
+            r.once(false, false).await.unwrap();
+            assert_eq!(programmes(&setup), 1);
+            let asked = fake.targets().len();
+            // Asked 20 min ago: not due.
+            let ago = |mins: i64| {
+                setup
+                    .writer
+                    .lock()
+                    .unwrap()
+                    .execute(
+                        "UPDATE epg_source SET fetched = ?1",
+                        [import::unix_now() - mins * 60],
+                    )
+                    .unwrap();
+            };
+            ago(20);
+            assert_eq!(r.once(false, false).await, Ok(false));
+            assert_eq!(fake.targets().len(), asked);
+            // 30 min: the feed alone, conditionally.
+            ago(30);
+            drain(&mut rx);
+            r.once(false, false).await.unwrap();
+            assert_eq!(fake.targets()[asked..], ["/g.xml"]);
+            assert!(
+                heads
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .contains("if-none-match: \"v1\"")
+            );
+            let (stages, _) = stages_sent(&mut rx);
+            assert_eq!(
+                stages,
+                [
+                    (Stage::Epg, StageState::Done(0)),
+                    (
+                        Stage::Source {
+                            label: "g.xml".into(),
+                            reimport: false
+                        },
+                        StageState::Unchanged
+                    ),
+                ]
+            );
+            assert_eq!(programmes(&setup), 1);
+            // The 304 keeps the ETag: the next check is 30 min on.
+            ago(29);
+            assert_eq!(r.once(false, false).await, Ok(false));
+            assert_eq!(fake.targets().len(), asked + 1);
+        }
     }
 
     /// A rejected playlist keeps the channels; `run` shows the reason on

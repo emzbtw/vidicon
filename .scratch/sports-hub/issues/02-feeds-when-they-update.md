@@ -62,10 +62,10 @@ each change rewrote thousands of fixtures.
 
 ## Acceptance
 
-- [ ] The checks above pass; `cargo test` and
+- [x] The checks above pass; `cargo test` and
   `cargo clippy` clean.
 - [ ] Confirmed by the user on the real provider.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 ## Out of scope
 
