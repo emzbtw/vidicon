@@ -124,6 +124,14 @@ only: entries, line endings, quoting, attributes, groups, duplicates,
 option lines, URL shapes and header guide feeds. A URL is fetched again
 5 min later to count which identity scheme loses fewer channels (M3U
 ticket 01). It needs no credentials.
+`--probe-fixtures [url-or-path] [--poll]` streams an XMLTV feed and
+prints counts only of fixture-like programmes: title patterns, the same
+in sub-titles and descriptions, title shapes, categories, duplicates
+across channels, rows per day and lengths. With no source it reads the
+active M3U provider's header feeds from the database as `feed 1`,
+`feed 2`, so no URL lands on the command line. `--poll` then fetches
+each every 30 min for 9 h, conditionally, one line per poll (sports hub
+ticket 01).
 
 `VIDICON_FPS=1` scrolls one row per frame (after any `--keys`) and prints
 frame stats every second; `VIDICON_FPS=time` in the guide grid moves the

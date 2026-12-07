@@ -90,6 +90,13 @@ that sends it back with a 304 (EPG sources ticket 03);
 `/epg/other.xml.xz` is the second feed again, xz-compressed and on time,
 for the playlist below (M3U ticket 05).
 
+`/epg/fixtures.xml` is an invented feed of fixtures on the sport
+channels' guide ids (sports hub ticket 01), in the title shapes
+`--probe-fixtures` counts, some with `<category>`, about one in five
+with a second match only in a `<sub-title>`, and a third of them on two channels as `v` on one
+and `vs` on the other. It sends `Last-Modified` and answers a matching
+`If-Modified-Since` with a 304. No playlist or provider names it.
+
 ```toml
 [[provider.epg]]
 url = "http://127.0.0.1:47811/epg/match.xml?token=demo"

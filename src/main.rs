@@ -28,7 +28,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: vidicon [--credentials <path>]";
 #[cfg(feature = "devtools")]
-const DEV_USAGE: &str = " [--screenshot <path>] [--keys <sequence>] [--play] [--probe-archive <stream_id>] [--probe-tables <id,...>] [--probe-vod] [--probe-alternates] [--probe-pause <stream_id>] [--probe-blackout <stream_id>] [--probe-epg <url-or-path>] [--probe-m3u <url-or-path>]";
+const DEV_USAGE: &str = " [--screenshot <path>] [--keys <sequence>] [--play] [--probe-archive <stream_id>] [--probe-tables <id,...>] [--probe-vod] [--probe-alternates] [--probe-pause <stream_id>] [--probe-blackout <stream_id>] [--probe-epg <url-or-path>] [--probe-m3u <url-or-path>] [--probe-fixtures [url-or-path] [--poll]]";
 #[cfg(not(feature = "devtools"))]
 const DEV_USAGE: &str = "";
 
@@ -60,10 +60,12 @@ fn run() -> Result<(), String> {
         mut blackout,
         mut epg,
         mut m3u,
+        mut fixtures,
+        mut poll,
     ) = (
-        None, None, false, None, None, false, false, None, None, None, None,
+        None, None, false, None, None, false, false, None, None, None, None, None, false,
     );
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
     while let Some(arg) = args.next() {
         let mut value = || {
             args.next()
@@ -138,6 +140,23 @@ fn run() -> Result<(), String> {
                         .to_owned(),
                 );
             }
+            #[cfg(feature = "devtools")]
+            Some("--probe-fixtures") => {
+                // The source is optional: the active M3U provider's feeds
+                // when absent.
+                let source = args.next_if(|a| !a.to_string_lossy().starts_with("--"));
+                fixtures = Some(
+                    source
+                        .map(|s| {
+                            s.into_string().map_err(|s| {
+                                format!("--probe-fixtures needs a URL or path, not {s:?}")
+                            })
+                        })
+                        .transpose()?,
+                );
+            }
+            #[cfg(feature = "devtools")]
+            Some("--poll") => poll = true,
             Some("-h" | "--help") => {
                 println!("{USAGE}{DEV_USAGE}");
                 return Ok(());
@@ -199,6 +218,16 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "devtools")]
     if let Some(source) = m3u {
         return rt.block_on(probe::m3u(source));
+    }
+    #[cfg(feature = "devtools")]
+    if poll && fixtures.is_none() {
+        return Err(format!(
+            "--poll goes with --probe-fixtures\n{USAGE}{DEV_USAGE}"
+        ));
+    }
+    #[cfg(feature = "devtools")]
+    if let Some(source) = fixtures {
+        return rt.block_on(probe::fixtures(source, poll));
     }
     #[cfg(feature = "devtools")]
     if alternates {

@@ -518,6 +518,40 @@ FAIL = os.environ.get("DEMO_FAIL", "").partition(":")
 START = time.monotonic()
 
 EXTERNAL = external_feeds()
+
+# An invented guide feed of fixtures (sports hub ticket 01), on the sport
+# channels' guide ids, in the shapes `--probe-fixtures` counts: `v`, `vs`,
+# `vs.` and `@`, a competition prefix, a kick-off time and a `(Live)` tag
+# in the title, one match only in its sub-title, `<category>` on some, and
+# the same match on two channels as `v` on one and `vs` on the other. Its
+# own generator, so the other feeds stay as they were.
+def fixtures_feed():
+    gen = random.Random(41)
+    fmt = lambda t: time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(t))
+    ids = [s["epg_channel_id"] for s in streams if s["epg_channel_id"]
+           and "SPORT" in categories[int(s["category_id"]) - 1]["category_name"]]
+    teams = ["Harbour", "Summit", "Redwood", "Bluefin", "Cascade", "Willow", "Quarry",
+             "Lodestar", "Pinnacle", "Vantage", "Halcyon", "Mariner"]
+    shapes = ["Coast League: {a} v {b}", "{a} vs {b}", "Northern Cup | {a} vs. {b} 19:45",
+              "{a} @ {b}", "{a} v {b} (Live)"]
+    out = [f'<?xml version="1.0" encoding="UTF-8"?><tv date="{time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(now))}">']
+    t = now - now % 1800 - 3 * 3600
+    while t < now + 3 * 86400:
+        a, b = gen.sample(teams, 2)
+        title = gen.choice(shapes).format(a=a, b=b)
+        cat = "<category>Sport</category><category>Football</category>" if gen.random() < 0.5 else ""
+        chans = gen.sample(ids, 2 if gen.random() < 0.3 else 1)
+        for i, cid in enumerate(chans):
+            shown = title.replace(" v ", " vs ") if i else title
+            out.append(f'<programme start="{fmt(t)}" stop="{fmt(t + 6300)}" channel="{cid}"><title>{escape(shown)}</title>{cat}</programme>')
+        if gen.random() < 0.2:
+            out.append(f'<programme start="{fmt(t)}" stop="{fmt(t + 7200)}" channel="{gen.choice(ids)}"><title>Matchday Live</title><sub-title>{a} v {b}</sub-title><category>Sport</category></programme>')
+        t += gen.choice([2, 3, 4, 6]) * 1800
+    out.append("</tv>")
+    return "\n".join(out).encode()
+
+FIXTURES = fixtures_feed()
+FIXTURES_MODIFIED = time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(now))
 PLAYLIST = playlist()
 
 class H(BaseHTTPRequestHandler):
@@ -570,6 +604,18 @@ class H(BaseHTTPRequestHandler):
             self.send_header("ETag", etag)
             self.end_headers()
             self.wfile.write(body)
+            return
+        if u.path == "/epg/fixtures.xml":
+            if self.headers.get("If-Modified-Since") == FIXTURES_MODIFIED:
+                self.send_response(304)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/xml")
+            self.send_header("Content-Length", str(len(FIXTURES)))
+            self.send_header("Last-Modified", FIXTURES_MODIFIED)
+            self.end_headers()
+            self.wfile.write(FIXTURES)
             return
         if u.path == "/playlist.m3u":
             if FAIL[0] == "playlist":
