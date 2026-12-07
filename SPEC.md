@@ -947,6 +947,38 @@ those with the provider's guide). A debug build.
   1.1 s from gzip (9.3 MB): unpacking xz takes about 0.5 s of it
   (`docs/perf/v1.md`). A background import, so it stays.
 
+**Fixtures in the guide, verified 2026-12-05 (sports hub ticket 01)**
+with `vidicon --probe-fixtures --poll` (devtools), which prints counts
+only. The M3U provider's one header feed, about 606k programmes, read
+in about 14 s by a debug build, then polled every 30 min for 9 h.
+
+- **Titles:** about 67k programmes (11 %) have a fixture-like title.
+  By pattern, each counted alone: ` vs ` about 28k, ` vs. ` 26k, ` @ `
+  16k, ` v ` 5k. About 1.9k titles match only by ` @ ` before a digit,
+  a time (`@ 19:45`), not a venue. About 81 % of fixture titles have a
+  prefix before `:` or `|` (the competition), 85 % a clock time, 45 %
+  a trailing bracketed tag, under 2 % the word `live`.
+- **Elsewhere:** sub-titles are on about 1.8k programmes, and only 13
+  fixtures show there and not in the title. Descriptions add about 3.8k,
+  mostly ` @ ` and ` vs. ` in running text. `<category>` is on about 400
+  programmes with 8 values, sport-like on about 230 fixtures. So titles
+  are the source, and neither sub-titles nor categories are kept.
+- **Duplicates:** about 63k rows by normalised title and start. About
+  2.2k air on 2+ channels; treating `v` and `vs` alike adds 2. 25 rows
+  air on 10+ channels, one on about 200.
+- **When:** about 16k rows had ended (the feed keeps past days), 2.3k
+  were live, 26k started within 24 h and 12k in the 24 h after, then
+  under 2k a day. So the hub's window (live and 48 h) is about 40k rows.
+  Every fixture programme is exactly 2 h (10th to 90th percentile);
+  all programmes, median 90 min.
+- **Updates:** the feed sends an `ETag`, no `Last-Modified` and no
+  `<tv date>`, and answers a conditional request with a 304. It changed
+  twice in 9 h, seen between 18:08 and 18:38 UTC and between 21:38 and
+  22:08, about 3.5 h apart. Each change added about 2.5k to 3.4k
+  fixtures and dropped 2k to 5k before they ended, with at most 11
+  retimed: titles hold the time, so a moved fixture reads as dropped
+  and added. A fixture's title is not stable across updates.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.

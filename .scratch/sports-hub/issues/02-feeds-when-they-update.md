@@ -1,6 +1,6 @@
 # 02: Fetch M3U playlist feeds when they update
 
-Status: open. Blocked by: 01.
+Status: open. Blocked by: 01 (done).
 
 ## Goal
 
@@ -21,15 +21,18 @@ makes the guide due, so a 4 h feed does not wait for the provider's
 
 ## Scope
 
-The schedule is chosen from ticket 01's polling numbers. Proposed:
+Chosen from ticket 01's polling (SPEC 6.1, "Fixtures in the guide"):
+the feed sends an `ETag` and answers a conditional request with a 304,
+but sends no `Last-Modified` and no `<tv date>`, so there is no feed
+time to schedule from. It changed twice in 9 h, about 3.5 h apart, and
+each change rewrote thousands of fixtures.
 
-- **From the feed's own time:** when the feed sends `Last-Modified`
-  (or a `<tv date>` that matched the changes), its next fetch is that
-  time plus the gap 01 measured plus a margin; a fetch that finds it
-  unchanged tries again in 30 min.
-- **Fallback:** without a usable time, check hourly with conditional
-  requests. Without validators either, every 4 h from the last fetch,
-  since each check downloads the whole feed.
+- **With a validator** (`ETag` or `Last-Modified` stored from the last
+  answer): due every 30 min, fetched conditionally. An unchanged feed
+  costs a 304, and a change is picked up within 30 min, about 15 on
+  average. The refresh check runs every 10 to 15 min, so 30 min fits.
+- **Without one:** due every 4 h from the last fetch, since each check
+  downloads the whole feed.
 - Only an M3U playlist's header feeds. Unchanged: `refresh_hours` (12
   or 6), the playlist itself and its channels, the provider's own
   guide, external sources (their `every_hours`), Xtream providers.
@@ -39,26 +42,23 @@ The schedule is chosen from ticket 01's polling numbers. Proposed:
 
 ## Tests
 
-Final cases follow the chosen schedule; at least:
-
 - `epg_sources`: `playlist_feeds_follow_refresh_hours` replaced. With
-  `refresh_hours` 12 and 6, a feed whose `Last-Modified` was 3 h ago
-  is not due, and is due once its expected next change plus the margin
-  has passed; an unchanged answer makes it due again 30 min later; a
-  feed without validators falls back as above; an external source
-  beside it keeps its own interval.
+  `refresh_hours` 12 and 6: a feed with a stored `ETag` fetched 20 min
+  ago is not due, and is due at 30 min; the same with only
+  `Last-Modified`; a feed without validators is not due at 3 h and is
+  due at 4 h; an external source beside it keeps its own interval.
 - `refresh`: an M3U provider with `refresh_hours` 12 and data fresh:
   one check pass with the feed due fetches the feed and not the
   playlist; a 304 leaves its programmes as they were.
-- End to end against `tools/demo/` (a playlist with a header feed whose
-  server sends `Last-Modified`): move the stored times back in the demo
-  database and run with `RUST_LOG=vidicon=debug`. The log shows the
-  feed requested with its validators when due, the playlist not; with
-  the file unchanged, a 304 and a retry 30 min on.
+- End to end against `tools/demo/` (its playlist's header feeds send an
+  `ETag`): move the stored fetch times back in the demo database and
+  run with `RUST_LOG=vidicon=debug`. The log shows the feed requested
+  with its validator when due, the playlist not; with the feed
+  unchanged, a 304 and the next check 30 min on.
 - The user, on the real M3U provider: with the app left running across
-  two of the feed's updates, the log shows each picked up within the
-  expected lag, and the guide shows the new fixtures. Counts and times
-  only in anything recorded.
+  two of the feed's updates, the log shows each picked up within about
+  30 min, and the guide shows the new fixtures. Counts and times only
+  in anything recorded.
 
 ## Acceptance
 

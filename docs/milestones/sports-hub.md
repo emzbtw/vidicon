@@ -1,8 +1,8 @@
 # Milestone: sports hub
 
 Planned 2026-12-05, after the idea was parked on 2026-10-24. Tickets in
-`.scratch/sports-hub/`. Only 01 and 02 are written; the hub's own
-tickets follow 01's numbers.
+`.scratch/sports-hub/`. The hub's own tickets, 03 on, were written from
+01's numbers (SPEC 6.1, "Fixtures in the guide").
 
 ## Why
 
@@ -67,25 +67,38 @@ matching: a guide programme already belongs to its channel.
   notice; any other source is a new outside service with a key and a
   limit. Scores also spoil a match kept for catch-up or a recording.
 - **Playlist feeds on their own schedule (ticket 02):** the M3U
-  provider's feed updates about every 4 h, at no fixed times. An M3U
-  playlist's header feeds get fetched soon after they change, likely
-  timed from the feed's `Last-Modified`, with hourly conditional checks
-  as the fallback; ticket 01's polling picks between them.
-  `refresh_hours` stays 12 or 6, so Xtream providers and the playlist
-  itself keep their pace.
+  provider's feed updates about every 4 h, at no fixed times (two
+  changes seen in 9 h, about 3.5 h apart). It sends an `ETag` and no
+  `Last-Modified` or `<tv date>`, so there is no feed time to schedule
+  from: an M3U playlist's header feeds with a validator are checked
+  every 30 min with conditional requests, a 304 when unchanged, and
+  every 4 h without one. `refresh_hours` stays 12 or 6, so Xtream
+  providers and the playlist itself keep their pace.
+- **Detecting a fixture (ticket 01):** by title alone, with ` v `,
+  ` vs `, ` vs. ` and ` @ `. A title that matches only by ` @ ` before a
+  digit is a time (`@ 19:45`), not a fixture. `<category>` is on about
+  400 of 606k programmes, so no schema change keeps it.
+- **Sub-titles (ticket 01):** not stored: only 13 fixtures showed there
+  and not in the title.
+- **Grouping by sport (ticket 01):** not in this milestone. Categories
+  are too rare, and the title prefix (on about 81 % of fixtures) names
+  the competition, not the sport; it is the row's competition.
 
-## Open, decided after ticket 01
+## Carried into the hub tickets
 
-- **Detecting a fixture:** title pattern only, or the XMLTV
-  `<category>` tag as well. The import drops `<category>` today, so
-  keeping it means a schema change.
-- **Sub-titles:** stored only if fixtures show up in `<sub-title>` that
-  titles miss (ynoTV #89). The import drops them today.
-- **Grouping by sport:** only if tags or title prefixes are reliable.
-- **Event channels** as a second source: only if the guide misses
-  matches.
-- **How the import marks fixtures:** a flag on `programme` or a small
-  table, shaped by the title formats found.
+- **Event channels** as a second source (ticket 07): every fixture
+  programme is exactly 2 h and one title airs on about 200 channels,
+  which looks like placeholder entries on event channels already. Check
+  against the stored channels whether the guide misses matches.
+- **How the import marks fixtures** (ticket 03): about 67k of 606k
+  programmes (11 %), so a flag with a partial index and a small table
+  are both cheap; 03 picks one.
+- **Titles are not stable** across feed updates (ticket 01): they hold
+  the time, so an update drops and adds thousands. The hub keys
+  nothing on a title across refreshes.
+- **About 40k rows** fall in the window (live and 48 h) on the M3U
+  provider, so the list pages like the channel list (ADR 0003) and the
+  filter matters.
 
 ## Later
 

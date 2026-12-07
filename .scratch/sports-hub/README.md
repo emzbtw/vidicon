@@ -3,9 +3,15 @@
 The milestone in `docs/milestones/sports-hub.md`. One file per ticket
 in `issues/`. Work any ticket whose blockers are closed; set `Status: done`
 in the file when its acceptance boxes are all ticked. The hub's own
-tickets are written once 01's numbers are in.
+tickets, 03 on, follow 01's numbers.
 
 | # | Ticket | Blocked by |
 |---|---|---|
 | 01 | Measure fixtures in the guide | none |
 | 02 | Fetch M3U playlist feeds when they update | 01 |
+| 03 | Mark fixtures on import | 01 |
+| 04 | The sports hub screen | 03 |
+| 05 | Other channels, record and catch-up in the hub | 04 |
+| 06 | Filter the hub | 04 |
+| 07 | Check event channels against the hub | 04 |
+| 08 | Screenshot, docs and milestone review | 05, 06, 07 |

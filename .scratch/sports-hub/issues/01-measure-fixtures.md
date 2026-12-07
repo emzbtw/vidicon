@@ -1,6 +1,6 @@
 # 01: Measure fixtures in the guide
 
-Status: open. Blocked by: none.
+Status: done. Blocked by: none.
 
 ## Goal
 
@@ -58,16 +58,23 @@ same shape for a feed), `src/import.rs`.
 
 ## Acceptance
 
-- [ ] Run by the user against the M3U provider's feed; numbers recorded.
-- [ ] A test that a failed fetch's message holds no URL credentials.
-- [ ] Ticket 02's schedule chosen from the polling numbers.
-- [ ] Every "Open" entry in the milestone settled, or carried into the
+- [x] Run by the user against the M3U provider's feed; numbers recorded.
+- [x] A test that a failed fetch's message holds no URL credentials.
+- [x] Ticket 02's schedule chosen from the polling numbers.
+- [x] Every "Open" entry in the milestone settled, or carried into the
   hub tickets with the numbers behind it.
-- [ ] The hub's tickets written in `.scratch/sports-hub/`.
-- [ ] `code-review` of the ticket's diff; findings fixed.
-- [ ] Focused `security-audit` (guidance mode) of the diff, as it
+- [x] The hub's tickets written in `.scratch/sports-hub/`.
+- [x] `code-review` of the ticket's diff; findings fixed.
+- [x] Focused `security-audit` (guidance mode) of the diff, as it
   fetches a URL; findings fixed.
 
 ## Out of scope
 
 Storing anything.
+
+## Outcome
+
+Numbers in SPEC 6.1, "Fixtures in the guide". Ticket 02 checks the
+feed every 30 min on its `ETag`. Detection, sub-titles and grouping are
+settled in the milestone; event channels and the storage are carried
+into tickets 07 and 03. Hub tickets 03 to 08 written.
