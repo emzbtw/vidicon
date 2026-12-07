@@ -1,6 +1,6 @@
 # 02: Fetch M3U playlist feeds when they update
 
-Status: open. Blocked by: 01 (done).
+Status: done. Blocked by: 01 (done).
 
 ## Goal
 
@@ -64,10 +64,21 @@ each change rewrote thousands of fixtures.
 
 - [x] The checks above pass; `cargo test` and
   `cargo clippy` clean.
-- [ ] Confirmed by the user on the real provider.
+- [x] Confirmed by the user on the real provider.
 - [x] `code-review` of the ticket's diff; findings fixed.
 
 ## Out of scope
 
 A setting for the schedule, one per provider, and changing
 `refresh_hours`.
+
+## Outcome
+
+Run by the user on the real M3U provider, 2026-12-07, about 12.5 h:
+26 conditional checks, each 30 min after the last, all with
+`If-None-Match`. 23 answered 304. The feed changed twice in that time,
+8 h apart, and each change was fetched at the first check after it
+(about 290k, 390k and 365k programmes kept, the first at start). A
+change landed within 30 min, as planned; the gap between changes was
+longer than the 3.5 h ticket 01 saw, which only matters for a feed
+without a validator (4 h).
