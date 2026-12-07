@@ -379,7 +379,8 @@ episode    (provider_id, series_id INTEGER, season INTEGER, episode_num INTEGER,
             stream_id INTEGER, title, extension, length INTEGER, sort INTEGER,
             PK (provider_id, series_id, stream_id))
 programme  (provider_id, epg_channel_id, start INTEGER, stop INTEGER, title, description,
-            archive INTEGER NULL, PK (provider_id, epg_channel_id, start))
+            archive INTEGER NULL, fixture NULL, competition NULL,
+            PK (provider_id, epg_channel_id, start))
 favourite  (provider_id, kind, stream_id INTEGER, name_norm, group_id INTEGER NULL,
             position INTEGER, name, PK (provider_id, kind, stream_id))
 app_state  (key TEXT PK, value)   -- not provider data, e.g. last_provider
@@ -426,6 +427,25 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
 ```
 
 `epg_source` also has `reimport INTEGER` (EPG sources ticket 05, below).
+
+- **Fixtures** (sports hub ticket 03, 6.1): a programme whose title names
+  a match has `fixture`, its title lowercased with spaces collapsed and
+  ` vs ` and ` vs. ` as ` v `, and `competition`, the title's prefix
+  before its first `:` or `|` when that comes before the pattern (a `:`
+  between digits is a clock time, not one); both
+  NULL otherwise. The import sets them as it writes each programme (7.1).
+  Columns, not a table of their own: eight statements delete or copy
+  programmes (a source's import, pins' shifted copies, the past set
+  aside), and a column goes along with each, where a table would need
+  each one repeated. A partial index, `programme_fixture (provider_id,
+  start, fixture, stop) WHERE fixture IS NOT NULL`, holds only fixtures,
+  so the hub reads its window in start order without a sort, never
+  scanning the guide. A row is one `(start, fixture)` across the channels
+  whose `guide_id` holds it, so each source's order and pins apply;
+  `channel_by_guide (provider_id, guide_id) WHERE guide_id IS NOT NULL`
+  finds them (without it a page took 337 ms). The index costs the import
+  SQLite's fast `INSERT OR REPLACE` path: about 8 to 10 % of an import in
+  all, accepted on 2026-12-07 (`docs/perf/sports-hub.md`).
 
 - **Guide sources** (EPG sources ticket 02, 4.1): `epg_source` is each
   provider's order, `ident` empty for its own `xmltv.php`, the others'
@@ -1149,6 +1169,11 @@ build.
   times of the programme on its `guide_id` with its title starting nearest
   its old start, if one starts within 3 hours of it; its padding moves with
   it. Further off is more likely another showing, so no match leaves it.
+- **Fixtures** (sports hub ticket 03, 5): every programme written, from
+  any guide source, a catch-up table or a pin's copy, has its title
+  checked for ` v `, ` vs `, ` vs. ` and ` @ ` (not ` @ ` before a digit),
+  in any case and spacing, and is marked when it has one. Migration 32
+  marks the programmes stored before it.
 - **Guide sources** (EPG sources ticket 02, 4.1): each enabled source is
   streamed, gunzipped or unpacked from xz when its first bytes say so
   (M3U ticket 05; a pure-Rust decoder, so packages gain no library), with

@@ -5,6 +5,7 @@ mod download;
 mod epg_sources;
 #[cfg(test)]
 mod fake_xtream;
+mod fixture;
 mod import;
 mod info;
 mod logos;

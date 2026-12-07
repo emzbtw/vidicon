@@ -37,6 +37,14 @@ storage. `ui/app.slint`, `src/ui.rs`.
   its guide (the shapes `/epg/fixtures.xml` has), so the hub shows rows
   there; its README says so.
 - Keys panel (`?`), SPEC 8.2 and 8.3, `CONTEXT.md` if a term changes.
+- **From 03:** `store::fixtures` and `FixtureRow` are a first read,
+  written to measure the budget, and can change: they group by
+  `(start, fixture)`, show `min(title)`, `max(stop)` and any one row's
+  competition, and page after `(start, fixture)`. Remove their
+  `expect(dead_code)` once called. The key keeps the competition and
+  its separator, so `League: A v B` and `League | A v B`, or the same
+  match without the prefix, are separate rows; check on the real
+  provider whether that splits rows that should be one.
 
 ## Tests
 

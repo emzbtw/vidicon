@@ -1790,6 +1790,9 @@ mod tests {
     /// with times in +01:00.
     struct Xmltv {
         channels: usize,
+        /// Every ninth programme a fixture (about 11 %, SPEC 6.1), each on
+        /// two channels: [`Self::with_fixtures`].
+        fixtures: bool,
         next: usize,
         buf: Vec<u8>,
         pos: usize,
@@ -1805,6 +1808,7 @@ mod tests {
         fn new(channels: usize) -> Self {
             Self {
                 channels,
+                fixtures: false,
                 next: 0,
                 buf: br#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE tv SYSTEM "xmltv.dtd">
@@ -1812,6 +1816,13 @@ mod tests {
 "#
                 .to_vec(),
                 pos: 0,
+            }
+        }
+
+        fn with_fixtures(self) -> Self {
+            Self {
+                fixtures: true,
+                ..self
             }
         }
 
@@ -1842,8 +1853,13 @@ mod tests {
                 } else if i < channels + programmes {
                     let (c, k) = ((i - channels) % channels, (i - channels) / channels);
                     let start = slot_start(k);
+                    let title = if self.fixtures && k % 9 == 0 {
+                        format!("League {}: Team {} v Team {k} (HD)", c / 2 % 40, c / 2)
+                    } else {
+                        format!("Show {c}/{k} &amp; friends")
+                    };
                     format!(
-                        "<programme start=\"{}\" stop=\"{}\" channel=\"ch{c}.uk\"><title lang=\"en\">Show {c}/{k} &amp; friends</title><desc lang=\"en\">Episode {k}.</desc><category>News</category></programme>\n",
+                        "<programme start=\"{}\" stop=\"{}\" channel=\"ch{c}.uk\"><title lang=\"en\">{title}</title><desc lang=\"en\">Episode {k}.</desc><category>News</category></programme>\n",
                         xmltv_stamp(start, 60),
                         xmltv_stamp(start + 3600, 60),
                     )
@@ -2160,6 +2176,194 @@ mod tests {
         }
         drop(tx);
         assert_eq!(epg_import(&mut conn, ChunkReader::new(rx)), Ok(expected));
+    }
+
+    /// Fixtures (sports hub ticket 03): marked as they are written, one
+    /// row across channels, and a changed feed's import drops the gone
+    /// ones and marks the new ones.
+    #[test]
+    fn epg_import_marks_fixtures() {
+        let (_dir, mut conn) = db();
+        import(
+            &mut conn,
+            archive_channels(&[(1, "a", 0), (2, "b", 0)]).as_bytes(),
+        )
+        .unwrap();
+        let feed = |progs: &[(&str, i64, &str)]| {
+            let progs: String = progs
+                .iter()
+                .map(|(ch, at, title)| {
+                    let start = NOW + at * 3600;
+                    format!(
+                        r#"<programme start="{}" stop="{}" channel="{ch}"><title>{title}</title></programme>"#,
+                        xmltv_stamp(start, 0),
+                        xmltv_stamp(start + 7200, 0),
+                    )
+                })
+                .collect();
+            format!("<tv>{progs}</tv>")
+        };
+        let marked = |conn: &Connection| -> Vec<(String, i64, String, Option<String>)> {
+            conn.prepare(
+                "SELECT epg_channel_id, start, fixture, competition FROM programme
+                 WHERE fixture IS NOT NULL ORDER BY start, epg_channel_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let body = feed(&[
+            ("a", 1, "Coastal League: Northwind v Juniper"),
+            ("b", 1, "Coastal League | NORTHWIND vs.  Juniper"),
+            ("a", 3, "Evening News"),
+            ("b", 3, "Harbour Town @ Juniper"),
+            ("b", 5, "Cup Highlights @ 19:45"),
+        ]);
+        epg_import(&mut conn, body.as_bytes()).unwrap();
+        let key = "coastal league: northwind v juniper".to_string();
+        let league = Some("Coastal League".to_string());
+        let at = |h: i64| NOW + h * 3600;
+        assert_eq!(
+            marked(&conn),
+            [
+                ("a".into(), at(1), key.clone(), league.clone()),
+                (
+                    "b".into(),
+                    at(1),
+                    "coastal league | northwind v juniper".into(),
+                    league.clone()
+                ),
+                ("b".into(), at(3), "harbour town @ juniper".into(), None),
+            ]
+        );
+
+        // The two channels show one fixture when their titles fold alike.
+        let body = feed(&[
+            ("a", 1, "Coastal League: Northwind v Juniper"),
+            ("b", 1, "Coastal League:  northwind VS Juniper"),
+            ("b", 3, "Evening News"),
+            ("a", 7, "Juniper v Harbour Town"),
+        ]);
+        epg_import(&mut conn, body.as_bytes()).unwrap();
+        assert_eq!(
+            marked(&conn),
+            [
+                ("a".into(), at(1), key.clone(), league.clone()),
+                ("b".into(), at(1), key.clone(), league.clone()),
+                ("a".into(), at(7), "juniper v harbour town".into(), None),
+            ]
+        );
+        let rows = store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 10).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.start, r.key.as_str(), r.channels))
+                .collect::<Vec<_>>(),
+            [
+                (at(1), key.as_str(), 2),
+                (at(7), "juniper v harbour town", 1)
+            ]
+        );
+        assert!(
+            rows[0].title.starts_with("Coastal League:"),
+            "{}",
+            rows[0].title
+        );
+        assert_eq!(rows[0].competition, league);
+    }
+
+    /// Channels `ch0.uk` .. for the fixture benchmarks, each with a guide.
+    fn bench_channels(conn: &mut Connection, n: usize) {
+        let ids: Vec<String> = (0..n).map(|i| format!("ch{i}.uk")).collect();
+        let list: Vec<(i64, &str, i64)> =
+            (0..).zip(&ids).map(|(i, id)| (i, id.as_str(), 0)).collect();
+        import(conn, archive_channels(&list).as_bytes()).unwrap();
+    }
+
+    const BENCH_CHANNELS: usize = 15_000;
+
+    /// Sports hub ticket 03, for `docs/perf/sports-hub.md`: a guide of
+    /// 15k channels (about 1.1M programmes kept, 11 % fixtures) from the
+    /// body to the commit, three times, and the detection alone:
+    /// `cargo test --release fixture_import_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn fixture_import_time() {
+        let (_dir, mut conn) = db();
+        bench_channels(&mut conn, BENCH_CHANNELS);
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let n = epg_import(&mut conn, Xmltv::new(BENCH_CHANNELS).with_fixtures()).unwrap();
+            eprintln!("{n} programmes in {} ms", t.elapsed().as_millis());
+        }
+        let titles: Vec<String> = conn
+            .prepare("SELECT title FROM programme")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let t = std::time::Instant::now();
+        let found = titles
+            .iter()
+            .filter(|t| crate::fixture::detect(t).is_some())
+            .count();
+        eprintln!(
+            "detect: {found} fixtures in {} titles, {} ms",
+            titles.len(),
+            t.elapsed().as_millis()
+        );
+    }
+
+    /// Sports hub ticket 03: the hub's window (live and 48 h) read by pages
+    /// of 100 from the import above, about 40k rows:
+    /// `cargo test --release fixture_read_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn fixture_read_time() {
+        let (_dir, mut conn) = db();
+        bench_channels(&mut conn, BENCH_CHANNELS);
+        epg_import(&mut conn, Xmltv::new(BENCH_CHANNELS).with_fixtures()).unwrap();
+        let until = NOW + 48 * 3600;
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", store::FIXTURES))
+            .unwrap()
+            .query_map(rusqlite::params!["p", 0, 1, 0, "", 100], |r| r.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        eprintln!("plan: {plan:?}");
+        for _ in 0..3 {
+            let (mut rows, mut pages, mut slowest) = (0, Vec::new(), 0.0f64);
+            let mut after: Option<(i64, String)> = None;
+            let t = std::time::Instant::now();
+            loop {
+                let p = std::time::Instant::now();
+                let page = store::fixtures(
+                    &conn,
+                    "p",
+                    NOW,
+                    until,
+                    after.as_ref().map(|(s, k)| (*s, k.as_str())),
+                    100,
+                )
+                .unwrap();
+                let ms = p.elapsed().as_secs_f64() * 1000.0;
+                slowest = slowest.max(ms);
+                pages.push(ms);
+                let Some(last) = page.last() else { break };
+                after = Some((last.start, last.key.clone()));
+                rows += page.len();
+            }
+            pages.sort_by(f64::total_cmp);
+            eprintln!(
+                "{rows} rows in {} pages, {} ms in all; page median {:.2} ms, max {slowest:.2} ms",
+                pages.len(),
+                t.elapsed().as_millis(),
+                pages[pages.len() / 2],
+            );
+        }
     }
 
     #[test]

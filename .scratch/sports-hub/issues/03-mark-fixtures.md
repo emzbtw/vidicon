@@ -1,6 +1,6 @@
 # 03: Mark fixtures on import
 
-Status: open. Blocked by: 01 (done).
+Status: done. Blocked by: 01 (done).
 
 ## Goal
 
@@ -50,10 +50,12 @@ used.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Budget measured and recorded in `docs/perf/sports-hub.md`.
-- [ ] `code-review` of the ticket's diff; findings fixed.
-- [ ] Focused `security-audit` (guidance mode) of the diff, as it
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Budget measured and recorded in `docs/perf/sports-hub.md`.
+  The import adds 7.6 to 10 %, over the proposed 5 %; the user
+  accepted under 10 % on 2026-12-07. A page reads in about 0.8 ms.
+- [x] `code-review` of the ticket's diff; findings fixed.
+- [x] Focused `security-audit` (guidance mode) of the diff, as it
   parses titles from untrusted feeds; findings fixed.
 
 ## Out of scope

@@ -426,6 +426,18 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE provider ADD COLUMN playlist_guides TEXT;
      UPDATE provider SET playlist_mtime = NULL, last_channels_refresh = NULL
          WHERE id IN (SELECT provider_id FROM channel WHERE url IS NOT NULL);",
+    // 32: fixtures (sports hub ticket 03): a programme whose title names a
+    // match has its [`crate::fixture::Fixture`] key and competition, NULL
+    // otherwise. Columns, not a table of their own, so every statement
+    // that copies or deletes programmes takes them along. The partial
+    // indexes hold only fixtures (about 11 % of programmes) and the
+    // channels with a guide, for the hub's read. [`migrate`] marks the
+    // rows there.
+    "ALTER TABLE programme ADD COLUMN fixture TEXT;
+     ALTER TABLE programme ADD COLUMN competition TEXT;
+     CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
+         WHERE fixture IS NOT NULL;
+     CREATE INDEX channel_by_guide ON channel (provider_id, guide_id) WHERE guide_id IS NOT NULL;",
 ];
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
@@ -631,7 +643,36 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 28 {
         fill_name_loose(&tx)?;
     }
+    if version < 32 {
+        fill_fixtures(&tx)?;
+    }
     tx.commit()
+}
+
+/// Marks the stored programmes' fixtures. Holds only the fixtures' keys,
+/// about 11 % of programmes, not the guide (ADR 0003).
+fn fill_fixtures(tx: &Connection) -> rusqlite::Result<()> {
+    let mut found = Vec::new();
+    let mut rows = tx.prepare("SELECT provider_id, epg_channel_id, start, title FROM programme")?;
+    let mut rows = rows.query([])?;
+    while let Some(r) = rows.next()? {
+        if let Some(f) = crate::fixture::detect(r.get_ref(3)?.as_str()?) {
+            found.push((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                f,
+            ));
+        }
+    }
+    let mut update = tx.prepare(
+        "UPDATE programme SET fixture = ?4, competition = ?5
+         WHERE provider_id = ?1 AND epg_channel_id = ?2 AND start = ?3",
+    )?;
+    for (provider_id, guide_id, start, f) in found {
+        update.execute(params![provider_id, guide_id, start, f.key, f.competition])?;
+    }
+    Ok(())
 }
 
 /// A channel's looser name form (SPEC 6.1), for its alternates; none for
@@ -2191,6 +2232,77 @@ pub fn programmes(
     .collect()
 }
 
+/// [`fixtures`]' query, public to the benchmark that prints its plan.
+pub(crate) const FIXTURES: &str =
+    "SELECT p.start, max(p.stop), p.fixture, min(p.title), p.competition,
+         count(DISTINCT c.rowid)
+     FROM programme p
+     JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+     WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL AND p.stop > ?2 AND p.start < ?3
+       AND (p.start, p.fixture) > (?4, ?5)
+     GROUP BY p.start, p.fixture
+     ORDER BY p.start, p.fixture
+     LIMIT ?6";
+
+/// One fixture in the sports hub's window, across the channels showing
+/// it (sports hub ticket 03).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the hub screen reads it, sports hub ticket 04")
+)]
+#[derive(Debug, PartialEq)]
+pub struct FixtureRow {
+    pub start: i64,
+    pub stop: i64,
+    /// [`crate::fixture::Fixture::key`]: with `start`, the row's key.
+    pub key: String,
+    /// One channel's title, as the guide gives it.
+    pub title: String,
+    pub competition: Option<String>,
+    pub channels: i64,
+}
+
+/// Up to `limit` fixtures airing at `now` or starting before `until`, in
+/// start and key order, after `(start, key)` `after` when given: the
+/// fixtures marked on the programmes each channel's guide is read from
+/// (`channel.guide_id`), so each source's order and pins apply.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the hub screen reads it, sports hub ticket 04")
+)]
+pub fn fixtures(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+    after: Option<(i64, &str)>,
+    limit: usize,
+) -> rusqlite::Result<Vec<FixtureRow>> {
+    let (after_start, after_key) = after.unwrap_or((i64::MIN, ""));
+    conn.prepare_cached(FIXTURES)?
+        .query_map(
+            params![
+                provider_id,
+                now,
+                until,
+                after_start,
+                after_key,
+                limit as i64
+            ],
+            |r| {
+                Ok(FixtureRow {
+                    start: r.get(0)?,
+                    stop: r.get(1)?,
+                    key: r.get(2)?,
+                    title: r.get(3)?,
+                    competition: r.get(4)?,
+                    channels: r.get(5)?,
+                })
+            },
+        )?
+        .collect()
+}
+
 /// The description of a channel's programme starting at `start`, if the
 /// guide has one. The guide grid's detail strip (SPEC 8.2).
 pub fn description(
@@ -3128,25 +3240,36 @@ pub struct NewProgramme<'a> {
     pub description: Option<&'a str>,
 }
 
-/// Duplicate `(channel, start)` pairs keep the last one.
+/// Duplicate `(channel, start)` pairs keep the last one. A fixture is
+/// marked ([`crate::fixture::detect`]).
 pub fn insert_programme(
     tx: &Connection,
     provider_id: &str,
     p: &NewProgramme,
 ) -> rusqlite::Result<()> {
+    let (fixture, competition) = fixture_columns(p.title);
     tx.prepare_cached(
-        "INSERT OR REPLACE INTO programme (provider_id, epg_channel_id, start, stop, title, description)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT OR REPLACE INTO programme
+             (provider_id, epg_channel_id, start, stop, title, description, fixture, competition)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?
-        .execute(params![
-            provider_id,
-            p.epg_channel_id,
-            p.start,
-            p.stop,
-            p.title,
-            p.description,
-        ])?;
+    .execute(params![
+        provider_id,
+        p.epg_channel_id,
+        p.start,
+        p.stop,
+        p.title,
+        p.description,
+        fixture,
+        competition,
+    ])?;
     Ok(())
+}
+
+/// `programme.fixture` and `competition` for a title, NULL when it is
+/// not a fixture.
+fn fixture_columns(title: &str) -> (Option<String>, Option<String>) {
+    crate::fixture::detect(title).map_or((None, None), |f| (Some(f.key), f.competition))
 }
 
 /// A programme from a channel's `get_simple_data_table` (catch-up ticket
@@ -3183,9 +3306,12 @@ pub fn add_table(
     let mut added = 0;
     for p in progs {
         if p.stop <= before && p.stop > now - archive_days * 86_400 && p.start < p.stop {
+            let (fixture, competition) = fixture_columns(&p.title);
             added += tx
                 .prepare_cached(
-                    "INSERT OR IGNORE INTO programme VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT OR IGNORE INTO programme (provider_id, epg_channel_id, start, stop,
+                         title, description, archive, fixture, competition)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 )?
                 .execute(params![
                     provider_id,
@@ -3195,6 +3321,8 @@ pub fn add_table(
                     p.title,
                     p.description,
                     p.archive,
+                    fixture,
+                    competition,
                 ])?;
         } else if p.archive.is_some() {
             tx.prepare_cached(
@@ -3478,9 +3606,10 @@ fn copy_pins(tx: &Connection, provider_id: &str, source: i64) -> rusqlite::Resul
         &format!(
             "WITH {PINNED}
              INSERT OR IGNORE INTO programme
-                 (provider_id, epg_channel_id, start, stop, title, description, archive)
+                 (provider_id, epg_channel_id, start, stop, title, description, archive,
+                  fixture, competition)
              SELECT p.provider_id, g.guide, p.start + 60 * g.shift, p.stop + 60 * g.shift,
-                 p.title, p.description, p.archive
+                 p.title, p.description, p.archive, p.fixture, p.competition
              FROM (SELECT DISTINCT base, guide, shift FROM pinned
                    WHERE source_id = ?2 AND shift != 0) g
              JOIN programme p ON p.provider_id = ?1 AND p.epg_channel_id = g.base"
@@ -5300,6 +5429,10 @@ mod tests {
                  ALTER TABLE channel DROP COLUMN referrer;
                  ALTER TABLE channel DROP COLUMN origin;
                  ALTER TABLE provider DROP COLUMN playlist_guides;
+                 DROP INDEX programme_fixture;
+                 DROP INDEX channel_by_guide;
+                 ALTER TABLE programme DROP COLUMN fixture;
+                 ALTER TABLE programme DROP COLUMN competition;
                  PRAGMA user_version = 29;",
             )
             .unwrap();
@@ -5311,6 +5444,49 @@ mod tests {
         // 31: an M3U provider's channels are due, for its header's feeds.
         assert_eq!(last_refreshes(&conn, "p").unwrap().0, None);
         assert!(playlist_guides(&conn, "p").unwrap().is_empty());
+    }
+
+    /// Migration 32 marks the fixtures already stored, and only those.
+    #[test]
+    fn migration_32_marks_stored_fixtures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let conn = open(&path).unwrap();
+            conn.execute_batch(
+                "DROP INDEX programme_fixture;
+                 DROP INDEX channel_by_guide;
+                 ALTER TABLE programme DROP COLUMN fixture;
+                 ALTER TABLE programme DROP COLUMN competition;
+                 INSERT INTO programme (provider_id, epg_channel_id, start, stop, title) VALUES
+                     ('p', 'a', 0, 60, 'Coastal Cup | Northwind VS Juniper'),
+                     ('p', 'a', 60, 120, 'Evening News'),
+                     ('q', 'b', 0, 60, 'Harbour Town @ Juniper');
+                 PRAGMA user_version = 31;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let marked: Vec<(String, i64, Option<String>, Option<String>)> = conn
+            .prepare("SELECT provider_id, start, fixture, competition FROM programme ORDER BY provider_id, start")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            marked,
+            [
+                (
+                    "p".into(),
+                    0,
+                    Some("coastal cup | northwind v juniper".into()),
+                    Some("Coastal Cup".into())
+                ),
+                ("p".into(), 60, None, None),
+                ("q".into(), 0, Some("harbour town @ juniper".into()), None),
+            ]
+        );
     }
 
     #[test]
@@ -5334,6 +5510,10 @@ mod tests {
                  ALTER TABLE channel DROP COLUMN referrer;
                  ALTER TABLE channel DROP COLUMN origin;
                  ALTER TABLE provider DROP COLUMN playlist_guides;
+                 DROP INDEX programme_fixture;
+                 DROP INDEX channel_by_guide;
+                 ALTER TABLE programme DROP COLUMN fixture;
+                 ALTER TABLE programme DROP COLUMN competition;
                  PRAGMA user_version = 27;",
             )
             .unwrap();

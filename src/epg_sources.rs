@@ -1278,6 +1278,70 @@ mod tests {
         assert_eq!(guides(&conn)[0], Some(store::source_guide_id(a, "h1")));
     }
 
+    /// Sports hub ticket 03: an external source's fixtures are marked as
+    /// the provider's are, and the hub reads each channel's from the
+    /// source its guide comes from, a pin's shifted copy included.
+    #[test]
+    fn fixtures_follow_each_channels_guide() {
+        let (_dir, mut conn) = db();
+        let titled = |progs: &[(&str, &str)]| {
+            let progs: String = progs
+                .iter()
+                .map(|(id, title)| {
+                    format!(
+                        r#"<programme start="{}" stop="{}" channel="{id}"><title>{title}</title></programme>"#,
+                        xmltv_stamp(NOW + H, 0),
+                        xmltv_stamp(NOW + 3 * H, 0)
+                    )
+                })
+                .collect();
+            format!(
+                r#"<tv><channel id="h1"><display-name>Harbour One</display-name></channel><channel id="kestrel.ext"><display-name>Kestrel</display-name></channel>{progs}</tv>"#
+            )
+        };
+        let guide = titled(&[("h1", "Northwind v Juniper")]);
+        write_epg(&mut conn, "p", guide.as_bytes(), 0, NOW).unwrap();
+        let planned = sync(
+            &mut conn,
+            &provider(vec![url("https://epg.example.net/a.xml")]),
+            NOW,
+        )
+        .unwrap();
+        let a = planned[0].id;
+        let body = titled(&[
+            ("h1", "Cup: Summit vs Juniper"),
+            ("kestrel.ext", "Cup: Summit vs Juniper"),
+        ]);
+        write_source(&mut conn, "p", a, body.as_bytes(), 0, NOW).unwrap();
+        let hub = |conn: &Connection| -> Vec<(i64, String, i64)> {
+            store::fixtures(conn, "p", NOW, NOW + 48 * H, None, 10)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.start, r.key, r.channels))
+                .collect()
+        };
+        // Harbour One's guide is the provider's, Kestrel's is A's.
+        assert_eq!(
+            hub(&conn),
+            [
+                (NOW + H, "cup: summit v juniper".into(), 1),
+                (NOW + H, "northwind v juniper".into(), 1),
+            ]
+        );
+        // Harbour One pinned to A, 30 min later: its copy is marked too.
+        store::set_pin(&mut conn, "p", 1, Some((a, 30))).unwrap();
+        assert_eq!(
+            hub(&conn),
+            [
+                (NOW + H, "cup: summit v juniper".into(), 1),
+                (NOW + H + 1800, "cup: summit v juniper".into(), 1),
+            ]
+        );
+        // Unshifted, both channels show the one fixture.
+        store::set_pin(&mut conn, "p", 1, Some((a, 0))).unwrap();
+        assert_eq!(hub(&conn), [(NOW + H, "cup: summit v juniper".into(), 2)]);
+    }
+
     /// The start of the first programme under `guide` in the last day:
     /// the one around NOW, as shifted.
     fn start_now(conn: &Connection, guide: &str) -> Option<i64> {
