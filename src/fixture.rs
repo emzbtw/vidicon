@@ -165,7 +165,7 @@ pub(crate) fn month_day(title: &str) -> Option<(i64, i64)> {
     words.iter().enumerate().find_map(|(i, w)| {
         let month = MONTHS
             .iter()
-            .position(|m| w.len() >= 3 && m.starts_with(w) || *w == "sept")?;
+            .position(|m| w.len() >= 3 && m.starts_with(w))?;
         let d = words
             .get(i + 1)
             .and_then(|w| day(w))
@@ -435,6 +435,7 @@ mod tests {
             Some(utc(2026, 12, 9, 0, 45))
         );
         assert_eq!(k("A v B Sat, Dec 12 1pm"), Some(utc(2026, 12, 12, 18, 0)));
+        assert_eq!(k("A v B Sept 12 7pm"), Some(utc(2026, 9, 12, 23, 0)));
         assert_eq!(
             k("Cup: A @ B Tue 2026-12-08 at 7:30pm EST"),
             Some(utc(2026, 12, 9, 0, 30))

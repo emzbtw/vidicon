@@ -436,12 +436,14 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   NULL otherwise. The import sets them as it writes each programme (7.1).
   `kickoff` (ticket 07) is when the match starts: the title's day and
   time read in US Eastern time (6.1, "Event channels' runs"), else the
-  programme's start.
+  programme's start; `kickoff_from_title` says which, as a title's
+  kick-off can fall on the start.
   Columns, not a table of their own: eight statements delete or copy
   programmes (a source's import, pins' shifted copies, the past set
   aside), and a column goes along with each, where a table would need
   each one repeated. A partial index, `programme_fixture (provider_id,
-  kickoff, fixture, stop, start) WHERE fixture IS NOT NULL` (ticket 07;
+  kickoff, fixture, stop, start, kickoff_from_title) WHERE fixture IS NOT
+  NULL` (ticket 07;
   on `start` before), holds only fixtures, so the hub reads its window in
   kick-off order without a sort, never scanning the guide. A row is one
   `(kickoff, fixture)` across the channels whose `guide_id` holds it, so
@@ -1240,8 +1242,8 @@ build.
   its daylight saving; a date without a year is the one nearest the
   programme. A clock with no day gives none (6.1), nor does a weekday.
   Without one it is the programme's start, moved with a pin's shift; a
-  title's kick-off is not moved. Migration 33 fills it for the fixtures
-  stored before it.
+  title's kick-off is not moved. Migrations 33 and 34 fill it and
+  `kickoff_from_title` for the fixtures stored before them.
 - **Guide sources** (EPG sources ticket 02, 4.1): each enabled source is
   streamed, gunzipped or unpacked from xz when its first bytes say so
   (M3U ticket 05; a pure-Rust decoder, so packages gain no library), with

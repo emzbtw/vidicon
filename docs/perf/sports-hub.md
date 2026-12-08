@@ -141,7 +141,8 @@ each share a start and teams under different keys. Kept as it is.
 ## Ticket 07: one row per match
 
 Measured 2026-12-08. A row is now `(kickoff, fixture)`: `programme_fixture`
-is on `(provider_id, kickoff, fixture, stop, start)`, and a fixture
+is on `(provider_id, kickoff, fixture, stop, start)` (and
+`kickoff_from_title` since; the stress case read the same), and a fixture
 without a kick-off in its title is read only if it is its run's last
 slot, looked up in that index (SPEC 5, "Fixtures").
 

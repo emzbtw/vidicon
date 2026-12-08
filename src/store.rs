@@ -446,6 +446,15 @@ const MIGRATIONS: &[&str] = &[
      DROP INDEX programme_fixture;
      CREATE INDEX programme_fixture ON programme (provider_id, kickoff, fixture, stop, start)
          WHERE fixture IS NOT NULL;",
+    // 34: whether a fixture's kick-off is its title's (1) or its start (0),
+    // NULL when not a fixture. A title's kick-off can fall on the start, so
+    // `kickoff = start` does not tell them apart. In the index so the hub's
+    // read stays on it. [`migrate`] fills it for the fixtures there.
+    "ALTER TABLE programme ADD COLUMN kickoff_from_title INTEGER;
+     DROP INDEX programme_fixture;
+     CREATE INDEX programme_fixture
+         ON programme (provider_id, kickoff, fixture, stop, start, kickoff_from_title)
+         WHERE fixture IS NOT NULL;",
 ];
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
@@ -654,7 +663,7 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 32 {
         fill_fixtures(&tx)?;
     }
-    if version < 33 {
+    if version < 34 {
         fill_kickoffs(&tx)?;
     }
     tx.commit()
@@ -686,7 +695,7 @@ fn fill_fixtures(tx: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Migration 33's column for the fixtures stored before it.
+/// Migrations 33 and 34's columns for the fixtures stored before them.
 fn fill_kickoffs(tx: &Connection) -> rusqlite::Result<()> {
     let mut found = Vec::new();
     let mut rows = tx.prepare(
@@ -701,11 +710,11 @@ fn fill_kickoffs(tx: &Connection) -> rusqlite::Result<()> {
         }
     }
     tx.execute(
-        "UPDATE programme SET kickoff = start WHERE fixture IS NOT NULL",
+        "UPDATE programme SET kickoff = start, kickoff_from_title = 0 WHERE fixture IS NOT NULL",
         [],
     )?;
     let mut update = tx.prepare(
-        "UPDATE programme SET kickoff = ?4
+        "UPDATE programme SET kickoff = ?4, kickoff_from_title = 1
          WHERE provider_id = ?1 AND epg_channel_id = ?2 AND start = ?3",
     )?;
     for (provider_id, guide_id, start, kickoff) in found {
@@ -2274,7 +2283,7 @@ pub fn programmes(
 /// When a fixture programme's match ends: 2 h after its title's
 /// kick-off (every fixture programme measured was 2 h, ticket 07), or the
 /// programme's own stop when it has none.
-const MATCH_STOP: &str = "iif(p.kickoff = p.start, p.stop, p.kickoff + 7200)";
+const MATCH_STOP: &str = "iif(p.kickoff_from_title, p.kickoff + 7200, p.stop)";
 
 /// A hub row after the key `(?4, ?5)`.
 const AFTER: &str = "(p.kickoff, p.fixture) > (?4, ?5)";
@@ -2304,7 +2313,7 @@ fn hub_from(and: &str) -> String {
          WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL
            AND {MATCH_STOP} > ?2 AND p.kickoff < ?3
            AND {and}
-           AND (p.kickoff != p.start OR NOT EXISTS (
+           AND (p.kickoff_from_title OR NOT EXISTS (
                SELECT 1 FROM programme n INDEXED BY programme_fixture
                WHERE n.provider_id = p.provider_id AND n.fixture IS NOT NULL
                  AND n.kickoff = p.stop AND n.fixture = p.fixture
@@ -3466,12 +3475,12 @@ pub fn insert_programme(
     provider_id: &str,
     p: &NewProgramme,
 ) -> rusqlite::Result<()> {
-    let (fixture, competition, kickoff) = fixture_columns(p.title, p.start);
+    let (fixture, competition, kickoff, from_title) = fixture_columns(p.title, p.start);
     tx.prepare_cached(
         "INSERT OR REPLACE INTO programme
              (provider_id, epg_channel_id, start, stop, title, description, fixture, competition,
-              kickoff)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+              kickoff, kickoff_from_title)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?
     .execute(params![
         provider_id,
@@ -3483,17 +3492,26 @@ pub fn insert_programme(
         fixture,
         competition,
         kickoff,
+        from_title,
     ])?;
     Ok(())
 }
 
-/// `programme.fixture`, `competition` and `kickoff` (the title's, else
-/// `start`) for a title starting at `start`, NULL when it is not a
-/// fixture.
-fn fixture_columns(title: &str, start: i64) -> (Option<String>, Option<String>, Option<i64>) {
-    crate::fixture::detect(title).map_or((None, None, None), |f| {
-        let kickoff = crate::fixture::kickoff(title, start).unwrap_or(start);
-        (Some(f.key), f.competition, Some(kickoff))
+/// `programme.fixture`, `competition`, `kickoff` (the title's, else
+/// `start`) and `kickoff_from_title` for a title starting at `start`,
+/// NULL when it is not a fixture.
+fn fixture_columns(
+    title: &str,
+    start: i64,
+) -> (Option<String>, Option<String>, Option<i64>, Option<bool>) {
+    crate::fixture::detect(title).map_or((None, None, None, None), |f| {
+        let titled = crate::fixture::kickoff(title, start);
+        (
+            Some(f.key),
+            f.competition,
+            Some(titled.unwrap_or(start)),
+            Some(titled.is_some()),
+        )
     })
 }
 
@@ -3531,12 +3549,13 @@ pub fn add_table(
     let mut added = 0;
     for p in progs {
         if p.stop <= before && p.stop > now - archive_days * 86_400 && p.start < p.stop {
-            let (fixture, competition, kickoff) = fixture_columns(&p.title, p.start);
+            let (fixture, competition, kickoff, from_title) = fixture_columns(&p.title, p.start);
             added += tx
                 .prepare_cached(
                     "INSERT OR IGNORE INTO programme (provider_id, epg_channel_id, start, stop,
-                         title, description, archive, fixture, competition, kickoff)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                         title, description, archive, fixture, competition, kickoff,
+                         kickoff_from_title)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 )?
                 .execute(params![
                     provider_id,
@@ -3549,6 +3568,7 @@ pub fn add_table(
                     fixture,
                     competition,
                     kickoff,
+                    from_title,
                 ])?;
         } else if p.archive.is_some() {
             tx.prepare_cached(
@@ -3833,10 +3853,11 @@ fn copy_pins(tx: &Connection, provider_id: &str, source: i64) -> rusqlite::Resul
             "WITH {PINNED}
              INSERT OR IGNORE INTO programme
                  (provider_id, epg_channel_id, start, stop, title, description, archive,
-                  fixture, competition, kickoff)
+                  fixture, competition, kickoff, kickoff_from_title)
              SELECT p.provider_id, g.guide, p.start + 60 * g.shift, p.stop + 60 * g.shift,
                  p.title, p.description, p.archive, p.fixture, p.competition,
-                 iif(p.kickoff = p.start, p.kickoff + 60 * g.shift, p.kickoff)
+                 iif(p.kickoff_from_title, p.kickoff, p.kickoff + 60 * g.shift),
+                 p.kickoff_from_title
              FROM (SELECT DISTINCT base, guide, shift FROM pinned
                    WHERE source_id = ?2 AND shift != 0) g
              JOIN programme p ON p.provider_id = ?1 AND p.epg_channel_id = g.base"
@@ -5660,6 +5681,7 @@ mod tests {
                  DROP INDEX channel_by_guide;
                  ALTER TABLE programme DROP COLUMN fixture;
                  ALTER TABLE programme DROP COLUMN competition;
+                 ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
                  PRAGMA user_version = 29;",
             )
@@ -5686,6 +5708,7 @@ mod tests {
                  DROP INDEX channel_by_guide;
                  ALTER TABLE programme DROP COLUMN fixture;
                  ALTER TABLE programme DROP COLUMN competition;
+                 ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
                  INSERT INTO programme (provider_id, epg_channel_id, start, stop, title) VALUES
                      ('p', 'a', 0, 60, 'Coastal Cup | Northwind VS Juniper'),
@@ -5718,37 +5741,61 @@ mod tests {
         );
     }
 
-    /// Migration 33 fills the kick-off of the fixtures already stored.
+    /// Migrations 33 and 34 fill the kick-off of the fixtures already
+    /// stored, and whether it is the title's, from before either and from
+    /// between them.
     #[test]
-    fn migration_33_reads_stored_kickoffs() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v.db");
-        {
+    fn migrations_33_and_34_read_stored_kickoffs() {
+        let before_33 = "DROP INDEX programme_fixture;
+             ALTER TABLE programme DROP COLUMN kickoff_from_title;
+             ALTER TABLE programme DROP COLUMN kickoff;
+             CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
+                 WHERE fixture IS NOT NULL;
+             PRAGMA user_version = 32;";
+        let before_34 = "DROP INDEX programme_fixture;
+             ALTER TABLE programme DROP COLUMN kickoff_from_title;
+             CREATE INDEX programme_fixture
+                 ON programme (provider_id, kickoff, fixture, stop, start)
+                 WHERE fixture IS NOT NULL;
+             UPDATE programme SET kickoff = start WHERE fixture IS NOT NULL;
+             PRAGMA user_version = 33;";
+        for schema in [before_33, before_34] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("v.db");
+            {
+                let conn = open(&path).unwrap();
+                conn.execute_batch(
+                    "INSERT INTO programme (provider_id, epg_channel_id, start, stop, title, fixture)
+                         VALUES
+                         ('p', 'a', 0, 60, 'A v B (2023-11-14 19:45:00)', 'a v b (2023-11-14 19:45:00)'),
+                         ('p', 'a', 60, 120, 'A v B 19:45', 'a v b 19:45'),
+                         ('p', 'a', 120, 180, 'News (2023-11-14 19:45:00)', NULL),
+                         ('p', 'a', 1700009100, 1700012700, 'C v D (2023-11-14 19:45:00)',
+                             'c v d (2023-11-14 19:45:00)');",
+                )
+                .unwrap();
+                conn.execute_batch(schema).unwrap();
+            }
             let conn = open(&path).unwrap();
-            conn.execute_batch(
-                "DROP INDEX programme_fixture;
-                 ALTER TABLE programme DROP COLUMN kickoff;
-                 CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
-                     WHERE fixture IS NOT NULL;
-                 INSERT INTO programme (provider_id, epg_channel_id, start, stop, title, fixture)
-                     VALUES
-                     ('p', 'a', 0, 60, 'A v B (2023-11-14 19:45:00)', 'a v b (2023-11-14 19:45:00)'),
-                     ('p', 'a', 60, 120, 'A v B 19:45', 'a v b 19:45'),
-                     ('p', 'a', 120, 180, 'News (2023-11-14 19:45:00)', NULL);
-                 PRAGMA user_version = 32;",
-            )
-            .unwrap();
+            let kickoffs: Vec<(Option<i64>, Option<bool>)> = conn
+                .prepare("SELECT kickoff, kickoff_from_title FROM programme ORDER BY start")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            // A fixture without a day and time in its title starts at its
+            // start; a title's kick-off on the start is still the title's.
+            assert_eq!(
+                kickoffs,
+                [
+                    (Some(1_700_009_100), Some(true)),
+                    (Some(60), Some(false)),
+                    (None, None),
+                    (Some(1_700_009_100), Some(true)),
+                ]
+            );
         }
-        let conn = open(&path).unwrap();
-        let kickoffs: Vec<Option<i64>> = conn
-            .prepare("SELECT kickoff FROM programme ORDER BY start")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        // A fixture without a day and time in its title starts at its start.
-        assert_eq!(kickoffs, [Some(1_700_009_100), Some(60), None]);
     }
 
     #[test]
@@ -5776,6 +5823,7 @@ mod tests {
                  DROP INDEX channel_by_guide;
                  ALTER TABLE programme DROP COLUMN fixture;
                  ALTER TABLE programme DROP COLUMN competition;
+                 ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
                  PRAGMA user_version = 27;",
             )
