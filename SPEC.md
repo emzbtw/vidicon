@@ -1043,7 +1043,10 @@ fixture; figures are the Xtream provider's, then the M3U provider's.
   peak at 18:00 to 21:00 with almost none at 00:00 to 02:00, where
   evening matches in Eastern time would fall in UTC; the other shapes'
   zone words are `ET`, `EST` and `EDT`. `d/m` titles carry none, and all
-  of them were over 40 days old.
+  of them were over 40 days old, so their zone is not measured: they are
+  read in Eastern time with the rest. Day first suggests a European
+  source, up to 6 h off, but a match that old never reaches the hub's
+  window. Measure again with `--probe-runs` if current ones appear.
 - **The match against its run:** read in Eastern time, a stamp falls
   after the run's last slot for about 86 and 78 %, inside it for 12 and
   20 % (the last slot 4 and 13 %), before it for 2 %. So neither the

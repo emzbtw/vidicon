@@ -66,7 +66,8 @@ often rather than too rarely.
 - [x] Budgets re-measured in `docs/perf/sports-hub.md`: met on the
   user's data; over at the 38k-row stress case, recorded there.
 - [ ] Checked on both providers by the user: one row per match.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed (a1fb227,
+  5d8cbf3; the `d/m` zone noted in SPEC 6.1).
 
 ## Out of scope
 
