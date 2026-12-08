@@ -2224,7 +2224,7 @@ mod tests {
         epg_import(&mut conn, body.as_bytes()).unwrap();
         // The key is the teams (ticket 09): the competition and its
         // separator are not in it, and `@` reads as `v`.
-        let key = "northwind v juniper".to_string();
+        let key = "juniper v northwind".to_string();
         let league = Some("Coastal League".to_string());
         let at = |h: i64| NOW + h * 3600;
         assert_eq!(
@@ -2249,7 +2249,7 @@ mod tests {
             [
                 ("a".into(), at(1), key.clone(), league.clone()),
                 ("b".into(), at(1), key.clone(), league.clone()),
-                ("a".into(), at(7), "juniper v harbour town".into(), None),
+                ("a".into(), at(7), "harbour town v juniper".into(), None),
             ]
         );
         let rows = store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10).unwrap();
@@ -2259,7 +2259,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (at(1), key.as_str(), 2),
-                (at(7), "juniper v harbour town", 1)
+                (at(7), "harbour town v juniper", 1)
             ]
         );
         assert!(
@@ -2332,7 +2332,7 @@ mod tests {
             [
                 row(-1, "live v now", 2, "Channel 1"),
                 row(1, "north v south", 1, "Channel 4"),
-                row(47, "late v kick", 1, "Channel 1"),
+                row(47, "kick v late", 1, "Channel 1"),
             ]
         );
         assert_eq!(
@@ -2377,10 +2377,10 @@ mod tests {
             page(Some((NOW + first.0, first.1.as_str())), 0),
             ["north v south"]
         );
-        assert_eq!(page(None, 2), ["late v kick"]);
+        assert_eq!(page(None, 2), ["kick v late"]);
         assert_eq!(
             page(Some((NOW + first.0, first.1.as_str())), 1),
-            ["late v kick"]
+            ["kick v late"]
         );
         assert!(page(None, 3).is_empty());
     }
@@ -2622,7 +2622,7 @@ mod tests {
         assert_eq!(
             hub(NOW),
             [
-                row(m(60), "northwind v juniper", 2),
+                row(m(60), "juniper v northwind", 2),
                 row(m(180), "harbour v summit", 2),
                 row(m(720), "quarry v ridge", 1),
                 row(bay1, "bay v cove", 1),

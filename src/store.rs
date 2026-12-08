@@ -462,6 +462,10 @@ const MIGRATIONS: &[&str] = &[
     "CREATE INDEX programme_teams
          ON programme (provider_id, fixture, kickoff, stop, epg_channel_id, start, kickoff_from_title)
          WHERE fixture IS NOT NULL;",
+    // 36: the teams key sorts its sides and leaves out superscript tags,
+    // brackets and club tags, and more titles are replays (ticket 09 review
+    // and the user's check). [`migrate`] keys the stored fixtures again.
+    "",
 ];
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
@@ -669,7 +673,7 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     }
     if version < 32 {
         fill_fixtures(&tx)?;
-    } else if version < 35 {
+    } else if version < 36 {
         rekey_fixtures(&tx)?;
     }
     if version < 35 {
@@ -678,8 +682,8 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Migration 35: keys the stored fixtures by their teams, and unmarks
-/// replays. Holds only the fixtures' keys, as [`fill_fixtures`] does.
+/// Migrations 35 and 36: keys the stored fixtures by their teams, and
+/// unmarks replays. Holds only the fixtures' keys, as [`fill_fixtures`] does.
 fn rekey_fixtures(tx: &Connection) -> rusqlite::Result<()> {
     let mut found = Vec::new();
     let mut rows = tx.prepare(
@@ -5884,7 +5888,7 @@ mod tests {
                 (
                     "p".into(),
                     0,
-                    Some("northwind v juniper".into()),
+                    Some("juniper v northwind".into()),
                     Some("Coastal Cup".into())
                 ),
                 ("p".into(), 60, None, None),
@@ -5895,6 +5899,34 @@ mod tests {
 
     /// Migration 35 keys the stored fixtures by their teams, and unmarks
     /// replays (sports hub ticket 09).
+    #[test]
+    fn migration_36_keys_stored_fixtures_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let conn = open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO programme (provider_id, epg_channel_id, start, stop, title,
+                     fixture, competition, kickoff, kickoff_from_title) VALUES
+                     ('p', 'a', 0, 60, 'Northwind @ Juniper ᴸᶦᵛᵉ',
+                         'northwind v juniper ᴸᶦᵛᵉ', NULL, 0, 0),
+                     ('p', 'a', 60, 120, 'Cup - Northwind v Juniper Hls',
+                         'northwind v juniper hls', NULL, 60, 0);
+                 PRAGMA user_version = 35;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let keys: Vec<Option<String>> = conn
+            .prepare("SELECT fixture FROM programme ORDER BY start")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(keys, [Some("juniper v northwind".into()), None]);
+    }
+
     #[test]
     fn migration_35_keys_stored_fixtures_by_teams() {
         let dir = tempfile::tempdir().unwrap();
@@ -5928,7 +5960,7 @@ mod tests {
             [
                 (
                     0,
-                    Some("northwind v juniper".into()),
+                    Some("juniper v northwind".into()),
                     Some("Coastal Cup".into()),
                     Some(0)
                 ),

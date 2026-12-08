@@ -169,9 +169,12 @@ pub fn teams(title: &str) -> Option<String> {
     let mut depth = 0u32;
     for (i, c) in lower.char_indices() {
         match c {
+            // A bracket's words are left out, the bracket kept as `()`.
             '(' | '[' | '{' => {
+                if depth == 0 {
+                    spaced.push_str(" () ");
+                }
                 depth += 1;
-                spaced.push_str(" | ");
             }
             ')' | ']' | '}' => depth = depth.saturating_sub(1),
             _ if depth > 0 => {}
@@ -192,8 +195,14 @@ pub fn teams(title: &str) -> Option<String> {
             !(w.len() > 1 && w.starts_with('#') && w[1..].bytes().all(|c| c.is_ascii_digit()))
         })
         .collect();
-    let stop =
-        |w: &str| matches!(w, "|" | "-" | "@") || w.starts_with(|c: char| c.is_ascii_digit());
+    // A superscript tag (`ᴸᶦᵛᵉ`, `ᴴᴰ`) or a dash stuck to a word
+    // (`-Cup`) ends a side, as a separator does.
+    let stop = |w: &str| {
+        matches!(w, "|" | "-" | "@" | "()")
+            || w.starts_with(|c: char| c.is_ascii_digit())
+            || w.len() > 1 && w.starts_with('-')
+            || w.chars().any(superscript)
+    };
     let pattern = |i: usize| match words[i] {
         "v" | "vs" | "vs." => true,
         "@" => !words
@@ -202,10 +211,16 @@ pub fn teams(title: &str) -> Option<String> {
         _ => false,
     };
     let at = (1..words.len().saturating_sub(1)).find(|&i| pattern(i))?;
-    let mut home: &[&str] = &words[words[..at]
+    // A bracket between the home side and the pattern (`Viking (Nor) vs.`)
+    // is passed over.
+    let inner = words[..at]
+        .iter()
+        .rposition(|w| *w != "()")
+        .map_or(0, |i| i + 1);
+    let mut home: &[&str] = &words[words[..inner]
         .iter()
         .rposition(|w| stop(w))
-        .map_or(0, |i| i + 1)..at];
+        .map_or(0, |i| i + 1)..inner];
     let rest = &words[at + 1..];
     let mut away: &[&str] = &rest[..rest
         .iter()
@@ -219,7 +234,7 @@ pub fn teams(title: &str) -> Option<String> {
     let dated = |w: Option<&&str>| {
         w.is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()) || day_or_month(w))
     };
-    let start = |home: &[&str]| words.len() - rest.len() - 1 - home.len();
+    let start = |home: &[&str]| inner - home.len();
     while let [first, tail @ ..] = home
         && (label(first)
             || dated_word(first) && dated(words[..start(home)].iter().rev().find(|w| !skip(w))))
@@ -231,10 +246,46 @@ pub fn teams(title: &str) -> Option<String> {
     {
         away = head;
     }
+    let (home, away) = (unclubbed(home), unclubbed(away));
     if home.is_empty() || away.is_empty() {
         return None;
     }
-    Some(format!("{} v {}", home.join(" "), away.join(" ")))
+    let (home, away) = (home.join(" "), away.join(" "));
+    let (a, b) = if home <= away {
+        (home, away)
+    } else {
+        (away, home)
+    };
+    Some(format!("{a} v {b}"))
+}
+
+/// A side less a club tag (`FC`, `FK`, `AS`) at either end, as titles of
+/// one match differ there (ticket 09, the user's check), unless that
+/// leaves nothing.
+fn unclubbed<'a>(side: &'a [&'a str]) -> &'a [&'a str] {
+    const CLUB: [&str; 12] = [
+        "fc", "fk", "afc", "cf", "sc", "ac", "as", "sk", "bk", "cd", "sv", "if",
+    ];
+    let club = |w: &&str| CLUB.contains(&w.trim_end_matches('.'));
+    let mut s = side;
+    if let [first, tail @ ..] = s
+        && club(first)
+        && !tail.is_empty()
+    {
+        s = tail;
+    }
+    if let [head @ .., last] = s
+        && club(last)
+        && !head.is_empty()
+    {
+        s = head;
+    }
+    s
+}
+
+/// A superscript or modifier letter, as providers' tags use (`ᴸᶦᵛᵉ`).
+fn superscript(c: char) -> bool {
+    matches!(c, '\u{02B0}'..='\u{02FF}' | '\u{1D00}'..='\u{1DBF}' | '\u{2070}'..='\u{209F}')
 }
 
 /// A word that is a clock, zone, day or label word, not a team's: left
@@ -558,14 +609,14 @@ mod tests {
         ] {
             assert_eq!(
                 key(title).as_deref(),
-                Some("northwind v harbour town"),
+                Some("harbour town v northwind"),
                 "{title}"
             );
         }
         // The key is the teams (ticket 09), so ` @ ` reads as ` v ` too.
         assert_eq!(
             key("Northwind @ Harbour Town").as_deref(),
-            Some("northwind v harbour town")
+            Some("harbour town v northwind")
         );
     }
 
@@ -593,19 +644,19 @@ mod tests {
         // time is not a team's.
         assert_eq!(
             key("Northwind v Juniper @ 19:45").as_deref(),
-            Some("northwind v juniper")
+            Some("juniper v northwind")
         );
         assert_eq!(
             key("Northwind @ Juniper @ 19:45").as_deref(),
-            Some("northwind v juniper")
+            Some("juniper v northwind")
         );
     }
 
     #[test]
     fn spacing_and_case_fold() {
         let k = key("  NORTHWIND\t VS.  harbour\u{a0}Town  (HD) ");
-        assert_eq!(k.as_deref(), Some("northwind v harbour town"));
-        assert_eq!(key("Northwind VS Juniper"), key("northwind v juniper"));
+        assert_eq!(k.as_deref(), Some("harbour town v northwind"));
+        assert_eq!(key("Northwind VS Juniper"), key("juniper v northwind"));
     }
 
     /// The key is the teams alone (ticket 09): one match whatever the
@@ -631,27 +682,58 @@ mod tests {
         ] {
             assert_eq!(
                 key(title).as_deref(),
-                Some("northwind v juniper"),
+                Some("juniper v northwind"),
                 "{title}"
             );
         }
-        // Words inside a team's name stay, and so does its order.
+        // Words inside a team's name stay, in order; the sides are sorted,
+        // as `@` puts the away side first and US titles often do with `vs`.
         assert_eq!(
             key("Harbour Town FC v St. Juniper Rovers").as_deref(),
-            Some("harbour town fc v st. juniper rovers")
+            Some("harbour town v st. juniper rovers")
         );
-        assert_ne!(key("Northwind v Juniper"), key("Juniper v Northwind"));
+        assert_eq!(
+            key("St. Juniper Rovers @ Harbour Town FC").as_deref(),
+            Some("harbour town v st. juniper rovers")
+        );
+        // The user's duplicates (ticket 09): superscript tags, a bracket
+        // right after the home side, a dash stuck to the next word.
+        for title in [
+            "Northwind v Juniper ᴸᶦᵛᵉ",
+            "ᴺᵉʷ Northwind v Juniper",
+            "Northwind (Nor) vs. Juniper (Ned)",
+            "Northwind vs Juniper -Coastal Cup MD6",
+        ] {
+            assert_eq!(
+                key(title).as_deref(),
+                Some("juniper v northwind"),
+                "{title}"
+            );
+        }
+        // A club tag at either end of a side is left out; an age group
+        // is another match and stays.
+        for title in ["FC Northwind v Juniper FK", "AS Northwind vs. Juniper SC"] {
+            assert_eq!(
+                key(title).as_deref(),
+                Some("juniper v northwind"),
+                "{title}"
+            );
+        }
+        assert_eq!(
+            key("Northwind U19 v Juniper U19").as_deref(),
+            Some("juniper u19 v northwind u19")
+        );
         // A short day or month word, `at` or `on`, at an outer end is a
         // team's word unless a date or time follows it.
         for (title, teams) in [
-            ("Northwind v Juniper Wed", "northwind v juniper wed"),
-            ("Northwind v Juniper Wed (HD)", "northwind v juniper wed"),
-            ("Sun Valley v Juniper", "sun valley v juniper"),
-            ("Northwind v Juniper Mar", "northwind v juniper mar"),
-            ("Northwind v Juniper On", "northwind v juniper on"),
-            ("Northwind v Juniper Wed 19:45", "northwind v juniper"),
-            ("Northwind v Juniper Wednesday", "northwind v juniper"),
-            ("Northwind v Juniper on Sat, Dec 12", "northwind v juniper"),
+            ("Northwind v Juniper Wed", "juniper wed v northwind"),
+            ("Northwind v Juniper Wed (HD)", "juniper wed v northwind"),
+            ("Sun Valley v Juniper", "juniper v sun valley"),
+            ("Northwind v Juniper Mar", "juniper mar v northwind"),
+            ("Northwind v Juniper On", "juniper on v northwind"),
+            ("Northwind v Juniper Wed 19:45", "juniper v northwind"),
+            ("Northwind v Juniper Wednesday", "juniper v northwind"),
+            ("Northwind v Juniper on Sat, Dec 12", "juniper v northwind"),
         ] {
             assert_eq!(key(title).as_deref(), Some(teams), "{title}");
         }

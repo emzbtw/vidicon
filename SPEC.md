@@ -431,14 +431,18 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
 - **Fixtures** (sports hub ticket 03, 6.1): a programme whose title names
   a match has `fixture`, the match's teams (ticket 09): the words either
   side of the first ` v `, ` vs `, ` vs. ` or ` @ `, lowercased, up to a
-  `:`, `|`, ` - `, `,`, `•`, a bracket or a word starting with a digit,
+  `:`, `|`, ` - `, `,`, `•`, a bracket, a word starting with a digit or
+  a dash (`-Cup`), or a superscript tag (`ᴸᶦᵛᵉ`); a bracket between the
+  home side and the pattern (`Viking (Nor) vs.`) is passed over,
   less clock, zone, day, month and label words (`live`, `ET`, `HD`, `Sat`,
-  `Dec`) at the outer ends and ranks (`#5`), written `home v away`. A day
+  `Dec`) at the outer ends, ranks (`#5`) and a club tag (`FC`, `FK`,
+  `AS`) at either end of a side, the two sides sorted and written `a v b`
+  (`@` puts the away side first, and US titles often do with `vs`). A day
   or month word of 5 letters or fewer, `at` or `on` is left out only when
   a date or time follows it, past separators and labels, as it may be a
   team's (`Juniper Wed`). So
   `Coastal Cup - Final: Northwind vs. Juniper (2026-12-08 19:45:00)` and
-  `Northwind @ Juniper 7:30 PM ET` are both `northwind v juniper`. When a
+  `Juniper @ Northwind 7:30 PM ET` are both `juniper v northwind`. When a
   side is left empty it is the title lowercased with spaces collapsed and
   ` vs ` and ` vs. ` as ` v `, as before ticket 09. It also has
   `competition`, the title's prefix
@@ -1297,7 +1301,7 @@ build.
   `16-17` may be a score); this year, the season under way and a date
   (`2026-12-08`) are not. Migration 32
   marks the programmes stored before it; migration 35 keys them by teams
-  again and unmarks replays. A fixture's `kickoff` (ticket
+  and unmarks replays, and 36 again for the rules the user's check added. A fixture's `kickoff` (ticket
   07, 5) is read from its title as it is written: a
   `(2026-12-08 19:45:00)` stamp, or a `2026-12-08`, `Dec 8` or `8/12`
   (day first) date beside `7:45 PM` or `19:45`, in US Eastern time with

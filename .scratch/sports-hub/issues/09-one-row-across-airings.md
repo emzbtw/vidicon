@@ -152,3 +152,15 @@ replay words gain `HLs` and `90 in 30`, and a past season in two-digit
 form (`16/17`) is a replay, both done; shows that are not matches are
 ticket 10 (sport categories). What is left here: the user's check and
 the code review.
+
+## The user's check (2026-12-08, third session)
+
+Duplicates still showed. Causes found and fixed: superscript tags
+(`ᴸᶦᵛᵉ`) in the key, a bracket after the home side emptying it, a dash
+stuck to a word, sides in either order (`A @ B`, US `vs`), club tags
+(`FC`, `FK`). The key sorts its sides now; migration 36 keys the stored
+fixtures again. Rows on a migrated copy: about 960 to 910 and 1,300 to 1,180.
+Left: one team spelled two ways, about 10 and 27 rows. The rule that
+would catch them (one team at a time) costs 7 to 12 % more import or
+the page budget (`docs/perf/sports-hub.md`); the user dropped it and
+asked for research on an outside fixtures source (ticket 11).

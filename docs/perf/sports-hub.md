@@ -269,3 +269,20 @@ Ticket 03's budget was under 10 % over the import before fixtures
 though the same build drifts by about 0.8 s from day to day (the
 "before" runs here took 11.56 to 12.38 s). Not accepted yet: for the
 user to decide.
+
+### A rule left out: one team at a time
+
+The user's check (2026-12-08) left about 10 and 27 duplicate rows after
+the key fixes, one team spelled two ways (`West Brom`, `West Bromwich
+Albion`). A team plays one match at a time, so two airings under 2 h
+apart sharing one side are one match. Measured, not built:
+
+| Index for the lookup by side | Import (`fixture_import_time`, medians of 12, alternating with the build without) | 100 lookups (Python, user's data) |
+|---|---|---|
+| None, scanning 2 h of kick-offs | +0 % | 32 to 45 ms |
+| `(provider_id, side, kickoff)`, one per side | 12.77 s to 13.66 s, +7.0 % | 11 to 13 ms |
+| The same, covering the lookup's columns | 12.78 s to 14.30 s, +11.9 % | not measured |
+
+Each was over the import budget or the page's (16 ms, pages already about
+12 ms), for 1 to 2 % of rows. The user dropped it; an outside fixtures
+source is researched instead (ticket 11).

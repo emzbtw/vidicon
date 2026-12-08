@@ -109,6 +109,7 @@ matching: a guide programme already belongs to its channel.
 ## Later
 
 - Live scores, after a research ticket on a stable source.
+- An outside fixtures source for the hub: researched in ticket 11.
 - Followed teams: fixtures of starred teams first.
 - Reminders when a fixture starts. The app has no notifications yet.
 - A setting to open the hub on a chosen provider.
