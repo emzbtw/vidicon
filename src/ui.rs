@@ -19,6 +19,7 @@ use crate::theme;
 use crate::xtream::{self, Blocked, Client};
 use rusqlite::Connection;
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, VecModel};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1962,7 +1963,7 @@ fn hub_item(r: &store::FixtureRow, first: bool, now: i64) -> HubItem {
             0.0
         },
         title: if away.is_empty() {
-            home.into()
+            home.as_ref().into()
         } else {
             format!("{home} {sep} {away}").into()
         },
@@ -1988,11 +1989,19 @@ fn hub_day(start: i64, now: i64) -> String {
     }
 }
 
-/// A fixture's teams and what stands between them, `v` or `@`, from its
-/// title without the `competition` prefix, a trailing kick-off stamp
-/// (`(2026-12-08 19:45:00)`), `(Live)` or kick-off time; `v` stands for `vs` and `vs.` too. A title with neither is all
+/// A fixture's teams and what stands between them: its
+/// [`crate::fixture::name`] and `v` (ticket 12). When that finds no
+/// sides, `v` or `@` from the title without the `competition` prefix, a
+/// trailing kick-off stamp (`(2026-12-08 19:45:00)`), `(Live)` or kick-off
+/// time; `v` stands for `vs` and `vs.` too. A title with neither is all
 /// `home`.
-fn hub_match<'a>(title: &'a str, competition: Option<&str>) -> (&'a str, &'static str, &'a str) {
+fn hub_match<'a>(
+    title: &'a str,
+    competition: Option<&str>,
+) -> (Cow<'a, str>, &'static str, Cow<'a, str>) {
+    if let Some((home, away)) = crate::fixture::name(title) {
+        return (home.into(), "v", away.into());
+    }
     let mut title = hub_title(title, competition).trim();
     // An event channel's kick-off stamp (ticket 07): the row has the time.
     if let Some((head, tail)) = title.rsplit_once('(')
@@ -2022,8 +2031,8 @@ fn hub_match<'a>(title: &'a str, competition: Option<&str>) -> (&'a str, &'stati
         .iter()
         .filter_map(|&(p, sep)| lower.find(p).map(|i| (i, p.len(), sep)))
         .min_by_key(|&(i, ..)| i)
-        .map_or((title, "", ""), |(i, n, sep)| {
-            (title[..i].trim(), sep, title[i + n..].trim())
+        .map_or((title.into(), "", "".into()), |(i, n, sep)| {
+            (title[..i].trim().into(), sep, title[i + n..].trim().into())
         })
 }
 
@@ -5969,9 +5978,9 @@ impl Screen {
         self.window().set_hub_detail(HubDetail {
             live,
             competition: r.competition.as_deref().unwrap_or_default().into(),
-            home: home.into(),
+            home: home.as_ref().into(),
             sep: sep.into(),
-            away: away.into(),
+            away: away.as_ref().into(),
             times: format!(
                 "{}{} – {} · {}",
                 day_prefix(r.start, now),
@@ -13145,7 +13154,7 @@ mod tests {
         );
         assert_eq!(
             (later.title.as_str(), later.competition.as_str()),
-            ("Harbour @ Summit", "")
+            ("Harbour v Summit", "")
         );
         assert_eq!(later.more.as_str(), "");
         assert_eq!(row(now + 3600, "A v B", None, 1, false).day.as_str(), "");
@@ -13180,25 +13189,28 @@ mod tests {
         );
     }
 
-    /// The teams either side of `v` or `@`, whatever the guide wrote
-    /// between and after them.
+    /// The teams either side of `v`, whatever the guide wrote between
+    /// and after them (ticket 12); `@` when no sides are found.
     #[test]
     fn hub_match_splits_the_teams() {
-        let m = |title| super::hub_match(title, Some("Northern Cup"));
+        let m = |title| {
+            let (h, sep, a) = super::hub_match(title, Some("Northern Cup"));
+            (h.into_owned(), sep, a.into_owned())
+        };
+        let t = |h: &str, sep, a: &str| (h.to_owned(), sep, a.to_owned());
         assert_eq!(
             m("Northern Cup | Harbour VS. Summit 19:45"),
-            ("Harbour", "v", "Summit")
+            t("Harbour", "v", "Summit")
         );
-        assert_eq!(m("Harbour  v  Summit (LIVE)"), ("Harbour", "v", "Summit"));
-        assert_eq!(m("Harbour @ Summit"), ("Harbour", "@", "Summit"));
-        // The first pattern splits; a later one stays in the away side.
-        assert_eq!(
-            m("Harbour v Summit @ Quarry"),
-            ("Harbour", "v", "Summit @ Quarry")
-        );
+        assert_eq!(m("Harbour  v  Summit (LIVE)"), t("Harbour", "v", "Summit"));
+        assert_eq!(m("Harbour @ Summit"), t("Harbour", "v", "Summit"));
+        // A later pattern ends the away side.
+        assert_eq!(m("Harbour v Summit @ Quarry"), t("Harbour", "v", "Summit"));
+        // No sides: the title as before, split at its pattern.
+        assert_eq!(m("Northern Cup | Harbour @ 7pm"), t("Harbour", "@", "7pm"));
         // No pattern: all of it is `home`. A time alone is kept.
-        assert_eq!(m("Highlights"), ("Highlights", "", ""));
-        assert_eq!(m("19:45"), ("19:45", "", ""));
+        assert_eq!(m("Highlights"), t("Highlights", "", ""));
+        assert_eq!(m("19:45"), t("19:45", "", ""));
     }
 
     /// The next episode follows into the next season, and there is none

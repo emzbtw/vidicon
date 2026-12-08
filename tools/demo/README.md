@@ -94,7 +94,8 @@ The provider's own guide has fixtures too (sports hub ticket 04), so
 the sports hub (`b`) has rows: every `Football Tonight` is a match in
 `/epg/fixtures.xml`'s title shapes, chosen by its start, so channels
 airing one at the same time carry the same match (`+2` in the hub),
-every other channel writing `v` as `vs`. With a channel count, the
+every other channel writing `v` as `vs`, and one match in five all in
+capitals (sports hub ticket 12). With a channel count, the
 generated channels' `Football Tonight`, `Rugby Weekly`, `Boxing
 Night` and `Racing Replay` are matches too, chosen by start and
 channel pair: about 38k hub rows at 50,000 channels before sports hub

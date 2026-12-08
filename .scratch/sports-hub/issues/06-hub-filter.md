@@ -15,7 +15,9 @@ Type to narrow about 40k rows to a team, competition or channel.
 
 - `/` filters the hub's rows on title (so team), competition and the
   channels carrying the row, using the main screen's search matching;
-  Enter keeps the filter, Esc clears, as elsewhere.
+  Enter keeps the filter, Esc clears, as elsewhere. The title is the
+  provider's, not the row's shorter name (ticket 12), so a word left
+  out of the name still finds the row.
 - Per keystroke time within SPEC 10's 16 ms at about 40k rows,
   recorded in `docs/perf/sports-hub.md`.
 - SPEC 8.2, 8.3, 8.5 and the keys panel.

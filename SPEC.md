@@ -1881,12 +1881,22 @@ branch).
   match's start, not its clock); the best
   channel's logo; the match, then a line with the competition when the
   import found one, the best channel's name, and `+2` when two more
-  carry it. The match is the title less the competition prefix, a
-  trailing kick-off stamp (`(2026-12-08 19:45:00)`), `(Live)` or
-  kick-off time (`19:45`), with `vs` and `vs.`
-  written `v`. The panel reads top to bottom: `LIVE` in accent while it
-  airs and the competition; the two teams large, either side of their
-  `v` or `@` (the whole match when it has neither); the day unless
+  carry it. The match is its two teams (ticket 12): the sides the key
+  finds, as the title spells them and in its order, joined by `v`
+  (`Coastal League | Northwind @ Juniper Dec 8 7:30 PM ET` is
+  `Northwind v Juniper`), so dates, times, labels, ranks and tags are
+  out; club tags and filler words stay. Teams with no lowercase letter
+  between them are in title case (`NORTHWIND CITY FC` is `Northwind
+  City FC`): words of 2 letters and club tags stay in capitals, filler
+  words after the first go lowercase, and a side of words of 3 letters
+  or fewer is a code and stays (`NWC`). When the key finds no sides, the
+  title less the competition prefix, a trailing kick-off stamp
+  (`(2026-12-08 19:45:00)`), `(Live)` or kick-off time (`19:45`), with
+  `vs` and `vs.` written `v`. The filter still matches the provider's
+  title. The panel reads top to bottom: `LIVE` in accent while it
+  airs and the competition; the two teams large, either side of the
+  row's `v` (or `@` in the title's fallback, the whole match when it has
+  neither); the day unless
   today, times and length (`Tomorrow · 20:00 – 22:00 · 2 h`); `1 h 5 min
   played · 55 min left` in accent with a progress bar, or `Starts in
   2 h 15 min`, all of the match, not a slot; the best channel's

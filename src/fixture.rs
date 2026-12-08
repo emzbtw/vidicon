@@ -3,6 +3,9 @@
 //! ticket 01 measured. The import marks each as it writes programmes
 //! (`store::insert_programme`), so the hub reads only those rows.
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 /// What a fixture's title gives.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Fixture {
@@ -160,23 +163,91 @@ pub(crate) fn year_before_teams(lower: &str) -> Option<(i64, bool)> {
 }
 
 /// The teams a fixture's title names, lowercased and folded, as `home v
-/// away` (sports hub ticket 09): the words either side of the first
-/// ` v `, ` vs `, ` vs. ` or ` @ `, up to a separator (`:`, `|`, ` - `,
-/// `,`, a bracket) or a word starting with a digit, less clock, zone,
-/// day and label words at the outer ends. So the competition prefix,
-/// stamps, dates, times and labels such as ` - MD 6` or `(HD)` are out.
-/// Accents are folded and filler words such as `de` dropped, as titles of
-/// one match differ there (ticket 09, the user's check). None when a side
-/// is left empty.
+/// away` (sports hub ticket 09): its [`sides`], accents folded and filler
+/// words such as `de` and club tags such as `FC` dropped, as titles of one
+/// match differ there (ticket 09, the user's check), the two in order.
+/// None when a side is left empty.
 pub fn teams(title: &str) -> Option<String> {
-    let lower = title.to_lowercase();
-    let lower = unaccented(&lower);
-    let b = lower.as_bytes();
-    let mut spaced = String::with_capacity(lower.len() + 8);
+    let spaced = spaced(title);
+    let words = words(&spaced);
+    let (home, away) = sides(&words)?;
+    let fold = |side: &[&str]| -> String {
+        let lower: Vec<String> = side
+            .iter()
+            .map(|w| unaccented(&w.to_lowercase()).into_owned())
+            .collect();
+        let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
+        // Fillers first, so `The FC Coast` and `FC Coast` lose the tag alike.
+        unclubbed(&unfilled(&lower)).join(" ")
+    };
+    let (home, away) = (fold(&words[home]), fold(&words[away]));
+    let (a, b) = if home <= away {
+        (home, away)
+    } else {
+        (away, home)
+    };
+    Some(format!("{a} v {b}"))
+}
+
+/// The match a fixture's title names, for the sports hub (ticket 12, SPEC
+/// 8.2): its [`sides`] as the title spells them, in its order, home and
+/// away, for the hub to join by ` v `. Club tags and filler words stay.
+/// Sides with no lowercase letter between them are in [`title_case`].
+/// None when a side is left empty.
+pub fn name(title: &str) -> Option<(String, String)> {
+    let spaced = spaced(title);
+    let words = words(&spaced);
+    let (home, away) = sides(&words)?;
+    let (home, away) = (words[home].join(" "), words[away].join(" "));
+    if home.chars().chain(away.chars()).any(char::is_lowercase) {
+        return Some((home, away));
+    }
+    Some((title_case(&home), title_case(&away)))
+}
+
+/// A side in capitals (`NORTHWIND CITY FC`) in title case (`Northwind City
+/// FC`), as the hub shows it (ticket 12). A side of words of 3 letters or
+/// fewer is a code (`NWC`, `ST JUN`) and stays. Words of 2 letters and
+/// club tags stay in capitals (`AC`, `CF`), filler words after the first
+/// go lowercase (`de`), and each part of a hyphenated word is capitalised.
+fn title_case(side: &str) -> String {
+    let letters = |w: &str| w.chars().filter(|c| c.is_alphabetic()).count();
+    if side.split(' ').all(|w| letters(w) <= 3) {
+        return side.to_owned();
+    }
+    let capital = |part: &str| {
+        let mut c = part.chars();
+        c.next().map_or_else(String::new, |f| {
+            f.to_uppercase()
+                .chain(c.flat_map(char::to_lowercase))
+                .collect()
+        })
+    };
+    side.split(' ')
+        .enumerate()
+        .map(|(i, w)| {
+            let lower = w.to_lowercase();
+            if i > 0 && FILLER.contains(&lower.as_str()) {
+                lower
+            } else if letters(w) <= 2 || CLUB.contains(&lower.trim_end_matches('.')) {
+                w.to_owned()
+            } else {
+                w.split('-').map(capital).collect::<Vec<_>>().join("-")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `title` with a space either side of each separator (`:`, `|`, `,`, a
+/// dash) as ` | `, and each bracket's words left out, the bracket kept as
+/// ` () `. A `:` between digits is a clock time, not a separator.
+fn spaced(title: &str) -> String {
+    let b = title.as_bytes();
+    let mut spaced = String::with_capacity(title.len() + 8);
     let mut depth = 0u32;
-    for (i, c) in lower.char_indices() {
+    for (i, c) in title.char_indices() {
         match c {
-            // A bracket's words are left out, the bracket kept as `()`.
             '(' | '[' | '{' => {
                 if depth == 0 {
                     spaced.push_str(" () ");
@@ -195,13 +266,41 @@ pub fn teams(title: &str) -> Option<String> {
             _ => spaced.push(c),
         }
     }
-    // A rank, `#5`, is not part of the team's name.
-    let words: Vec<&str> = spaced
+    spaced
+}
+
+/// The words of a [`spaced`] title, less ranks: `#5` is not part of the
+/// team's name.
+fn words(spaced: &str) -> Vec<&str> {
+    spaced
         .split_whitespace()
         .filter(|w| {
             !(w.len() > 1 && w.starts_with('#') && w[1..].bytes().all(|c| c.is_ascii_digit()))
         })
+        .collect()
+}
+
+/// Where the two sides of a fixture are in its [`words`] (tickets 09 and
+/// 12): the words either side of the first ` v `, ` vs `, ` vs. ` or
+/// ` @ `, in any case, up to a separator (`:`, `|`, ` - `, `,`, a
+/// bracket) or a word starting with a digit, less clock, zone, day and
+/// label words at the outer ends. So the competition prefix, stamps,
+/// dates, times and labels such as ` - MD 6` or `(HD)` are out. None when
+/// a side is left empty.
+fn sides(words: &[&str]) -> Option<(Range<usize>, Range<usize>)> {
+    // The rules read lowercase and unaccented (`déc.` is a month); most
+    // words are already.
+    let words: Vec<Cow<str>> = words
+        .iter()
+        .map(|w| {
+            if w.is_ascii() && !w.bytes().any(|c| c.is_ascii_uppercase()) {
+                Cow::Borrowed(*w)
+            } else {
+                unaccented(&w.to_lowercase()).into_owned().into()
+            }
+        })
         .collect();
+    let words: Vec<&str> = words.iter().map(|w| w.as_ref()).collect();
     // A superscript tag (`ᴸᶦᵛᵉ`, `ᴴᴰ`) or a dash stuck to a word
     // (`-Cup`) ends a side, as a separator does.
     let stop = |w: &str| {
@@ -224,16 +323,17 @@ pub fn teams(title: &str) -> Option<String> {
         .iter()
         .rposition(|w| *w != "()")
         .map_or(0, |i| i + 1);
-    let mut home: &[&str] = &words[words[..inner]
+    let mut home = words[..inner]
         .iter()
         .rposition(|w| stop(w))
-        .map_or(0, |i| i + 1)..inner];
-    let rest = &words[at + 1..];
-    let mut away: &[&str] = &rest[..rest
-        .iter()
-        .enumerate()
-        .position(|(k, w)| stop(w) || pattern(at + 1 + k))
-        .unwrap_or(rest.len())];
+        .map_or(0, |i| i + 1)..inner;
+    let mut away = at + 1
+        ..at + 1
+            + words[at + 1..]
+                .iter()
+                .enumerate()
+                .position(|(k, w)| stop(w) || pattern(at + 1 + k))
+                .unwrap_or(words.len() - at - 1);
     // Beyond a side's outer end, past separators and labels: whether a
     // date or time comes next, so a short day or month word, `at` or `on`
     // at that end is not the team's.
@@ -241,40 +341,35 @@ pub fn teams(title: &str) -> Option<String> {
     let dated = |w: Option<&&str>| {
         w.is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()) || day_or_month(w))
     };
-    let start = |home: &[&str]| inner - home.len();
-    while let [first, tail @ ..] = home
-        && (label(first)
-            || dated_word(first) && dated(words[..start(home)].iter().rev().find(|w| !skip(w))))
+    while !home.is_empty()
+        && (label(words[home.start])
+            || dated_word(words[home.start])
+                && dated(words[..home.start].iter().rev().find(|w| !skip(w))))
     {
-        home = tail;
+        home.start += 1;
     }
-    while let [head @ .., last] = away
-        && (label(last) || dated_word(last) && dated(rest[away.len()..].iter().find(|w| !skip(w))))
+    while !away.is_empty()
+        && (label(words[away.end - 1])
+            || dated_word(words[away.end - 1])
+                && dated(words[away.end..].iter().find(|w| !skip(w))))
     {
-        away = head;
+        away.end -= 1;
     }
-    // Fillers first, so `The FC Coast` and `FC Coast` lose the tag alike.
-    let (home, away) = (unfilled(home), unfilled(away));
-    let (home, away) = (unclubbed(&home), unclubbed(&away));
-    if home.is_empty() || away.is_empty() {
-        return None;
-    }
-    let (home, away) = (home.join(" "), away.join(" "));
-    let (a, b) = if home <= away {
-        (home, away)
-    } else {
-        (away, home)
-    };
-    Some(format!("{a} v {b}"))
+    (!home.is_empty() && !away.is_empty()).then_some((home, away))
 }
+
+const CLUB: [&str; 12] = [
+    "fc", "fk", "afc", "cf", "sc", "ac", "as", "sk", "bk", "cd", "sv", "if",
+];
+
+const FILLER: [&str; 12] = [
+    "de", "del", "des", "der", "da", "do", "di", "du", "the", "of", "and", "&",
+];
 
 /// A side less a club tag (`FC`, `FK`, `AS`) at either end, as titles of
 /// one match differ there (ticket 09, the user's check), unless that
 /// leaves nothing.
 fn unclubbed<'a>(side: &'a [&'a str]) -> &'a [&'a str] {
-    const CLUB: [&str; 12] = [
-        "fc", "fk", "afc", "cf", "sc", "ac", "as", "sk", "bk", "cd", "sv", "if",
-    ];
     let club = |w: &&str| CLUB.contains(&w.trim_end_matches('.'));
     let mut s = side;
     if let [first, tail @ ..] = s
@@ -295,9 +390,6 @@ fn unclubbed<'a>(side: &'a [&'a str]) -> &'a [&'a str] {
 /// A side less filler words (`de`, `the`), unless that leaves nothing:
 /// `Atlético de Coast` and `Atletico Coast` are one team.
 fn unfilled<'a>(side: &[&'a str]) -> Vec<&'a str> {
-    const FILLER: [&str; 12] = [
-        "de", "del", "des", "der", "da", "do", "di", "du", "the", "of", "and", "&",
-    ];
     let kept: Vec<&str> = side
         .iter()
         .copied()
@@ -707,6 +799,66 @@ mod tests {
         assert_eq!(key("Northwind VS Juniper"), key("juniper v northwind"));
     }
 
+    /// The hub's name for a match (ticket 12): the sides as the title
+    /// spells them, in its order, whatever is around them.
+    #[test]
+    fn the_name_is_the_sides_in_the_titles_order() {
+        let name = |t| super::name(t).map(|(h, a)| format!("{h} v {a}"));
+        for title in [
+            "Coastal League | Northwind @ Juniper Dec 8 7:30 PM ET",
+            "(Event 1) | Coastal: Northwind vs. Juniper (2026-12-08 19:45:00)",
+            "Northwind v Juniper (HD)",
+            "Northwind v Juniper ᴸᶦᵛᵉ",
+            "#5 Northwind v #12 Juniper",
+            "Northwind VS Juniper 19:45",
+        ] {
+            assert_eq!(
+                name(title).as_deref(),
+                Some("Northwind v Juniper"),
+                "{title}"
+            );
+        }
+        assert_eq!(
+            name("Juniper vs Northwind").as_deref(),
+            Some("Juniper v Northwind")
+        );
+        // Club tags, filler words and accents stay: only the key drops them.
+        assert_eq!(
+            name("The FC Coast v Atlético de Harbour").as_deref(),
+            Some("The FC Coast v Atlético de Harbour")
+        );
+        // A side left empty: no name, so the hub shows the title.
+        assert_eq!(name("Northwind v 19:45"), None);
+        assert_eq!(name("Highlights"), None);
+    }
+
+    /// Sides with no lowercase letter are in title case, but codes stay
+    /// as given (ticket 12).
+    #[test]
+    fn capitals_are_title_cased_but_codes_stay() {
+        let name = |t| super::name(t).map(|(h, a)| format!("{h} v {a}"));
+        assert_eq!(
+            name("COASTAL LEAGUE | NORTHWIND CITY FC VS. ATLETICO DE JUNIPER | Dec 08 7:30 PM ET")
+                .as_deref(),
+            Some("Northwind City FC v Atletico de Juniper")
+        );
+        assert_eq!(
+            name("CUP: AC NORTH-WEST V THE ROVERS").as_deref(),
+            Some("AC North-West v The Rovers")
+        );
+        // Codes of 3 letters or fewer stay, beside a name or not.
+        assert_eq!(name("NWC vs. JUN").as_deref(), Some("NWC v JUN"));
+        assert_eq!(
+            name("COASTAL '26: NWC v JUNIPER").as_deref(),
+            Some("NWC v Juniper")
+        );
+        // One side in lowercase: both as given.
+        assert_eq!(
+            name("NWC v Juniper City").as_deref(),
+            Some("NWC v Juniper City")
+        );
+    }
+
     /// The key is the teams alone (ticket 09): one match whatever the
     /// competition, time, date or label around them.
     #[test]
@@ -727,6 +879,7 @@ mod tests {
             "Northwind v Juniper at 7 p.m. EST",
             "Northwind v Juniper Tonight",
             "Cup (FR) Round 9 Northwind v Juniper - 24/10 20:00",
+            "Northwind v Juniper déc. 8",
         ] {
             assert_eq!(
                 key(title).as_deref(),

@@ -37,7 +37,8 @@ Decided with the user (2026-12-08):
   of the rules), in the title's order, joined by ` v `. Club tags and
   filler words stay in the name: they are only left out of the key.
 - When `teams` finds no sides (a side left empty), the title as now.
-- An all-capitals title: as given, or title case. To settle with the
+- An all-capitals title: title case (settled with the user 2026-12-08,
+  rules in SPEC 8.2); the competition stays as given. Was: to settle with the
   user while building, with a screenshot of both.
 - Computed when the row is shown (about 15 rows on screen), or stored
   by the import beside `fixture` if that is cheaper for paging; the
@@ -59,8 +60,8 @@ Decided with the user (2026-12-08):
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Hub page budget met in `docs/perf/sports-hub.md`.
-- [ ] Screenshot against `tools/demo/` checked by the user.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Hub page budget met in `docs/perf/sports-hub.md`.
+- [x] Screenshot against `tools/demo/` checked by the user.
 - [ ] Checked on both providers by the user.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.

@@ -294,3 +294,12 @@ runs each (6 imports): medians 12.69 s before and 12.75 s after
 (+0.5 %); most titles are ASCII and skip the fold. Hub reads on the
 user's migrated copy: pages up to 11 to 17 ms, the count 23 to 30 ms,
 `G` 26 to 35 ms, as before. Migration 37 took 1.5 s on that copy.
+
+## Ticket 12: match names
+
+Measured 2026-12-08. The hub row's name (`fixture::name`) is computed
+when the row is built, not stored: 0.13 ms for 100 rows in a release
+build (four title shapes, one in capitals), against the page budget of
+16 ms. `fixture::teams` now shares `sides` with it; `detect` on 120k
+generated fixture titles took 301 to 315 ms after and 306 to 310 ms
+before, with the same keys.

@@ -237,7 +237,11 @@ def fixture_title(epg, start):
     gen = random.Random(f"{start} {int(epg[2:-5]) // 2}" if epg in GENERATED else start)
     a, b = teams(gen)
     title = gen.choice(SHAPES).format(a=a, b=b)
-    return title.replace(" v ", " vs ") if zlib.crc32(epg.encode()) % 2 else title
+    title = title.replace(" v ", " vs ") if zlib.crc32(epg.encode()) % 2 else title
+    # One match in five all in capitals, as one real feed writes them
+    # (sports hub ticket 12), chosen by its teams so every channel airing
+    # it agrees; a hash, not `gen`, so the other matches stay as they were.
+    return title.upper() if zlib.crc32(f"{a} {b}".encode()) % 5 == 0 else title
 
 def is_fixture(epg, title):
     return title == "Football Tonight" or epg in GENERATED and title in GENERATED_FIXTURES
