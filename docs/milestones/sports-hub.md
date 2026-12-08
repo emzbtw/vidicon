@@ -86,7 +86,8 @@ matching: a guide programme already belongs to its channel.
   again after ticket 04 (SPEC 6.1): the prefix is often the event
   channel's name, and words name a sport for 13 to 40 % of rows. To be
   counted again on ticket 09's rows (one per match, no replays); a
-  ticket of its own if the numbers support it.
+  ticket of its own if the numbers support it. Ticket 13 does that
+  count, for a sport icon in place of the row's channel logo.
 
 - **No outside fixtures source (ticket 11, 2026-12-08):** the free
   sources with no sign-up (ESPN, fixturedownload.com, openfootball)

@@ -1,6 +1,6 @@
 # 12: Match names in the hub
 
-Status: open. Blocked by: 09 (done).
+Status: done. Blocked by: 09 (done).
 
 ## Goal
 
@@ -63,5 +63,5 @@ Decided with the user (2026-12-08):
 - [x] Tests above pass; `cargo test` and `cargo clippy` clean.
 - [x] Hub page budget met in `docs/perf/sports-hub.md`.
 - [x] Screenshot against `tools/demo/` checked by the user.
-- [ ] Checked on both providers by the user.
+- [x] Checked on both providers by the user.
 - [x] `code-review` of the ticket's diff; findings fixed.
