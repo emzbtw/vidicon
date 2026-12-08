@@ -27,6 +27,7 @@ Glossary for Vidicon, an IPTV player. Terms only; decisions go in `docs/adr/`.
 - **Catch-up**: playing a programme that has already aired, or the one airing now from its start, from the channel's archive. Not live, so going live returns to the live stream.
 - **Fixture**: a scheduled match or event, found as a programme in the guide (`A v B`). One fixture can air on several channels.
 - **Sports hub**: the screen listing fixtures that are live or start soon, in start order, where choosing one plays it.
+- **Sport category**: a live category the user marks as sport, per provider. Once any is marked, the sports hub lists only fixtures on their channels.
 - **Event channel**: a channel that shows one event at a time and fills its guide with the coming fixture in every slot until it is played. Its back-to-back slots of one fixture are a **run**.
 - **Kick-off**: when a fixture's match starts. For an event channel's run it comes from the title's date and time, not the slots.
 - **Airing**: one showing of a match on one channel: a run with its kick-off, a run's last slot, or a single programme. A match can have several, at one time or later.

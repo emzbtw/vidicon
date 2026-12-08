@@ -33,7 +33,7 @@ const POLLS: usize = 18;
 /// Title patterns, lowercased, each counted alone.
 const PATTERNS: [&str; 4] = [" v ", " vs ", " vs. ", " @ "];
 /// Category words counted as sport-like.
-const SPORTY: [&str; 18] = [
+pub(super) const SPORTY: [&str; 18] = [
     "sport",
     "football",
     "soccer",

@@ -370,7 +370,7 @@ const KEY_NOTES: [(&str, &str); 7] = [
     ),
     (
         "Manage",
-        "Type to filter · Tab kind · Enter shows or hides · Ctrl+Enter adds or removes a rule · Ctrl+H hides names with it · Ctrl+K keeps it as a tag · Esc leaves",
+        "Type to filter · Tab kind · Enter shows or hides · Ctrl+Enter adds or removes a rule · Ctrl+H hides names with it · Ctrl+K keeps it as a tag · Ctrl+S marks sport · Esc leaves",
     ),
     (
         "Refresh",
@@ -2199,6 +2199,9 @@ enum LibraryEdit {
     NameRule(String),
     /// Keep a region tag, or stop keeping it (ticket 26).
     KeptTag(String),
+    /// Mark a live category as sport for the hub, or unmark it (sports hub
+    /// ticket 10), by `category_id`.
+    Sport(String),
 }
 
 /// A write the UI redraws after.
@@ -5635,6 +5638,7 @@ impl Screen {
                     name: c.name.as_str().into(),
                     shown: c.shown,
                     overridden: c.overridden,
+                    sport: c.sport,
                     channels: if c.hidden == 0 {
                         c.titles.to_string()
                     } else {
@@ -5710,6 +5714,21 @@ impl Screen {
             return;
         };
         let edit = LibraryEdit::Category(m.kind, id.to_owned());
+        self.save_library(edit);
+    }
+
+    /// Ctrl+S or the row's `Sport` pill, on Live: marks a category as
+    /// sport for the hub, or unmarks it (sports hub ticket 10).
+    fn manage_sport(&mut self, i: usize) {
+        self.manage_select(i);
+        let Some(m) = &self.manage else { return };
+        if m.kind != Kind::Live {
+            return;
+        }
+        let Some(id) = m.selected_id() else {
+            return;
+        };
+        let edit = LibraryEdit::Sport(id.to_owned());
         self.save_library(edit);
     }
 
@@ -5816,6 +5835,11 @@ impl Screen {
             self.manage_kept_tag();
             return true;
         }
+        if ctrl && matches!(text, "s" | "S" | "\u{13}") {
+            let selected = self.manage.as_ref().map_or(0, |m| m.selected);
+            self.manage_sport(selected);
+            return true;
+        }
         let is = |k: Key| text.chars().eq([char::from(k)]);
         let step = if is(Key::Tab) {
             Some(1)
@@ -5909,8 +5933,13 @@ impl Screen {
             self.set_error(&format!("reading fixtures: {e}"));
         }
         let n = self.hub.row_count();
+        let every = !store::any_sport(&self.conn, &id).unwrap_or_else(|e| {
+            log::error!("reading sport categories: {e}");
+            false
+        });
         let w = self.window();
         w.set_hub_count(count(n as i64, "fixture").into());
+        w.set_hub_every_category(every);
         if reset {
             w.invoke_hub_to_top();
             self.hub_select(0);
@@ -12124,6 +12153,9 @@ pub fn run(
                                 LibraryEdit::KeptTag(tag) => {
                                     store::toggle_kept_tag(&mut conn, &provider_id, tag).map(drop)
                                 }
+                                LibraryEdit::Sport(id) => {
+                                    store::toggle_sport(&conn, &provider_id, id).map(drop)
+                                }
                             };
                             Some(Written::Library(
                                 result.map_err(|e| format!("saving categories: {e}")),
@@ -12956,6 +12988,10 @@ pub fn run(
     {
         let screen = screen.clone();
         window.on_manage_toggle(move |i| screen.borrow_mut().manage_toggle(i as usize));
+    }
+    {
+        let screen = screen.clone();
+        window.on_manage_sport(move |i| screen.borrow_mut().manage_sport(i as usize));
     }
     {
         let screen = screen.clone();

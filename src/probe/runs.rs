@@ -35,6 +35,18 @@ impl Run {
     fn last(&self) -> (i64, i64) {
         self.slots[self.slots.len() - 1]
     }
+
+    /// An event channel's run (2+ slots, or a title's kick-off) or an
+    /// ordinary channel's programme, with a title kick-off or none.
+    fn kind(&self) -> &'static str {
+        let event = self.slots.len() > 1 || self.kickoff.is_some();
+        match (event, self.kickoff.is_some()) {
+            (true, true) => "event, title kick-off",
+            (true, false) => "event, none",
+            (false, true) => "ordinary, title kick-off",
+            (false, false) => "ordinary, none",
+        }
+    }
 }
 
 pub fn run(providers: &[Provider]) -> Result<(), String> {
@@ -54,7 +66,8 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
         let runs = runs(slots);
         report(&runs, now);
         let reach = store::guide_reach(&db, &p.id).map_err(|e| e.to_string())?;
-        airings(&runs, now, &reach);
+        let cats = store::guide_categories(&db, &p.id).map_err(|e| e.to_string())?;
+        airings(&runs, now, &reach, &cats);
         let t = std::time::Instant::now();
         let n =
             store::fixture_count(&db, &p.id, now, now + AHEAD, None).map_err(|e| e.to_string())?;
@@ -299,7 +312,12 @@ struct Airing<'a> {
 /// earliest airing, as `store::hub_from` reads it. Counts replays among
 /// the stored fixtures (none once migration 35 has run), what still
 /// splits a match, and the airings the row leaves out.
-fn airings(runs: &[Run], now: i64, reach: &std::collections::HashMap<String, i64>) {
+fn airings(
+    runs: &[Run],
+    now: i64,
+    reach: &std::collections::HashMap<String, i64>,
+    cats: &std::collections::HashMap<String, Vec<Option<String>>>,
+) {
     use std::collections::{BTreeSet, HashMap, HashSet};
     let all: Vec<Airing> = runs
         .iter()
@@ -502,6 +520,7 @@ fn airings(runs: &[Run], now: i64, reach: &std::collections::HashMap<String, i64
     );
 
     upcoming(&row_airings, &all, now, reach, &per_channel);
+    sport_categories(&row_airings, &kept, cats);
 
     // Keys' shapes, to see what the key leaves in.
     let mut masks = BTreeMap::new();
@@ -547,13 +566,7 @@ fn upcoming(
     let mut hours: BTreeMap<&str, [usize; 8]> = BTreeMap::new();
     for a in &up {
         let r = a.run;
-        let event = r.slots.len() > 1 || r.kickoff.is_some();
-        let kind = match (event, r.kickoff.is_some()) {
-            (true, true) => "event, title kick-off",
-            (true, false) => "event, none",
-            (false, true) => "ordinary, title kick-off",
-            (false, false) => "ordinary, none",
-        };
+        let kind = r.kind();
         *kinds.entry(kind).or_insert(0) += 1;
         let h = a.start - now;
         *ahead
@@ -658,6 +671,96 @@ fn upcoming(
         played[(a.start.rem_euclid(86_400) / 3600 / 3) as usize] += 1;
     }
     println!("title kick-offs read, by the same hours: {played:?}");
+}
+
+/// Ticket 10: the hub's rows by whether their channels' live categories
+/// name a sport (the words of `--probe-fixtures`), by kind. A row's
+/// channels are the airings of its teams starting while its first airing
+/// is on. Then the categories without a sport word that hold rows'
+/// channels: how many, and how many of them hold most of those rows.
+fn sport_categories(
+    rows: &[&Airing],
+    kept: &[&Airing],
+    cats: &std::collections::HashMap<String, Vec<Option<String>>>,
+) {
+    use std::collections::{HashMap, HashSet};
+    let sporty = |name: &str| {
+        let name = name.to_lowercase();
+        super::fixtures::SPORTY.iter().any(|w| name.contains(w))
+    };
+    let mut by_key: HashMap<&str, Vec<&Airing>> = HashMap::new();
+    for a in kept {
+        if let Some(k) = a.key.as_deref() {
+            by_key.entry(k).or_default().push(a);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut table: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    // Rows with no channel in a sport-named category, per other category.
+    let mut other: HashMap<&str, usize> = HashMap::new();
+    let mut unlisted = 0;
+    for a in rows {
+        let Some(key) = a.key.as_deref() else {
+            continue;
+        };
+        if !seen.insert((a.start, key)) {
+            continue;
+        }
+        let r = a.run;
+        let kind = r.kind();
+        let names: Vec<Option<&str>> = by_key[key]
+            .iter()
+            .filter(|b| b.start >= a.start && b.start < a.stop)
+            .flat_map(|b| cats.get(&b.run.guide).into_iter().flatten())
+            .map(|n| n.as_deref())
+            .collect();
+        let named = names.iter().filter(|n| n.is_some_and(sporty)).count();
+        let class = match named {
+            0 => "none",
+            n if n == names.len() => "all",
+            _ => "some",
+        };
+        *table.entry((kind, class)).or_insert(0) += 1;
+        if named == 0 {
+            let mut each: HashSet<Option<&str>> = names.into_iter().collect();
+            unlisted += usize::from(each.remove(&None));
+            for n in each.into_iter().flatten() {
+                *other.entry(n).or_insert(0) += 1;
+            }
+        }
+    }
+    let rows = seen.len();
+    println!(
+        "\nticket 10: {rows} rows by kind and channels in sport-named categories (all, some, none): {table:?}"
+    );
+    let mut counts: Vec<usize> = other.values().copied().collect();
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+    let total: usize = counts.iter().sum();
+    let mut sum = 0;
+    let most = counts
+        .iter()
+        .take_while(|&&c| {
+            let before = sum;
+            sum += c;
+            before * 10 < total * 8
+        })
+        .count();
+    println!(
+        "rows with none: on {} categories without a sport word ({} hold 80 % of {total} row-categories), {unlisted} on a channel with no listed category; largest {:?}",
+        counts.len(),
+        most,
+        &counts[..counts.len().min(10)]
+    );
+    let listed: HashSet<&str> = cats
+        .values()
+        .flatten()
+        .filter_map(|n| n.as_deref())
+        .collect();
+    println!(
+        "shown live categories with channels: {}, {} with a sport word",
+        listed.len(),
+        listed.iter().filter(|n| sporty(n)).count()
+    );
 }
 
 /// Where `t` falls against a run's slots.

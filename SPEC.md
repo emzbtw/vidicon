@@ -393,6 +393,8 @@ progress   (provider_id, kind, stream_id INTEGER, series_id INTEGER NULL,
 category_rule     (provider_id, kind, pattern, PK (provider_id, kind, pattern))
 category_override (provider_id, kind, category_id TEXT, name, shown INTEGER,
                    PK (provider_id, kind, category_id))
+category_sport    (provider_id, kind, category_id TEXT, name,
+                   PK (provider_id, kind, category_id))
 channel_rule      (provider_id, pattern, PK (provider_id, pattern))
 kept_tag          (provider_id, tag, PK (provider_id, tag))
 recording  (id INTEGER PK, provider_id, stream_id INTEGER, channel, guide_id NULL,
@@ -615,6 +617,15 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   its name, if exactly one exists; otherwise it is kept in case the category returns.
   `category_override.name` is refreshed by each import. Rules and overrides
   are written on the writer connection like favourites.
+- **Sport categories** (sports hub ticket 10), per provider, live only,
+  none by default: `category_sport` holds the live categories the user
+  marks as sport (8.2, manage mode). With any marked, the hub lists only
+  matches on channels in them (8.2); a mark whose category is gone does
+  not count. A word list could not tell them: event and PPV categories
+  rarely name a sport, and channels without one air court shows and game
+  shows with ` vs ` titles (6.1). `kind` is always `live`, there so marks
+  are re-pointed after an ID change and renamed by each import exactly
+  as overrides are.
 - **Channel rules** (ticket 25), per provider, none by default, live only: hide
   channels by name, for providers that file channels by format rather than
   region (an `8K|` category kept for its UK channels that also holds `FR:`
@@ -1127,6 +1138,26 @@ Figures are the Xtream provider's, then the M3U provider's, over ticket
   Rows in a likely duplicate pair (all but "neither"): about 75 and 130,
   so about 40 and 65 rows too many.
 
+**Sport categories, counted 2026-12-08 (sports hub ticket 10)** with
+`vidicon --probe-runs`, from the database read-only, counts only, over
+ticket 09's rows: about 1.04k (Xtream) and 1.08k (M3U). A row's channels
+are its airings starting while its first airing is on; a category names
+a sport by `--probe-fixtures`' words (`sport`, `football`, `hockey`,
+`racing` and the like).
+
+- **Rows by their channels' categories:** every channel in one naming a
+  sport about 215 and 65, some 55 and 280, none 775 and 740.
+- **Of those with none:** event channels with a title kick-off about 420 and
+  290, all but one such row on either provider; event channels without one 67
+  and 130; ordinary channels 290 and 320, where ticket 09's sample of 40
+  found 10 shows that are not matches (court shows, a film, game shows,
+  news).
+- **Categories:** those rows sit in 41 and 42 categories with no sport
+  word, 8 and 10 of them holding 80 %. Of about 200 and 160 shown live
+  categories with channels, 33 and 34 name a sport. So marking by word
+  would drop most matches, and marking by hand takes about 40 to 45
+  categories in all (5, "Sport categories").
+
 **An outside fixtures list, counted 2026-12-08 (sports hub ticket 11)**
 with `vidicon --probe-fixtures-list` (devtools), counts only, against
 ESPN's unofficial scoreboards (about 2.6k events, 10 days back and 2
@@ -1587,7 +1618,8 @@ branch).
   they hide in all, and a button saying what Ctrl+K does with the filter
   when it is a tag (`Keep tag “uk” · hides 9800` for the first, `Also keep
   “fr” · shows 410` after, both counting live, or `Stop keeping “uk”`); then
-  one row per category with a `Shown`/`Hidden` pill, the name, `override`
+  one row per category with a `Shown`/`Hidden` pill, the name, on Live a
+  `Sport` pill (accent and `●` when marked, sports hub ticket 10), `override`
   when its own override decides it, and its channel count (`5 of 8` once
   channel rules or kept tags hide some), or its movie or series count. The rows of chips wrap onto more
   lines rather than push their button out of view. Each edit is saved at once and the library behind is
@@ -1908,6 +1940,12 @@ branch).
   favourite first (by its place in Favourites), then the provider's
   order. `+2` and the heading count these channels. Channels hidden by category rules, overrides, channel rules or
   kept tags are left out, and a fixture with none left is not shown.
+  Once any live category is marked sport (5, ticket 10), channels
+  outside the marked ones are left out too, event channels included,
+  and their airings hide no row as earlier ones; with none marked every
+  category counts, and the header adds `· every category: mark sport
+  ones in the list with e, then Ctrl+S` after `Live now and the next
+  48 h`.
   The rows are paged (ADR 0003): a count, then pages of 100 read as
   Slint asks for them, each after the last row of the nearest page held,
   so a jump (`G`) reads keys only up to its page. The minute tick reads
@@ -1918,7 +1956,8 @@ branch).
   and `g`/`G` move; `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the
   Player keys work as in the list; Esc and other keys do nothing there.
   With no fixtures: "No fixtures in the guide, live or in the next
-  48 h." The status bar's hints read `j k move  Enter play  b list  r refresh
+  48 h.", or with categories marked "No fixtures in the categories
+  marked sport, live or in the next 48 h." The status bar's hints read `j k move  Enter play  b list  r refresh
   p provider  ? keys  q quit`,
   and while something plays `b list` and the Player's, the playing
   channel compactly. Mouse: 8.4.
@@ -2309,9 +2348,11 @@ to what the rules say, the override is dropped. Ctrl+Enter adds the filter
 as a rule, or removes it if that rule exists already. Ctrl+H does the
 same with a channel rule (ticket 25). Ctrl+K keeps the filter as a region
 tag, or stops keeping it (ticket 26); it does nothing unless the filter is
-2 or 3 letters, with or without a trailing `:` or `|`. Ctrl+H and Ctrl+K
-do nothing on Movies or Series. Esc leaves. Mouse: a
-click selects, a click on the pill or a double click toggles.
+2 or 3 letters, with or without a trailing `:` or `|`. Ctrl+S marks the
+selected live category as sport for the hub, or unmarks it (sports hub
+ticket 10). Ctrl+H, Ctrl+K and Ctrl+S do nothing on Movies or Series.
+Esc leaves. Mouse: a click selects, a click on the pill or a double
+click toggles, a click on the `Sport` pill marks or unmarks.
 
 ### 8.4 Mouse
 

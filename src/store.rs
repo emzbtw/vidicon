@@ -469,6 +469,17 @@ const MIGRATIONS: &[&str] = &[
     // 37: the teams key folds accents and drops filler words (ticket 09,
     // the user's check). [`migrate`] keys the stored fixtures again.
     "",
+    // 38: live categories the user marks as sport (sports hub ticket 10).
+    // With any marked, the hub lists matches on their channels only. Kept
+    // across imports by id, and by name when the id changes, as
+    // `category_override` is; `kind` is always `live`, there so the two
+    // re-point alike.
+    "CREATE TABLE category_sport (
+         provider_id TEXT NOT NULL,
+         kind TEXT NOT NULL,
+         category_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         PRIMARY KEY (provider_id, kind, category_id));",
 ];
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
@@ -851,6 +862,8 @@ pub struct ManagedCategory {
     pub shown: bool,
     /// Shown or hidden by its own override rather than by the rules.
     pub overridden: bool,
+    /// Marked as sport, for the hub (sports hub ticket 10). Live only.
+    pub sport: bool,
     /// How many channels, movies or series it holds.
     pub titles: i64,
     /// Of `titles`, how many the channel rules hide.
@@ -878,11 +891,14 @@ pub fn managed_categories(
             "SELECT k.category_id, k.name, k.shown, o.shown IS NOT NULL,
                     (SELECT count(*) FROM {table} c
                      WHERE c.provider_id = k.provider_id AND c.category_id = k.category_id),
-                    {hidden}
+                    {hidden}, s.category_id IS NOT NULL
              FROM category k
              LEFT JOIN category_override o
                  ON o.provider_id = k.provider_id AND o.kind = k.kind
                 AND o.category_id = k.category_id
+             LEFT JOIN category_sport s
+                 ON s.provider_id = k.provider_id AND s.kind = k.kind
+                AND s.category_id = k.category_id
              WHERE k.provider_id = ?1 AND k.kind = ?2 ORDER BY k.sort",
             table = kind.table(),
         ))?
@@ -894,6 +910,7 @@ pub fn managed_categories(
                 overridden: r.get(3)?,
                 titles: r.get(4)?,
                 hidden: r.get(5)?,
+                sport: r.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1192,6 +1209,36 @@ pub fn toggle_category(
     Ok(!shown)
 }
 
+/// Marks a live category as sport for the hub, or unmarks it (sports hub
+/// ticket 10). Returns whether it is now marked.
+pub fn toggle_sport(
+    conn: &Connection,
+    provider_id: &str,
+    category_id: &str,
+) -> rusqlite::Result<bool> {
+    let removed = conn.execute(
+        "DELETE FROM category_sport WHERE provider_id = ?1 AND kind = 'live' AND category_id = ?2",
+        params![provider_id, category_id],
+    )?;
+    if removed > 0 {
+        return Ok(false);
+    }
+    let added = conn.execute(
+        "INSERT INTO category_sport (provider_id, kind, category_id, name)
+         SELECT provider_id, kind, category_id, name FROM category
+         WHERE provider_id = ?1 AND kind = 'live' AND category_id = ?2",
+        params![provider_id, category_id],
+    )?;
+    Ok(added > 0)
+}
+
+/// Whether any of the provider's live categories is marked sport, so the
+/// hub lists only their channels' matches.
+pub fn any_sport(conn: &Connection, provider_id: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached(&format!("SELECT EXISTS ({MARKED})"))?
+        .query_row([provider_id], |r| r.get(0))
+}
+
 /// How category rules compare names: case-insensitive, and
 /// compatibility-folded so a rule typed `hd` also matches a name tagged `ᴴᴰ`.
 pub fn fold(s: &str) -> String {
@@ -1342,22 +1389,32 @@ fn apply_category_rules(tx: &Connection, provider_id: &str) -> rusqlite::Result<
 }
 
 /// Like the favourites fallback (SPEC 5), inside an import's transaction:
-/// an override of `kind` whose category is gone moves to the one category
-/// of that kind with the same [`name_norm`]. Otherwise it stays, in case
-/// the category comes back. Then the overrides' names are brought up to
-/// date, for the next ID change.
-fn repoint_category_overrides(
+/// an override or sport mark of `kind` whose category is gone moves to the
+/// one category of that kind with the same [`name_norm`]. Otherwise it
+/// stays, in case the category comes back. Then their names are brought up
+/// to date, for the next ID change.
+fn repoint_category_marks(tx: &Connection, provider_id: &str, kind: Kind) -> rusqlite::Result<()> {
+    for table in ["category_override", "category_sport"] {
+        repoint_by_name(tx, table, provider_id, kind)?;
+    }
+    Ok(())
+}
+
+/// [`repoint_category_marks`] for one table, `category_override` or
+/// `category_sport`.
+fn repoint_by_name(
     tx: &Connection,
+    table: &str,
     provider_id: &str,
     kind: Kind,
 ) -> rusqlite::Result<()> {
     let stale: Vec<(String, String)> = tx
-        .prepare(
-            "SELECT category_id, name FROM category_override o WHERE provider_id = ?1 AND kind = ?2
+        .prepare(&format!(
+            "SELECT category_id, name FROM {table} o WHERE provider_id = ?1 AND kind = ?2
              AND NOT EXISTS (SELECT 1 FROM category k
                              WHERE k.provider_id = o.provider_id AND k.kind = o.kind
-                               AND k.category_id = o.category_id)",
-        )?
+                               AND k.category_id = o.category_id)"
+        ))?
         .query_map(params![provider_id, kind], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     if !stale.is_empty() {
@@ -1373,22 +1430,28 @@ fn repoint_category_overrides(
             };
             // The new id has an override of its own: that one wins.
             tx.execute(
-                "UPDATE OR IGNORE category_override SET category_id = ?4
-                 WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3",
+                &format!(
+                    "UPDATE OR IGNORE {table} SET category_id = ?4
+                     WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3"
+                ),
                 params![provider_id, kind, old, new],
             )?;
             tx.execute(
-                "DELETE FROM category_override WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3",
+                &format!(
+                    "DELETE FROM {table} WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3"
+                ),
                 params![provider_id, kind, old],
             )?;
         }
     }
     tx.execute(
-        "UPDATE category_override SET name = k.name FROM category k
-         WHERE category_override.provider_id = ?1 AND category_override.kind = ?2
-           AND k.provider_id = category_override.provider_id
-           AND k.kind = category_override.kind
-           AND k.category_id = category_override.category_id",
+        &format!(
+            "UPDATE {table} SET name = k.name FROM category k
+             WHERE {table}.provider_id = ?1 AND {table}.kind = ?2
+               AND k.provider_id = {table}.provider_id
+               AND k.kind = {table}.kind
+               AND k.category_id = {table}.category_id"
+        ),
         params![provider_id, kind],
     )?;
     Ok(())
@@ -1399,6 +1462,21 @@ fn repoint_category_overrides(
 /// indexes carry `category_id`, so no channel row is read.
 const NOT_HIDDEN: &str = "(category_id IS NULL OR category_id NOT IN
      (SELECT category_id FROM category WHERE provider_id = ?1 AND kind = 'live' AND NOT shown))";
+
+/// The live categories of provider `?1` marked sport and still listed
+/// (sports hub ticket 10). A mark whose category is gone, kept in case it
+/// comes back, does not count.
+const MARKED: &str = "SELECT s.category_id FROM category_sport s
+     JOIN category k ON k.provider_id = s.provider_id AND k.kind = s.kind
+                    AND k.category_id = s.category_id
+     WHERE s.provider_id = ?1 AND s.kind = 'live'";
+
+/// A channel `ch` the hub lists matches on: in a [`MARKED`] category, or
+/// any when none is. Both sets are built once per query and hold a few
+/// dozen rows at most.
+fn in_sport(ch: &str) -> String {
+    format!("(NOT EXISTS ({MARKED}) OR {ch}.category_id IN ({MARKED}))")
+}
 
 /// A channel no channel rule hides. Like [`NOT_HIDDEN`], a set built once
 /// per query, from `channel_hidden`, which holds hidden channels only.
@@ -2417,7 +2495,7 @@ fn hub_from(and: &str) -> String {
            AND {MATCH_STOP} > ?2 AND p.kickoff < ?3
            AND {and}
            AND {AIRING_P}
-           AND {NOT_HIDDEN} AND {NOT_RULED}
+           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}
          GROUP BY p.kickoff, p.fixture
          HAVING NOT EXISTS (
                SELECT 1 FROM programme e INDEXED BY programme_teams
@@ -2428,11 +2506,15 @@ fn hub_from(and: &str) -> String {
                  AND NOT (e.kickoff_from_title AND p.kickoff_from_title
                           AND e.kickoff <= p.kickoff - {SERIES})
                  AND {AIRING_E}
+                 -- With categories marked, an airing outside them is not the
+                 -- hub's, so it hides no row (ticket 10 review).
                  AND EXISTS (SELECT 1 FROM channel g
                              WHERE g.provider_id = e.provider_id
-                               AND g.guide_id = e.epg_channel_id))",
+                               AND g.guide_id = e.epg_channel_id AND {SPORT_G}))",
         AIRING_P = airing("p"),
         AIRING_E = airing("e"),
+        IN_SPORT = in_sport("c"),
+        SPORT_G = in_sport("g"),
     )
 }
 
@@ -2471,6 +2553,33 @@ pub(crate) fn hub_slots(
         ))
     })?
     .collect()
+}
+
+/// Each guide id's shown channels' live category names, `None` for a
+/// channel whose category the provider does not list: `--probe-runs`
+/// (sports hub ticket 10).
+#[cfg(feature = "devtools")]
+pub(crate) fn guide_categories(
+    conn: &Connection,
+    provider_id: &str,
+) -> rusqlite::Result<std::collections::HashMap<String, Vec<Option<String>>>> {
+    let mut out: std::collections::HashMap<String, Vec<Option<String>>> =
+        std::collections::HashMap::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT c.guide_id, k.name FROM channel c
+         LEFT JOIN category k ON k.provider_id = c.provider_id AND k.kind = 'live'
+             AND k.category_id = c.category_id
+         WHERE c.provider_id = ?1 AND c.guide_id IS NOT NULL
+           AND (k.shown IS NULL OR k.shown) AND {NOT_RULED}"
+    ))?;
+    let rows = stmt.query_map([provider_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+    })?;
+    for row in rows {
+        let (guide, name) = row?;
+        out.entry(guide).or_default().push(name);
+    }
+    Ok(out)
 }
 
 /// Each guide channel's earliest stored programme: `--probe-runs`
@@ -2630,7 +2739,7 @@ pub fn fixture_channels(
                                  AND c.guide_id = p.epg_channel_id
                    WHERE p.provider_id = ?1 AND p.fixture = ?3
                      AND p.kickoff >= ?4 AND p.kickoff < ?5
-                     AND {MATCH_STOP} > ?2 AND {AIRING} AND c.shown
+                     AND {MATCH_STOP} > ?2 AND {AIRING} AND c.shown AND {IN_SPORT}
                      AND NOT EXISTS (SELECT 1 FROM category k
                                      WHERE k.provider_id = ?1 AND k.kind = 'live'
                                        AND k.category_id = c.category_id AND NOT k.shown)
@@ -2647,6 +2756,7 @@ pub fn fixture_channels(
                       c.num, c.category_id, c.rowid
              LIMIT {limit}",
             AIRING = airing("p"),
+            IN_SPORT = in_sport("c"),
         ))?
         .query_map(params![provider_id, now, key, start, stop], |r| {
             total = r.get(6)?;
@@ -3140,6 +3250,7 @@ pub fn remove_provider(
             "download",
             "category_rule",
             "category_override",
+            "category_sport",
             "channel_rule",
             "kept_tag",
             "source_mapping",
@@ -3348,7 +3459,7 @@ pub fn finish_vod_import(
 ) -> rusqlite::Result<()> {
     repoint_favourites(tx, provider_id, kind)?;
     drop_gone_history(tx, provider_id, kind)?;
-    repoint_category_overrides(tx, provider_id, kind)?;
+    repoint_category_marks(tx, provider_id, kind)?;
     apply_category_rules(tx, provider_id)?;
     let column = match kind {
         Kind::Movie => "last_movies_refresh",
@@ -3537,7 +3648,7 @@ pub fn set_playlist_guides(
 pub fn finish_channel_import(tx: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<()> {
     repoint_favourites(tx, provider_id, Kind::Live)?;
     repoint_guide_choices(tx, provider_id)?;
-    repoint_category_overrides(tx, provider_id, Kind::Live)?;
+    repoint_category_marks(tx, provider_id, Kind::Live)?;
     apply_category_rules(tx, provider_id)?;
     apply_channel_rules(tx, provider_id)?;
     drop_gone_history(tx, provider_id, Kind::Live)?;
@@ -5475,6 +5586,7 @@ mod tests {
                  VALUES ('{p}', 'movie', 8, 'Film', 'mkv', 'queued', 1), ('{p}', 'movie', 8, 'Film', 'mkv', 'done', 1);
              INSERT INTO category_rule (provider_id, kind, pattern) VALUES ('{p}', 'live', 'uk');
              INSERT INTO category_override (provider_id, kind, category_id, name, shown) VALUES ('{p}', 'live', '1', 'News', 0);
+             INSERT INTO category_sport (provider_id, kind, category_id, name) VALUES ('{p}', 'live', '1', 'News');
              INSERT INTO channel_rule (provider_id, pattern) VALUES ('{p}', 'fr:');
              INSERT INTO kept_tag (provider_id, tag) VALUES ('{p}', 'uk');
              INSERT INTO app_state (key, value) VALUES ('continue_cleared:{p}', '1');",
@@ -5500,6 +5612,7 @@ mod tests {
             "download",
             "category_rule",
             "category_override",
+            "category_sport",
             "channel_rule",
             "kept_tag",
         ]
@@ -5552,7 +5665,7 @@ mod tests {
         for (table, n) in &kept {
             let want = match *table {
                 "favourite" | "progress" | "history" | "category_rule" | "category_override"
-                | "channel_rule" | "kept_tag" | "app_state" | "download" => 1,
+                | "category_sport" | "channel_rule" | "kept_tag" | "app_state" | "download" => 1,
                 "recording" => 2,
                 _ => 0,
             };
@@ -5841,6 +5954,7 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN competition;
                  ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
+                 DROP TABLE category_sport;
                  PRAGMA user_version = 29;",
             )
             .unwrap();
@@ -5873,6 +5987,7 @@ mod tests {
                      ('p', 'a', 0, 60, 'Coastal Cup | Northwind VS Juniper'),
                      ('p', 'a', 60, 120, 'Evening News'),
                      ('q', 'b', 0, 60, 'Harbour Town @ Juniper');
+                 DROP TABLE category_sport;
                  PRAGMA user_version = 31;",
             )
             .unwrap();
@@ -5913,6 +6028,7 @@ mod tests {
                      fixture, competition, kickoff, kickoff_from_title) VALUES
                      ('p', 'a', 0, 60, 'Northwind Atlético de Coast v Juniper',
                          'juniper v northwind atlético de coast', NULL, 0, 0);
+                 DROP TABLE category_sport;
                  PRAGMA user_version = 36;",
             )
             .unwrap();
@@ -5939,6 +6055,7 @@ mod tests {
                          'northwind v juniper ᴸᶦᵛᵉ', NULL, 0, 0),
                      ('p', 'a', 60, 120, 'Cup - Northwind v Juniper Hls',
                          'northwind v juniper hls', NULL, 60, 0);
+                 DROP TABLE category_sport;
                  PRAGMA user_version = 35;",
             )
             .unwrap();
@@ -5969,6 +6086,7 @@ mod tests {
                          'replay: northwind v juniper', 'Replay', 60, 0),
                      ('p', 'a', 120, 180, 'Evening News', NULL, NULL, NULL, NULL);
                  DROP INDEX programme_teams;
+                 DROP TABLE category_sport;
                  PRAGMA user_version = 34;",
             )
             .unwrap();
@@ -6008,6 +6126,7 @@ mod tests {
              ALTER TABLE programme DROP COLUMN kickoff;
              CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
                  WHERE fixture IS NOT NULL;
+             DROP TABLE category_sport;
              PRAGMA user_version = 32;";
         let before_34 = "DROP INDEX programme_teams;
                  DROP INDEX programme_fixture;
@@ -6016,6 +6135,7 @@ mod tests {
                  ON programme (provider_id, kickoff, fixture, stop, start)
                  WHERE fixture IS NOT NULL;
              UPDATE programme SET kickoff = start WHERE fixture IS NOT NULL;
+             DROP TABLE category_sport;
              PRAGMA user_version = 33;";
         for schema in [before_33, before_34] {
             let dir = tempfile::tempdir().unwrap();
@@ -6097,6 +6217,7 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN competition;
                  ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
+                 DROP TABLE category_sport;
                  PRAGMA user_version = 27;",
             )
             .unwrap();

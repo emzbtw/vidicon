@@ -303,3 +303,41 @@ build (four title shapes, one in capitals), against the page budget of
 16 ms. `fixture::teams` now shares `sides` with it; `detect` on 120k
 generated fixture titles took 301 to 315 ms after and 306 to 310 ms
 before, with the same keys.
+
+## Ticket 10: sport categories
+
+Measured 2026-12-08. With any category marked, the hub's read and each
+row's channel lookup add `in_sport`: a channel in a marked category,
+from a set of the provider's marks built once per query (a bloom
+filter in the plan), and whether any mark's category is still listed
+(`MARKED`). The earlier-airing lookup checks its channel the same way.
+The plan still reads `programme_fixture` in order.
+
+### On the user's data
+
+`vidicon --probe-runs` on a copy of the database, migrated by hand to
+38, three runs each way. Marked: the categories whose names have a
+sport word (33 and 34) and the 10 holding the most fixtures without
+one, so the Xtream provider keeps about 940 of 1,000 rows and the M3U
+provider 1,000 of 1,070.
+
+| Metric | Budget | Xtream, none marked | Xtream, marked | M3U, none marked | M3U, marked | |
+|---|---|---|---|---|---|---|
+| A page of 100 hub rows | < 16 ms | 6 to 15 ms | 8 to 16 ms, the first page 17.4 to 17.7 ms every run, one other 22.8 ms | 5 to 11 ms | 10 to 14 ms, one 19.3 ms | over on the first page, accepted by the user (2026-12-08) |
+| Counting the window's rows | | 28 to 36 ms | 34 to 40 ms | 24 to 28 ms | 25 to 29 ms | |
+| The last page, from the top (`G`) | < 150 ms | 33 to 34 ms | 38 to 44 ms | 26 ms | 29 to 30 ms | met |
+
+The marked figures are after the review's fix: an earlier airing on a
+channel outside the marked categories hid the later, marked one, so
+about 50 and 25 matches were missing from the hub (about 890 and 980 rows
+before, 940 and 1,000 after). The fix checks each earlier airing's
+channel against the marks, which costs about 1.5 ms on the first pages.
+Checking it by the marks' primary key instead of the set gave the same
+times (17.5 to 17.9 ms), as did that change in the per-row channel
+lookup before the fix (15.7 to 19.2 ms), so every check shares one set.
+
+### Stress case
+
+`fixture_read_time` (none marked, the generated guide): page median
+2.97 ms, max 3.7 to 4.7 ms; the count 146 to 147 ms; the last page
+143 to 145 ms. Ticket 09's: 2.7 ms, 139 to 143 ms and 139 ms.

@@ -2385,6 +2385,134 @@ mod tests {
         assert!(page(None, 3).is_empty());
     }
 
+    /// Sport categories (ticket 10): with none marked the hub lists every
+    /// category's fixtures; with some, only those on their channels, and a
+    /// match on two channels keeps the marked one alone, even when the
+    /// other airs it first. Counted and paged
+    /// over those rows. The marks survive an import that renames, reorders
+    /// or renumbers the categories.
+    #[test]
+    fn hub_lists_only_marked_sport_categories() {
+        let (_dir, mut conn) = db();
+        let channels = |conn: &mut Connection, cats: &[(&str, &str)], of: [&str; 4]| {
+            let cats: Vec<(String, String)> = cats
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect();
+            let chans: Vec<String> = (1..=4)
+                .map(|id| {
+                    format!(
+                        r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"{}","epg_channel_id":"e{id}"}}"#,
+                        of[id - 1]
+                    )
+                })
+                .collect();
+            let body = format!("[{}]", chans.join(","));
+            write_channels(conn, ("p", "Provider"), &cats, body.as_bytes(), "ts", NOW).unwrap();
+        };
+        let cats = [("1", "Talk"), ("2", "Sport"), ("3", "Ice Hockey")];
+        channels(&mut conn, &cats, ["1", "2", "2", "3"]);
+        let progs = [
+            (1, 1, "Court v Case"),
+            (1, 2, "North v South"),
+            (2, 2, "North v South"),
+            (3, 3, "East v West"),
+            // An hour earlier on an unmarked channel: with marks it hides
+            // no row (review).
+            (4, 2, "East v West"),
+            (4, 4, "Up v Down"),
+        ];
+        let body: String = progs
+            .iter()
+            .map(|(ch, at, title)| {
+                let start = NOW + at * 3600;
+                format!(
+                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
+                    xmltv_stamp(start, 0),
+                    xmltv_stamp(start + 7200, 0),
+                )
+            })
+            .collect();
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        let until = NOW + 48 * 3600;
+        let hub = |conn: &Connection| -> Vec<(String, i64, String)> {
+            store::fixtures(conn, "p", NOW, until, None, 0, 10)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.key, r.channels, r.best.name))
+                .collect()
+        };
+        let row = |key: &str, n: i64, ch: &str| (key.to_string(), n, ch.to_string());
+        let count = |conn: &Connection| store::fixture_count(conn, "p", NOW, until, None).unwrap();
+        let every = [
+            row("case v court", 1, "Channel 1"),
+            row("east v west", 2, "Channel 4"),
+            row("north v south", 2, "Channel 1"),
+            row("down v up", 1, "Channel 4"),
+        ];
+        assert_eq!(hub(&conn), every);
+        assert!(!store::any_sport(&conn, "p").unwrap());
+
+        assert!(store::toggle_sport(&conn, "p", "2").unwrap());
+        assert!(store::any_sport(&conn, "p").unwrap());
+        let marked = [
+            row("north v south", 1, "Channel 2"),
+            row("east v west", 1, "Channel 3"),
+        ];
+        assert_eq!(hub(&conn), marked);
+        assert_eq!(count(&conn), 2);
+        let north = (NOW + 2 * 3600, "north v south");
+        assert_eq!(
+            store::fixture_count(&conn, "p", NOW, until, Some(north)).unwrap(),
+            0
+        );
+        let page = |after, skip| {
+            store::fixtures(&conn, "p", NOW, until, after, skip, 1)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(page(None, 1), ["east v west"]);
+        assert_eq!(page(Some(north), 0), ["east v west"]);
+        assert!(page(None, 2).is_empty());
+        let carrying: Vec<String> =
+            store::fixture_channels(&conn, "p", NOW, (north.0, north.0 + 7200, north.1), 8)
+                .unwrap()
+                .0
+                .into_iter()
+                .map(|c| c.name)
+                .collect();
+        assert_eq!(carrying, ["Channel 2"]);
+
+        // Renamed and reordered, then renumbered: the mark follows.
+        channels(
+            &mut conn,
+            &[("3", "Ice Hockey"), ("2", "SPORT"), ("1", "Talk")],
+            ["1", "2", "2", "3"],
+        );
+        assert_eq!(hub(&conn), marked);
+        channels(
+            &mut conn,
+            &[("1", "Talk"), ("20", "Sport"), ("3", "Ice Hockey")],
+            ["1", "20", "20", "3"],
+        );
+        assert_eq!(hub(&conn), marked);
+        let sport: Vec<String> =
+            store::managed_categories(&conn, "p", Kind::Live, store::Order::Provider)
+                .unwrap()
+                .into_iter()
+                .filter(|c| c.sport)
+                .map(|c| c.id)
+                .collect();
+        assert_eq!(sport, ["20"]);
+
+        // Unmarked again, every category lists.
+        assert!(!store::toggle_sport(&conn, "p", "20").unwrap());
+        assert_eq!(hub(&conn), every);
+        assert_eq!(count(&conn), 4);
+    }
+
     /// A dated title in one slot, such as a replay days later, is not an
     /// event channel's run: its row is the programme, as in ticket 04.
     #[test]
