@@ -52,6 +52,20 @@ Otherwise the logo stays and this ticket closes with the numbers.
   - SPEC 8.2, the demo (`tools/demo/`, competitions or channels that
     name invented-data sports) and the hub screenshot (ticket 08).
 
+## Measured and decided (2026-12-08)
+
+`--probe-runs` (ticket 13 section), Xtream then M3U: about 1k and 1.4k
+rows. Told in order: 60 % on both, first by the category about 90 and
+180, the competition 130 and 240, the channel 300 and 170, the title 65
+and 260. Told by none: 40 % on both, nearly all team names alone on
+general categories, so more words will not reach 80 %. Numbers in
+SPEC 6.1.
+
+Decided with the user: below the bar, so not built now and the row
+keeps the channel logo. The ticket stays open to be revisited (for
+example once more categories are marked sport); the bar may be lowered
+then.
+
 ## Tests
 
 - The word list: a category, a competition, a channel name and a title
@@ -61,13 +75,19 @@ Otherwise the logo stays and this ticket closes with the numbers.
 
 ## Acceptance
 
-- [ ] Measured on both providers; numbers in SPEC 6.1; the user's
+- [x] Measured on both providers; numbers in SPEC 6.1; the user's
   decision recorded here.
 - [ ] If built: tests above pass; `cargo test` and `cargo clippy`
   clean; the page budget met in `docs/perf/sports-hub.md`.
 - [ ] If built: screenshot against `tools/demo/` checked by the user.
 - [ ] If built: checked on both providers by the user.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's measure (2026-12-08); findings
+  fixed: two broadcaster names out of the word list, numbers rounded,
+  per-sport counts and the row naming two sports in SPEC 6.1,
+  percentages rounded rather than cut, `tell` returns a `Told` enum.
+  Left: the probe reads every channel's category into memory (devtools
+  only); the court shows among the hub's rows belong to ticket 10's
+  marks, not this ticket. A build, if it comes, gets its own review.
 
 ## Out of scope
 

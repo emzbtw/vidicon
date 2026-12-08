@@ -1177,6 +1177,29 @@ ahead). Xtream, then M3U: about 880 and 1,150 hub rows.
 - Matching 1k rows against the list takes about 15 ms (release).
   Findings and sources: `research/fixtures-sources.md`.
 
+**Sports told by words, counted 2026-12-08 (sports hub ticket 13)** with
+`vidicon --probe-runs`, from the database read-only, counts only, over
+the hub's rows as it pages them (sport categories applied): about 1k
+(Xtream) and 1.4k (M3U). A source tells a sport when its words (sport,
+league and competition words, 21 sports) name exactly one.
+
+- **Each source alone:** the best channel's category 9 and 13 %, the
+  competition 19 and 21 %, the best channel's name 43 and 20 %, the
+  title 59 and 48 %.
+- **In that order:** 60 % told on both (the first word list gave 50
+  and 53 %; `hoops` and `national league` added about 9 and 7 points,
+  though `national league` also names a baseball league); 40 % told by
+  none on both, nearly all team names alone on general categories
+  (streaming services, pay-per-view, guide lists by country), plus about
+  110 court and divorce shows that are not matches. One row on each
+  provider names two sports and tells none.
+- **By sport,** Xtream then M3U: basketball about 220 and 270, football
+  130 and 210, ice hockey 95 and 80, combat 65 and 95 (these four about
+  85 and 80 % of told rows), rugby 25 and 50, cricket 15 and 50,
+  American football 5 and 35, every other sport 10 or fewer.
+- **Disagreeing sources:** none and about 70 rows, nearly all the
+  channel's name against the title.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.

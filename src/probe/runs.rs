@@ -75,6 +75,7 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
         // Every page of 100 after the last, the slowest, and the last
         // page by offset from the top, as `G` reads it.
         let (mut after, mut slowest, mut times) = (None::<(i64, String)>, 0.0f64, Vec::new());
+        let mut hub = Vec::new();
         loop {
             let t = std::time::Instant::now();
             let page = store::fixtures(
@@ -92,6 +93,7 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
             times.push(ms);
             let Some(last) = page.last() else { break };
             after = Some((last.start, last.key.clone()));
+            hub.extend(page);
         }
         let t = std::time::Instant::now();
         store::fixtures(
@@ -109,8 +111,284 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
             counted.as_secs_f64() * 1000.0,
             t.elapsed().as_secs_f64() * 1000.0
         );
+        let cats = store::channel_categories(&db, &p.id).map_err(|e| e.to_string())?;
+        sports(&hub, &cats);
     }
     Ok(())
+}
+
+/// Sports and their words, lowercased, matched as whole words (ticket
+/// 13). Sport and league words only, no provider data.
+const SPORTS: [(&str, &[&str]); 21] = [
+    (
+        "american football",
+        &[
+            "american football",
+            "nfl",
+            "ncaaf",
+            "cfb",
+            "college football",
+            "high school football",
+            "hs football",
+            "ncaa football",
+            "xfl",
+            "ufl",
+            "cfl",
+            "super bowl",
+        ],
+    ),
+    (
+        "football",
+        &[
+            "football",
+            "soccer",
+            "futbol",
+            "premier league",
+            "epl",
+            "la liga",
+            "laliga",
+            "serie a",
+            "serie b",
+            "bundesliga",
+            "ligue 1",
+            "ligue 2",
+            "champions league",
+            "europa league",
+            "conference league",
+            "fa cup",
+            "national league",
+            "efl",
+            "carabao",
+            "eredivisie",
+            "primeira",
+            "uefa",
+            "fifa",
+            "mls",
+            "liga mx",
+            "spl",
+            "spfl",
+            "a league",
+            "j league",
+            "ucl",
+            "copa",
+        ],
+    ),
+    (
+        "basketball",
+        &[
+            "basketball",
+            "hoops",
+            "nba",
+            "wnba",
+            "ncaab",
+            "cbb",
+            "euroleague",
+            "eurocup",
+            "g league",
+            "nbl",
+            "acb",
+        ],
+    ),
+    (
+        "ice hockey",
+        &["hockey", "nhl", "ahl", "khl", "shl", "ohl", "whl", "echl"],
+    ),
+    ("baseball", &["baseball", "mlb", "npb", "kbo", "milb"]),
+    (
+        "tennis",
+        &[
+            "tennis",
+            "atp",
+            "wta",
+            "wimbledon",
+            "roland garros",
+            "davis cup",
+        ],
+    ),
+    (
+        "cricket",
+        &[
+            "cricket",
+            "t20",
+            "t20i",
+            "odi",
+            "ipl",
+            "bbl",
+            "big bash",
+            "test match",
+            "sa20",
+            "ilt20",
+            "psl",
+            "cpl",
+            "ashes",
+        ],
+    ),
+    (
+        "rugby",
+        &[
+            "rugby",
+            "nrl",
+            "six nations",
+            "top 14",
+            "urc",
+            "super rugby",
+            "state of origin",
+        ],
+    ),
+    (
+        "motorsport",
+        &[
+            "f1",
+            "formula 1",
+            "formula one",
+            "motogp",
+            "nascar",
+            "indycar",
+            "wrc",
+            "wec",
+            "supercars",
+            "motorsport",
+            "motorsports",
+        ],
+    ),
+    (
+        "combat",
+        &[
+            "ufc",
+            "boxing",
+            "mma",
+            "bellator",
+            "pfl",
+            "wwe",
+            "aew",
+            "kickboxing",
+            "wrestling",
+        ],
+    ),
+    ("golf", &["golf", "pga", "lpga", "ryder cup"]),
+    ("darts", &["darts", "pdc"]),
+    ("snooker", &["snooker"]),
+    ("volleyball", &["volleyball"]),
+    ("handball", &["handball"]),
+    ("cycling", &["cycling", "tour de france", "giro"]),
+    ("aussie rules", &["afl", "aussie rules"]),
+    ("gaelic", &["gaa", "hurling", "gaelic"]),
+    ("lacrosse", &["lacrosse", "pll", "nll"]),
+    ("horse racing", &["horse racing"]),
+    ("softball", &["softball"]),
+];
+
+/// What a source's words tell of a row's sport.
+#[derive(Clone, Copy)]
+enum Told {
+    One(&'static str),
+    Several,
+}
+
+/// What `text` tells, `None` with no sport word. American football's
+/// words win over football's, so `college football` is the first.
+fn tell(text: &str) -> Option<Told> {
+    let words: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    let words = format!(
+        " {} ",
+        words.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+    let mut found: Vec<&str> = SPORTS
+        .iter()
+        .filter(|(_, ws)| ws.iter().any(|w| words.contains(&format!(" {w} "))))
+        .map(|(s, _)| *s)
+        .collect();
+    if found.contains(&"american football") {
+        found.retain(|s| *s != "football");
+    }
+    match found.as_slice() {
+        [] => None,
+        [one] => Some(Told::One(one)),
+        _ => Some(Told::Several),
+    }
+}
+
+/// Ticket 13: the hub's rows (as `store::fixtures` pages them, so sport
+/// marks apply) by what tells their sport: the best channel's category,
+/// the competition, the best channel's name, the title, each alone and
+/// in that order; rows by sport, sources that disagree, rows told by
+/// none.
+fn sports(rows: &[store::FixtureRow], cats: &std::collections::HashMap<i64, Option<String>>) {
+    const SOURCES: [&str; 4] = ["category", "competition", "channel", "title"];
+    // Per source alone: rows it tells one sport, rows it names several.
+    let (mut one_alone, mut several_alone) = ([0; 4], [0; 4]);
+    let mut first_by = [0; 4];
+    let mut by_sport: BTreeMap<&str, usize> = BTreeMap::new();
+    let (mut none, mut disagree, mut only_several) = (0, 0, 0);
+    let mut pairs: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for r in rows {
+        let texts = [
+            cats.get(&r.best.key).cloned().flatten().unwrap_or_default(),
+            r.competition.clone().unwrap_or_default(),
+            r.best.name.clone(),
+            r.title.clone(),
+        ];
+        let told: Vec<Option<Told>> = texts.iter().map(|t| tell(t)).collect();
+        for (i, t) in told.iter().enumerate() {
+            match t {
+                Some(Told::One(_)) => one_alone[i] += 1,
+                Some(Told::Several) => several_alone[i] += 1,
+                None => {}
+            }
+        }
+        let one: Vec<(usize, &str)> = told
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| match t {
+                Some(Told::One(s)) => Some((i, *s)),
+                _ => None,
+            })
+            .collect();
+        match one.first() {
+            Some(&(i, sport)) => {
+                first_by[i] += 1;
+                *by_sport.entry(sport).or_insert(0) += 1;
+            }
+            None if told.iter().any(Option::is_some) => only_several += 1,
+            None => none += 1,
+        }
+        if one.iter().any(|(_, s)| *s != one[0].1) {
+            disagree += 1;
+            for (a, (i, x)) in one.iter().enumerate() {
+                for (j, y) in &one[a + 1..] {
+                    if x != y {
+                        *pairs.entry((SOURCES[*i], SOURCES[*j])).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+    let n = rows.len().max(1);
+    let pct = |c: usize| (c * 100 + n / 2) / n;
+    println!("\nticket 13: {} hub rows, sport told", rows.len());
+    for (i, s) in SOURCES.iter().enumerate() {
+        println!(
+            "  by the {s} alone: {} ({} %), two sports or more {}",
+            one_alone[i],
+            pct(one_alone[i]),
+            several_alone[i]
+        );
+    }
+    let told: usize = first_by.iter().sum();
+    println!(
+        "  in order: {told} ({} %), first by {:?}; two sports or more only {only_several}; by none {none} ({} %)",
+        pct(told),
+        SOURCES.iter().zip(first_by).collect::<Vec<_>>(),
+        pct(none)
+    );
+    let mut counts: Vec<_> = by_sport.into_iter().collect();
+    counts.sort_by_key(|&(s, c)| (std::cmp::Reverse(c), s));
+    println!("  by sport: {counts:?}");
+    println!("  rows whose sources disagree: {disagree}, by pair {pairs:?}");
 }
 
 /// Splits [`store::HubSlot`]s, ordered by guide, fixture and start, into

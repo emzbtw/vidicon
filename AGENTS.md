@@ -140,8 +140,10 @@ teams: replays among the stored fixtures, keys that still split, title
 kick-offs that disagree, and the later airings one row per match leaves
 out (reruns, airings beside it, series); then the upcoming rows by
 what could mark a rerun (channel kind, guide reach, spellings, the
-channel's reruns, hour). Counts and title shapes
-(letters as `a`, digits as `9`) only (sports hub tickets 07 and 09).
+channel's reruns, hour); then the hub's rows by which source's words
+tell their sport (category, competition, channel, title). Counts and
+title shapes (letters as `a`, digits as `9`) only (sports hub tickets
+07, 09 and 13).
 `--probe-fixtures-list <path>` matches the hub's rows against an
 outside fixtures list in a JSON file a script fetched (`{"events":
 [{"sport", "league", "start", "sides"}]}`, start in UTC) and prints
