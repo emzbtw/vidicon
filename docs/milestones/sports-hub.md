@@ -85,8 +85,8 @@ matching: a guide programme already belongs to its channel.
   the competition, not the sport; it is the row's competition. Counted
   again after ticket 04 (SPEC 6.1): the prefix is often the event
   channel's name, and words name a sport for 13 to 40 % of rows. To be
-  counted again on ticket 07's one row per match; a ticket of its own
-  if the numbers support it.
+  counted again on ticket 09's rows (one per match, no replays); a
+  ticket of its own if the numbers support it.
 
 ## Carried into the hub tickets
 

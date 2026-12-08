@@ -1,6 +1,6 @@
 # 08: Screenshot, docs and milestone review
 
-Status: open. Blocked by: 05, 06, 07.
+Status: open. Blocked by: 05, 06, 07, 09.
 
 ## Goal
 
