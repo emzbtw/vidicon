@@ -1,6 +1,6 @@
 # 09: One row per match across airings, no replays
 
-Status: open, in progress (hand-off below). Blocked by: 07 (done).
+Status: done. Blocked by: 07 (done).
 
 ## Goal
 
@@ -86,7 +86,7 @@ counted. They stay in the guide and search.
 - [x] Budgets re-measured in `docs/perf/sports-hub.md`: hub reads met
   (one page a run near 17 ms); the import is +6.5 % over ticket 07's,
   about 17 % over the pre-fixture figure, for the user to accept or not.
-- [ ] Checked on both providers by the user: one row per match, no
+- [x] Checked on both providers by the user: one row per match, no
   replays.
 - [x] `code-review` of the ticket's diff; findings fixed (2026-12-08): a
   season ends when the next starts in July; a short day or month word,
@@ -230,3 +230,6 @@ club tags, the probe counting pairs once by keys, and the numbers above
 and in SPEC 6.1. Left: the accent fold written out three times
 (`config::slug`, `probe/fixtures_list`, `fixture::unaccented`) and the
 key as a `home v away` string.
+
+The user's check (2026-12-08, after the fold): passed. The row's name
+(`@`, dates, times, channel tags in it) goes to ticket 12.
