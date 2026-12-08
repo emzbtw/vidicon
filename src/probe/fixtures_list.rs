@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(side_level(&words("northwind rovers"), &side), 2);
         assert_eq!(side_level(&words("northwind"), &side), 1);
         assert_eq!(side_level(&words("rovers"), &side), 0);
-        assert_eq!(side_level(&words("southport rovers"), &side), 0);
+        assert_eq!(side_level(&words("eastmere rovers"), &side), 0);
         let women: Side = vec![words("Northwind Rovers Women")];
         assert_eq!(side_level(&words("northwind rovers"), &women), 0);
         assert_eq!(side_level(&words("northwind women"), &women), 1);

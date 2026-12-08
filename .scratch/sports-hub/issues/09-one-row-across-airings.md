@@ -164,3 +164,39 @@ Left: one team spelled two ways, about 10 and 27 rows. The rule that
 would catch them (one team at a time) costs 7 to 12 % more import or
 the page budget (`docs/perf/sports-hub.md`); the user dropped it and
 asked for research on an outside fixtures source (ticket 11).
+
+## The user's check (2026-12-08, fourth session)
+
+Ticket 11 decided to stay with the guide: no outside fixtures source.
+The user accepts the import cost (about 17 % over the pre-fixture
+figure, `docs/perf/sports-hub.md`): tick the budget box with that.
+
+Reruns still show as `LIVE`. Two the user named were both in the
+stored guide, live airing and reruns, but under keys spelled otherwise,
+so each spelling's first airing was a row (names invented here):
+
+- **Accents and fillers:** the live airing keyed `northwind atletico de
+  coast v harbour city`, the rerun shown live `northwind atlético de
+  coast v harbour city`, another `northwind atletico coast v ...`. The
+  key does not fold accents, and `de` splits it.
+- **Short forms:** the live airing `northwind united v eastmere`, its
+  reruns under that key caught; reruns as `northwind utd v eastmere
+  city` and `northwind v eastmere` each a row.
+
+Decided with the user (2026-12-08), for every fixture, not per team:
+
+1. **Fold accents in the key** (NFD, combining marks off, as
+   `unicode-normalization` already does for search) and drop filler
+   words such as `de`, beside the club tags. A migration keys the stored
+   fixtures again (as 36 did). Tests: an accented and a plain spelling
+   are one row; a rerun under the accented spelling is not a row.
+2. **Then measure** with `--probe-runs` on both providers: rows and
+   keys still split by one side spelled otherwise (short forms:
+   `utd`/`united`, a dropped `city`), and the import time
+   (`fixture_import_time`).
+3. **Decide with the user** on the one-team-at-a-time rule (dropped in
+   the third session for 7 to 12 % more import) with those numbers. No
+   alias table.
+
+Left after that: the user's check on both providers, and a
+`code-review` of the new diff.
