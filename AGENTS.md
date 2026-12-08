@@ -132,6 +132,11 @@ active M3U provider's header feeds from the database as `feed 1`,
 `feed 2`, so no URL lands on the command line. `--poll` then fetches
 each every 30 min for 9 h, conditionally, one line per poll (sports hub
 ticket 01).
+`--probe-runs` counts, from the database alone, every provider's event
+channel runs (one fixture back to back on one channel): their length,
+the date and time shapes in their titles, where the kick-off falls
+against the slots and now, and the hub's rows. Counts and title shapes
+(letters as `a`, digits as `9`) only (sports hub ticket 07).
 
 `VIDICON_FPS=1` scrolls one row per frame (after any `--keys`) and prints
 frame stats every second; `VIDICON_FPS=time` in the guide grid moves the

@@ -61,9 +61,10 @@ often rather than too rarely.
 
 ## Acceptance
 
-- [ ] Measured on both providers; numbers in SPEC 6.1.
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Budgets re-measured in `docs/perf/sports-hub.md`.
+- [x] Measured on both providers; numbers in SPEC 6.1 (`--probe-runs`).
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Budgets re-measured in `docs/perf/sports-hub.md`: met on the
+  user's data; over at the 38k-row stress case, recorded there.
 - [ ] Checked on both providers by the user: one row per match.
 - [ ] `code-review` of the ticket's diff; findings fixed.
 

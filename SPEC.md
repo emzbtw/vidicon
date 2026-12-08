@@ -434,14 +434,18 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   before its first `:` or `|` when that comes before the pattern (a `:`
   between digits is a clock time, not one); both
   NULL otherwise. The import sets them as it writes each programme (7.1).
+  `kickoff` (ticket 07) is when the match starts: the title's day and
+  time read in US Eastern time (6.1, "Event channels' runs"), else the
+  programme's start.
   Columns, not a table of their own: eight statements delete or copy
   programmes (a source's import, pins' shifted copies, the past set
   aside), and a column goes along with each, where a table would need
   each one repeated. A partial index, `programme_fixture (provider_id,
-  start, fixture, stop) WHERE fixture IS NOT NULL`, holds only fixtures,
-  so the hub reads its window in start order without a sort, never
-  scanning the guide. A row is one `(start, fixture)` across the channels
-  whose `guide_id` holds it, so each source's order and pins apply;
+  kickoff, fixture, stop, start) WHERE fixture IS NOT NULL` (ticket 07;
+  on `start` before), holds only fixtures, so the hub reads its window in
+  kick-off order without a sort, never scanning the guide. A row is one
+  `(kickoff, fixture)` across the channels whose `guide_id` holds it, so
+  each source's order and pins apply;
   `channel_by_guide (provider_id, guide_id) WHERE guide_id IS NOT NULL`
   finds them (without it a page took 337 ms). The index costs the import
   SQLite's fast `INSERT OR REPLACE` path: about 8 to 10 % of an import in
@@ -1018,6 +1022,43 @@ next 48 h on shown channels:
   by the channel's category for 3 %. About 30 and 24 shown live
   categories name a sport.
 
+**Event channels' runs, counted 2026-12-08 (sports hub ticket 07)** with
+`vidicon --probe-runs` (devtools), from the database read-only, counts
+and title shapes only. A run is one channel's back-to-back slots of one
+fixture; figures are the Xtream provider's, then the M3U provider's.
+
+- **Runs:** of about 3.1k and 3.9k runs in the window, 1.8k and 1.5k are
+  2+ slots, nearly all 13 to 24. They span the guide, not the match:
+  about 1.7k start at 22:00 UTC and end at 00:00 (Xtream), 1.4k run
+  22:00 to 20:00 (M3U). The other runs are one slot, ordinary channels.
+- **Times in titles** (runs of 2+): about 58 % on both end in a stamp,
+  `(2026-12-08 19:45:00)`. About 20 and 27 % give a month word and a
+  clock (`Dec 8 7:30 PM`), about 14 % (Xtream only) a `d/m` date and a
+  24 h clock, about 1 % an ISO date and `at 7:30pm EST`, 6 and 10 % a
+  clock with no day, 1 and 4 % no time.
+- **Zone:** US Eastern. Every title with both a stamp and a 12 h time
+  (44) labels the latter `ET` and the two agree to the minute; stamps
+  peak at 18:00 to 21:00 with almost none at 00:00 to 02:00, where
+  evening matches in Eastern time would fall in UTC; the other shapes'
+  zone words are `ET`, `EST` and `EDT`. `d/m` titles carry none, and all
+  of them were over 40 days old.
+- **The match against its run:** read in Eastern time, a stamp falls
+  after the run's last slot for about 86 and 78 %, inside it for 12 and
+  20 % (the last slot 4 and 13 %), before it for 2 %. So neither the
+  first nor the last slot is the match; the last is nearer.
+- **Day from the clock alone:** the next such clock after the run's
+  last slot is the stamp's day for only 20 and 17 % (after the first,
+  8 and 4 %), so a clock with no day gives no kick-off.
+- **Stale and far:** about 610 and 400 runs with a kick-off are matches
+  that have ended, most of them days or weeks ago (all `d/m`, nearly all
+  month-word ones); about 570 and 560 start after 48 h, up to weeks
+  ahead.
+- **Hub rows:** one per match (ticket 07) gives about 1.65k rows on the
+  Xtream provider (from 22k) and 2.5k on the M3U provider (from 21.5k):
+  ordinary channels' fixtures (about 1.3k and 2.3k), runs with a kick-off
+  live or within 48 h (about 450 and 370) and runs without one (about
+  140 and 200), less a few that two channels share.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.
@@ -1192,7 +1233,15 @@ build.
   any guide source, a catch-up table or a pin's copy, has its title
   checked for ` v `, ` vs `, ` vs. ` and ` @ ` (not ` @ ` before a digit),
   in any case and spacing, and is marked when it has one. Migration 32
-  marks the programmes stored before it.
+  marks the programmes stored before it. A fixture's `kickoff` (ticket
+  07, 5) is read from its title as it is written: a
+  `(2026-12-08 19:45:00)` stamp, or a `2026-12-08`, `Dec 8` or `8/12`
+  (day first) date beside `7:45 PM` or `19:45`, in US Eastern time with
+  its daylight saving; a date without a year is the one nearest the
+  programme. A clock with no day gives none (6.1), nor does a weekday.
+  Without one it is the programme's start, moved with a pin's shift; a
+  title's kick-off is not moved. Migration 33 fills it for the fixtures
+  stored before it.
 - **Guide sources** (EPG sources ticket 02, 4.1): each enabled source is
   streamed, gunzipped or unpacked from xz when its first bytes say so
   (M3U ticket 05; a pure-Rust decoder, so packages gain no library), with
@@ -1708,24 +1757,30 @@ branch).
   `x` cancels in the Recordings view and `y` and `z` suggest yank and
   undo; `b` suggests ball. The active provider only. The header reads
   `Sports` and `Live now and the next 48 h`, with `82 fixtures` on the
-  right. Rows are the fixtures (5, "Fixtures") airing now
-  or starting in the next 48 h, in start order, one row per
-  `(start, fixture)` across channels. The fixtures fill the left, the
+  right. Rows are the matches (5, "Fixtures") on now or starting in the
+  next 48 h, in kick-off order, one row per `(kickoff, fixture)` across
+  channels (ticket 07): an event channel's back-to-back run of one
+  fixture is one row at its title's kick-off, 2 h long, `LIVE` only from
+  it and gone when it ends, though slots still air; a run whose title
+  gives no day and time is one row at its last slot; a fixture on an
+  ordinary channel is its programme. The fixtures fill the left, the
   selected one's detail panel (420 px) the right, as the main screen's
   list and detail do. A row is the start (`20:30`, with `Today`,
   `Tomorrow` or the weekday under it in accent on the first row of each
   day), or `LIVE` in accent with a progress bar under it (the guide gives the
-  programme's start, not the match clock); the best
+  match's start, not its clock); the best
   channel's logo; the match, then a line with the competition when the
   import found one, the best channel's name, and `+2` when two more
   carry it. The match is the title less the competition prefix, a
-  trailing `(Live)` or kick-off time (`19:45`), with `vs` and `vs.`
+  trailing kick-off stamp (`(2026-12-08 19:45:00)`), `(Live)` or
+  kick-off time (`19:45`), with `vs` and `vs.`
   written `v`. The panel reads top to bottom: `LIVE` in accent while it
   airs and the competition; the two teams large, either side of their
   `v` or `@` (the whole match when it has neither); the day unless
   today, times and length (`Tomorrow · 20:00 – 22:00 · 2 h`); `1 h 5 min
   played · 55 min left` in accent with a progress bar, or `Starts in
-  2 h 15 min`; the best channel's description of it, up to six lines;
+  2 h 15 min`, all of the match, not a slot; the best channel's
+  description of it (of a run, its last slot's), up to six lines;
   then `ON 3 CHANNELS` and those channels with their logos, best first
   and marked `Enter plays`, up to eight, then `and 4 more`. The best
   channel is a favourite first (by its place in Favourites), then the
@@ -1734,7 +1789,7 @@ branch).
   The rows are paged (ADR 0003): a count, then pages of 100 read as
   Slint asks for them, each after the last row of the nearest page held,
   so a jump (`G`) reads keys only up to its page. The minute tick reads
-  them again: a row leaves when its programme ends and `LIVE` progress bars
+  them again: a row leaves when its match ends and `LIVE` progress bars
   move on, the selection staying on its fixture (or the next, once it
   has ended); a guide import does the same, a provider switch starts at
   the top. Enter plays the best channel live. `j`/`k`, arrows, page keys

@@ -137,3 +137,70 @@ rows. On the user's two providers with fixtures (2026-12-07, the
 programmes already stored, detected as `fixture::detect` does): about
 25k and 27k rows, of which about 60 matches (about 130 rows, 0.5 %) on
 each share a start and teams under different keys. Kept as it is.
+
+## Ticket 07: one row per match
+
+Measured 2026-12-08. A row is now `(kickoff, fixture)`: `programme_fixture`
+is on `(provider_id, kickoff, fixture, stop, start)`, and a fixture
+without a kick-off in its title is read only if it is its run's last
+slot, looked up in that index (SPEC 5, "Fixtures").
+
+### On the user's data
+
+`vidicon --probe-runs` on a copy of the database, release build, the M3U
+provider (about 2.5k rows; the Xtream provider's guide was being
+rewritten when copied, about 1.65k rows from an earlier copy):
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| A page of 100 hub rows | < 16 ms | 6 to 8 ms, the first 13 ms | met |
+| Counting the window's rows | | 15 to 23 ms at 2,464 rows | |
+| The last page, from the top (`G`) | < 150 ms | 19 to 28 ms | met |
+
+A row with a kick-off groups its run's 13 to 24 slots, so a page reads
+more programmes than ticket 04's; the first page holds the live ones.
+
+### Stress case: every fixture without a kick-off
+
+The same generated guide as tickets 03 and 04 (37,500 rows, single
+slots, no dates in titles), so every row takes the run lookup:
+`cargo test --release fixture_read_time -- --ignored --nocapture`.
+
+| Metric | Ticket 04 | Ticket 07 |
+|---|---|---|
+| A page of 100 hub rows | median 2.45 ms | median 3.1 ms, max 5.2 ms |
+| Counting 37,500 rows | 66 ms | 103 to 118 ms |
+| The last page, from the top | 68 ms | 106 to 109 ms |
+
+On screen, the 50k-channel demo (38,321 rows, all single slots, the
+command of ticket 04), five runs:
+
+| Metric | Budget | Ticket 04 | Ticket 07 |
+|---|---|---|---|
+| `b` to the hub's first frame | < 150 ms | 97 to 105 ms | 166 to 191 ms, the count 126 to 146 ms |
+| `G` to its frame | < 150 ms | 83 to 88 ms | 154 to 177 ms |
+| `g` back to the top | < 16 ms | 6 to 9 ms | 19 to 26 ms |
+
+Over budget at 38k rows, which the hub no longer reaches: the user's
+providers have about 2.5k. Not tuned further.
+
+What was tried on the way:
+
+- An index on `coalesce(kickoff, start)`: SQLite does not seek a row
+  value `(expr, fixture) > (?, ?)` on it, so each page scanned every
+  row at its start, 20 ms a page in the stress case. A plain `kickoff`
+  column, the start when the title has none, seeks as `start` did.
+- The run lookup by the guide's primary key: 290 ms for the count; by
+  `programme_fixture` (forced with `INDEXED BY`), 100 ms.
+- `fixture_channels` with `LIMIT ?`: a page's 100 best-channel lookups
+  took 10 ms against 2 ms with the limit written into the statement.
+- Without a lower bound the first page scanned the past days and the
+  weeks-old matches event channels list (20 to 25 ms on the user's data).
+  A bound beside the page key made SQLite seek on it instead of the
+  key (30 to 44 ms); it is now the key when there is none.
+
+### Import
+
+`fixture_import_time` gave 12.25, 12.84 and 13.05 s while the demo ran
+beside it, against ticket 03's 11.9 s median; not re-run alone. Reading
+the kick-off touches only fixture titles (about 11 %).

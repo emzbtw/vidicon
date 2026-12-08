@@ -2387,6 +2387,155 @@ mod tests {
         assert!(page(None, 3).is_empty());
     }
 
+    /// One hub row per match (ticket 07): an event channel's back-to-back
+    /// run of a fixture is one row at its title's kick-off, `LIVE` from
+    /// it and gone 2 h after; a run without one is a row at its last
+    /// slot; the same match on two event channels is one row; a fixture
+    /// on an ordinary channel is as before. Counted and paged as one.
+    #[test]
+    fn hub_has_one_row_per_match() {
+        let (_dir, mut conn) = db();
+        let chans: Vec<String> = (1..=7)
+            .map(|id| {
+                format!(
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
+                )
+            })
+            .collect();
+        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
+        // NOW is 2023-11-14 22:13 UTC, 17:13 in New York (EST, UTC-5).
+        let day = 1_699_920_000; // 2023-11-14 00:00 UTC
+        let run = |ch: i64, from: i64, slots: i64, title: &str| {
+            (0..slots)
+                .map(|i| {
+                    (
+                        ch,
+                        from + i * 7200,
+                        from + (i + 1) * 7200,
+                        title.to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut progs = Vec::new();
+        // Five slots from 18:00 UTC, the match at 19:45 New York, 00:45 UTC.
+        progs.extend(run(
+            1,
+            day + 18 * 3600,
+            5,
+            "Event 1 | Northwind v Juniper (2023-11-14 19:45:00)",
+        ));
+        // No time: its last slot, 00:00 UTC.
+        progs.extend(run(2, day + 18 * 3600, 4, "Event 2 | Harbour v Summit"));
+        // One match on two event channels, at 12:00 New York, 17:00 UTC.
+        let both = "Coastal Cup: Northwind @ Harbour (2023-11-15 12:00:00)";
+        progs.extend(run(3, day + 16 * 3600, 3, both));
+        progs.extend(run(4, day + 20 * 3600, 6, both));
+        // An ordinary channel's fixture, one slot of 90 min.
+        progs.push((
+            5,
+            NOW + 3600,
+            NOW + 3600 + 5400,
+            "Coastal League: Juniper v Summit".into(),
+        ));
+        // Played four days ago, and in a week: out of the window.
+        progs.extend(run(
+            6,
+            day + 18 * 3600,
+            3,
+            "Event 6 | Old v Gone (2023-11-10 20:00:00)",
+        ));
+        progs.extend(run(
+            7,
+            day + 18 * 3600,
+            3,
+            "Event 7 | Far v Off (2023-11-21 20:00:00)",
+        ));
+        let body: String = progs
+            .iter()
+            .map(|(ch, start, stop, title)| {
+                format!(
+                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
+                    xmltv_stamp(*start, 0),
+                    xmltv_stamp(*stop, 0),
+                )
+            })
+            .collect();
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+
+        let kickoff = day + 24 * 3600 + 45 * 60;
+        let hub = |now: i64| -> Vec<(i64, i64, String, i64)> {
+            store::fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.start, r.stop, r.best.name, r.channels))
+                .collect()
+        };
+        let row = |start: i64, stop: i64, ch: &str, n: i64| (start, stop, ch.to_string(), n);
+        assert_eq!(
+            hub(NOW),
+            [
+                row(NOW + 3600, NOW + 3600 + 5400, "Channel 5", 1),
+                row(day + 24 * 3600, day + 26 * 3600, "Channel 2", 1),
+                row(kickoff, kickoff + 7200, "Channel 1", 1),
+                row(day + 41 * 3600, day + 43 * 3600, "Channel 3", 2),
+            ]
+        );
+        // Not live while its slots air before the match; live from it.
+        assert!(hub(kickoff - 60).iter().any(|r| r.0 == kickoff));
+        assert!(hub(kickoff + 60).iter().any(|r| r.0 == kickoff));
+        // Gone once the match has ended, though a slot still airs.
+        assert!(!hub(kickoff + 7200).iter().any(|r| r.0 == kickoff));
+        assert!(kickoff + 7200 < day + 28 * 3600);
+
+        // The panel's description is the carrying channel's last slot.
+        let carrying = store::fixture_channels(
+            &conn,
+            "p",
+            NOW,
+            NOW + 48 * 3600,
+            (
+                day + 41 * 3600,
+                &store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 3, 1).unwrap()[0].key,
+            ),
+            8,
+        )
+        .unwrap();
+        assert_eq!(
+            carrying
+                .iter()
+                .map(|c| (c.name.as_str(), c.slot))
+                .collect::<Vec<_>>(),
+            [
+                ("Channel 3", day + 20 * 3600),
+                ("Channel 4", day + 30 * 3600)
+            ]
+        );
+
+        // Counted and paged as rows, not slots.
+        let until = NOW + 48 * 3600;
+        assert_eq!(
+            store::fixture_count(&conn, "p", NOW, until, None).unwrap(),
+            4
+        );
+        let rows = store::fixtures(&conn, "p", NOW, until, None, 0, 10).unwrap();
+        let third = (rows[2].start, rows[2].key.as_str());
+        assert_eq!(
+            store::fixture_count(&conn, "p", NOW, until, Some(third)).unwrap(),
+            2
+        );
+        let page = |after: Option<(i64, &str)>, skip| {
+            store::fixtures(&conn, "p", NOW, until, after, skip, 1)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.start)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(page(Some(third), 0), [day + 41 * 3600]);
+        assert_eq!(page(None, 2), [kickoff]);
+        assert!(page(None, 4).is_empty());
+    }
+
     /// Channels `ch0.uk` .. for the fixture benchmarks, each with a guide.
     fn bench_channels(conn: &mut Connection, n: usize) {
         let ids: Vec<String> = (0..n).map(|i| format!("ch{i}.uk")).collect();

@@ -438,6 +438,14 @@ const MIGRATIONS: &[&str] = &[
      CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
          WHERE fixture IS NOT NULL;
      CREATE INDEX channel_by_guide ON channel (provider_id, guide_id) WHERE guide_id IS NOT NULL;",
+    // 33: when a fixture's match starts (sports hub ticket 07): its
+    // title's [`crate::fixture::kickoff`], else the programme's start; NULL
+    // when not a fixture. The hub orders by it, so the index is on it.
+    // [`migrate`] fills it for the fixtures there.
+    "ALTER TABLE programme ADD COLUMN kickoff INTEGER;
+     DROP INDEX programme_fixture;
+     CREATE INDEX programme_fixture ON programme (provider_id, kickoff, fixture, stop, start)
+         WHERE fixture IS NOT NULL;",
 ];
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
@@ -646,6 +654,9 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 32 {
         fill_fixtures(&tx)?;
     }
+    if version < 33 {
+        fill_kickoffs(&tx)?;
+    }
     tx.commit()
 }
 
@@ -671,6 +682,34 @@ fn fill_fixtures(tx: &Connection) -> rusqlite::Result<()> {
     )?;
     for (provider_id, guide_id, start, f) in found {
         update.execute(params![provider_id, guide_id, start, f.key, f.competition])?;
+    }
+    Ok(())
+}
+
+/// Migration 33's column for the fixtures stored before it.
+fn fill_kickoffs(tx: &Connection) -> rusqlite::Result<()> {
+    let mut found = Vec::new();
+    let mut rows = tx.prepare(
+        "SELECT provider_id, epg_channel_id, start, title FROM programme
+         WHERE fixture IS NOT NULL",
+    )?;
+    let mut rows = rows.query([])?;
+    while let Some(r) = rows.next()? {
+        let start = r.get(2)?;
+        if let Some(k) = crate::fixture::kickoff(r.get_ref(3)?.as_str()?, start) {
+            found.push((r.get::<_, String>(0)?, r.get::<_, String>(1)?, start, k));
+        }
+    }
+    tx.execute(
+        "UPDATE programme SET kickoff = start WHERE fixture IS NOT NULL",
+        [],
+    )?;
+    let mut update = tx.prepare(
+        "UPDATE programme SET kickoff = ?4
+         WHERE provider_id = ?1 AND epg_channel_id = ?2 AND start = ?3",
+    )?;
+    for (provider_id, guide_id, start, kickoff) in found {
+        update.execute(params![provider_id, guide_id, start, kickoff])?;
     }
     Ok(())
 }
@@ -2232,29 +2271,86 @@ pub fn programmes(
     .collect()
 }
 
-/// The sports hub's fixture programmes (SPEC 8.2): the window's, on the
-/// provider's shown channels, read through each channel's `guide_id` so
-/// each source's order and pins apply. `?1` provider, `?2` now, `?3` until.
-fn hub_from() -> String {
+/// When a fixture programme's match ends: 2 h after its title's
+/// kick-off (every fixture programme measured was 2 h, ticket 07), or the
+/// programme's own stop when it has none.
+const MATCH_STOP: &str = "iif(p.kickoff = p.start, p.stop, p.kickoff + 7200)";
+
+/// A hub row after the key `(?4, ?5)`.
+const AFTER: &str = "(p.kickoff, p.fixture) > (?4, ?5)";
+
+/// A match that started this long ago has ended: fixture programmes are
+/// 2 h (6.1). The hub reads from `now` less this, so the index skips the
+/// past days the guide keeps and the weeks-old matches event channels
+/// still list; from the start a page took 20 to 25 ms (ticket 07). SQLite
+/// seeks on one lower bound, so it is the page key's when there is none.
+const LONGEST_MATCH: i64 = 86_400;
+
+/// The sports hub's fixture programmes (SPEC 8.2): those whose match is
+/// on now or starts before until, on the provider's shown channels, read
+/// through each channel's `guide_id` so each source's order and pins
+/// apply. A row is a `(kickoff, fixture)`. An event channel repeats a
+/// fixture back to back in each slot until it is played (ticket 07): with
+/// its title's kick-off every slot has the same `kickoff`, so they group
+/// into one row; without one only the run's last slot is read, a row at
+/// that slot. The next slot is looked for in `programme_fixture`, as
+/// its `kickoff` is its start: by the guide's key, counting 37k rows took
+/// 290 ms. `?1` provider, `?2` now, `?3` until; `and`, the caller's own
+/// conditions, comes before the run's lookup.
+fn hub_from(and: &str) -> String {
     format!(
         "FROM programme p
          JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
-         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL AND p.stop > ?2 AND p.start < ?3
+         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL
+           AND {MATCH_STOP} > ?2 AND p.kickoff < ?3
+           AND {and}
+           AND (p.kickoff != p.start OR NOT EXISTS (
+               SELECT 1 FROM programme n INDEXED BY programme_fixture
+               WHERE n.provider_id = p.provider_id AND n.fixture IS NOT NULL
+                 AND n.kickoff = p.stop AND n.fixture = p.fixture
+                 AND n.epg_channel_id = p.epg_channel_id AND n.start = p.stop))
            AND {NOT_HIDDEN} AND {NOT_RULED}"
     )
+}
+
+/// A fixture programme for `--probe-runs`: `(guide_id, fixture, start,
+/// stop, title)`.
+#[cfg(feature = "devtools")]
+pub(crate) type HubSlot = (String, String, i64, i64, String);
+
+/// Every fixture programme on a shown channel in `from..until`, by
+/// channel, fixture and start: `--probe-runs` (sports hub ticket 07).
+#[cfg(feature = "devtools")]
+pub(crate) fn hub_slots(
+    conn: &Connection,
+    provider_id: &str,
+    from: i64,
+    until: i64,
+) -> rusqlite::Result<Vec<HubSlot>> {
+    conn.prepare(&format!(
+        "SELECT DISTINCT p.epg_channel_id, p.fixture, p.start, p.stop, p.title
+         FROM programme p
+         JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL AND p.stop > ?2 AND p.start < ?3
+           AND {NOT_HIDDEN} AND {NOT_RULED}
+         ORDER BY 1, 2, 3"
+    ))?
+    .query_map(params![provider_id, from, until], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })?
+    .collect()
 }
 
 /// [`fixtures`]' query, public to the benchmark that prints its plan.
 pub(crate) fn fixtures_query() -> String {
     format!(
-        "SELECT p.start, max(p.stop), p.fixture, min(p.title), p.competition,
-             count(DISTINCT c.rowid)
+        "SELECT p.kickoff, max({MATCH_STOP}), p.fixture,
+             min(p.title), p.competition, count(DISTINCT c.rowid)
          {HUB_FROM}
-           AND (p.start, p.fixture) > (?4, ?5)
-         GROUP BY p.start, p.fixture
-         ORDER BY p.start, p.fixture
+         GROUP BY p.kickoff, p.fixture
+         ORDER BY p.kickoff, p.fixture
          LIMIT ?6",
-        HUB_FROM = hub_from()
+        HUB_FROM = hub_from(AFTER)
     )
 }
 
@@ -2262,6 +2358,8 @@ pub(crate) fn fixtures_query() -> String {
 /// carrying it (sports hub tickets 03 and 04).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FixtureRow {
+    /// When the match starts and ends: its title's kick-off and 2 h after,
+    /// or its programme's times.
     pub start: i64,
     pub stop: i64,
     /// [`crate::fixture::Fixture::key`]: with `start`, the row's key.
@@ -2284,6 +2382,9 @@ pub struct FixtureChannel {
     pub icon_url: Option<String>,
     /// Where its guide, and so the fixture's description, is kept.
     pub guide_id: String,
+    /// The start of its programme for the fixture, the last slot of a
+    /// run: where the description is.
+    pub slot: i64,
 }
 
 /// Up to `limit` fixtures airing at `now` or starting before `until`, in
@@ -2299,18 +2400,18 @@ pub fn fixtures(
     limit: usize,
 ) -> rusqlite::Result<Vec<FixtureRow>> {
     let mut after = after.map(|(start, key)| (start, key.to_owned()));
+    let from = (now - LONGEST_MATCH, String::new());
     if skip > 0 {
         // Keys only up to the page: counting each skipped row's channels
         // took 290 ms to the end of 37k rows, this 70 ms.
-        let (start, key) = after.unwrap_or((i64::MIN, String::new()));
+        let (start, key) = after.unwrap_or(from.clone());
         after = conn
             .prepare_cached(&format!(
-                "SELECT p.start, p.fixture {HUB_FROM}
-                   AND (p.start, p.fixture) > (?4, ?5)
-                 GROUP BY p.start, p.fixture
-                 ORDER BY p.start, p.fixture
+                "SELECT p.kickoff, p.fixture {HUB_FROM}
+                 GROUP BY p.kickoff, p.fixture
+                 ORDER BY p.kickoff, p.fixture
                  LIMIT 1 OFFSET ?6",
-                HUB_FROM = hub_from()
+                HUB_FROM = hub_from(AFTER)
             ))?
             .query_row(
                 params![provider_id, now, until, start, key, skip as i64 - 1],
@@ -2321,7 +2422,7 @@ pub fn fixtures(
             return Ok(Vec::new());
         }
     }
-    let (after_start, after_key) = after.unwrap_or((i64::MIN, String::new()));
+    let (after_start, after_key) = after.unwrap_or(from);
     let rows: Vec<(i64, i64, String, String, Option<String>, i64)> = conn
         .prepare_cached(&fixtures_query())?
         .query_map(
@@ -2365,7 +2466,8 @@ pub fn fixtures(
 
 /// Up to `limit` of the shown channels carrying the fixture `(start,
 /// key)` in the window, best first: favourites in their order, then the
-/// provider's.
+/// provider's. The limit is written into the statement: bound as a
+/// parameter, a page's 100 lookups took 10 ms instead of 2 (ticket 07).
 pub fn fixture_channels(
     conn: &Connection,
     provider_id: &str,
@@ -2375,26 +2477,24 @@ pub fn fixture_channels(
     limit: usize,
 ) -> rusqlite::Result<Vec<FixtureChannel>> {
     conn.prepare_cached(&format!(
-        "SELECT c.rowid, c.name, c.icon_url, c.guide_id {HUB_FROM}
-           AND p.start = ?4 AND p.fixture = ?5
+        "SELECT c.rowid, c.name, c.icon_url, c.guide_id, max(p.start) {HUB_FROM}
+         GROUP BY c.rowid
          ORDER BY (SELECT position FROM favourite f
                    WHERE f.provider_id = ?1 AND f.kind = 'live' AND f.stream_id = c.stream_id)
                   NULLS LAST,
                   c.num, c.category_id, c.rowid
-         LIMIT ?6",
-        HUB_FROM = hub_from()
+         LIMIT {limit}",
+        HUB_FROM = hub_from("p.kickoff = ?4 AND p.fixture = ?5")
     ))?
-    .query_map(
-        params![provider_id, now, until, start, key, limit as i64],
-        |r| {
-            Ok(FixtureChannel {
-                key: r.get(0)?,
-                name: r.get(1)?,
-                icon_url: r.get(2)?,
-                guide_id: r.get(3)?,
-            })
-        },
-    )?
+    .query_map(params![provider_id, now, until, start, key], |r| {
+        Ok(FixtureChannel {
+            key: r.get(0)?,
+            name: r.get(1)?,
+            icon_url: r.get(2)?,
+            guide_id: r.get(3)?,
+            slot: r.get(4)?,
+        })
+    })?
     .collect()
 }
 
@@ -2410,9 +2510,10 @@ pub fn fixture_count(
     let (before_start, before_key) = before.unwrap_or((i64::MAX, ""));
     conn.prepare_cached(&format!(
         "SELECT count(*) FROM (SELECT 1 {HUB_FROM}
-           AND (p.start, p.fixture) < (?4, ?5)
-         GROUP BY p.start, p.fixture)",
-        HUB_FROM = hub_from()
+         GROUP BY p.kickoff, p.fixture)",
+        HUB_FROM = hub_from(&format!(
+            "p.kickoff > ?2 - {LONGEST_MATCH} AND (p.kickoff, p.fixture) < (?4, ?5)"
+        ))
     ))?
     .query_row(
         params![provider_id, now, until, before_start, before_key],
@@ -3365,11 +3466,12 @@ pub fn insert_programme(
     provider_id: &str,
     p: &NewProgramme,
 ) -> rusqlite::Result<()> {
-    let (fixture, competition) = fixture_columns(p.title);
+    let (fixture, competition, kickoff) = fixture_columns(p.title, p.start);
     tx.prepare_cached(
         "INSERT OR REPLACE INTO programme
-             (provider_id, epg_channel_id, start, stop, title, description, fixture, competition)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (provider_id, epg_channel_id, start, stop, title, description, fixture, competition,
+              kickoff)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?
     .execute(params![
         provider_id,
@@ -3380,14 +3482,19 @@ pub fn insert_programme(
         p.description,
         fixture,
         competition,
+        kickoff,
     ])?;
     Ok(())
 }
 
-/// `programme.fixture` and `competition` for a title, NULL when it is
-/// not a fixture.
-fn fixture_columns(title: &str) -> (Option<String>, Option<String>) {
-    crate::fixture::detect(title).map_or((None, None), |f| (Some(f.key), f.competition))
+/// `programme.fixture`, `competition` and `kickoff` (the title's, else
+/// `start`) for a title starting at `start`, NULL when it is not a
+/// fixture.
+fn fixture_columns(title: &str, start: i64) -> (Option<String>, Option<String>, Option<i64>) {
+    crate::fixture::detect(title).map_or((None, None, None), |f| {
+        let kickoff = crate::fixture::kickoff(title, start).unwrap_or(start);
+        (Some(f.key), f.competition, Some(kickoff))
+    })
 }
 
 /// A programme from a channel's `get_simple_data_table` (catch-up ticket
@@ -3424,12 +3531,12 @@ pub fn add_table(
     let mut added = 0;
     for p in progs {
         if p.stop <= before && p.stop > now - archive_days * 86_400 && p.start < p.stop {
-            let (fixture, competition) = fixture_columns(&p.title);
+            let (fixture, competition, kickoff) = fixture_columns(&p.title, p.start);
             added += tx
                 .prepare_cached(
                     "INSERT OR IGNORE INTO programme (provider_id, epg_channel_id, start, stop,
-                         title, description, archive, fixture, competition)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                         title, description, archive, fixture, competition, kickoff)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 )?
                 .execute(params![
                     provider_id,
@@ -3441,6 +3548,7 @@ pub fn add_table(
                     p.archive,
                     fixture,
                     competition,
+                    kickoff,
                 ])?;
         } else if p.archive.is_some() {
             tx.prepare_cached(
@@ -3725,9 +3833,10 @@ fn copy_pins(tx: &Connection, provider_id: &str, source: i64) -> rusqlite::Resul
             "WITH {PINNED}
              INSERT OR IGNORE INTO programme
                  (provider_id, epg_channel_id, start, stop, title, description, archive,
-                  fixture, competition)
+                  fixture, competition, kickoff)
              SELECT p.provider_id, g.guide, p.start + 60 * g.shift, p.stop + 60 * g.shift,
-                 p.title, p.description, p.archive, p.fixture, p.competition
+                 p.title, p.description, p.archive, p.fixture, p.competition,
+                 iif(p.kickoff = p.start, p.kickoff + 60 * g.shift, p.kickoff)
              FROM (SELECT DISTINCT base, guide, shift FROM pinned
                    WHERE source_id = ?2 AND shift != 0) g
              JOIN programme p ON p.provider_id = ?1 AND p.epg_channel_id = g.base"
@@ -5551,6 +5660,7 @@ mod tests {
                  DROP INDEX channel_by_guide;
                  ALTER TABLE programme DROP COLUMN fixture;
                  ALTER TABLE programme DROP COLUMN competition;
+                 ALTER TABLE programme DROP COLUMN kickoff;
                  PRAGMA user_version = 29;",
             )
             .unwrap();
@@ -5576,6 +5686,7 @@ mod tests {
                  DROP INDEX channel_by_guide;
                  ALTER TABLE programme DROP COLUMN fixture;
                  ALTER TABLE programme DROP COLUMN competition;
+                 ALTER TABLE programme DROP COLUMN kickoff;
                  INSERT INTO programme (provider_id, epg_channel_id, start, stop, title) VALUES
                      ('p', 'a', 0, 60, 'Coastal Cup | Northwind VS Juniper'),
                      ('p', 'a', 60, 120, 'Evening News'),
@@ -5607,6 +5718,39 @@ mod tests {
         );
     }
 
+    /// Migration 33 fills the kick-off of the fixtures already stored.
+    #[test]
+    fn migration_33_reads_stored_kickoffs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let conn = open(&path).unwrap();
+            conn.execute_batch(
+                "DROP INDEX programme_fixture;
+                 ALTER TABLE programme DROP COLUMN kickoff;
+                 CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
+                     WHERE fixture IS NOT NULL;
+                 INSERT INTO programme (provider_id, epg_channel_id, start, stop, title, fixture)
+                     VALUES
+                     ('p', 'a', 0, 60, 'A v B (2023-11-14 19:45:00)', 'a v b (2023-11-14 19:45:00)'),
+                     ('p', 'a', 60, 120, 'A v B 19:45', 'a v b 19:45'),
+                     ('p', 'a', 120, 180, 'News (2023-11-14 19:45:00)', NULL);
+                 PRAGMA user_version = 32;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let kickoffs: Vec<Option<i64>> = conn
+            .prepare("SELECT kickoff FROM programme ORDER BY start")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // A fixture without a day and time in its title starts at its start.
+        assert_eq!(kickoffs, [Some(1_700_009_100), Some(60), None]);
+    }
+
     #[test]
     fn migration_28_fills_the_looser_name_of_stored_channels() {
         let dir = tempfile::tempdir().unwrap();
@@ -5632,6 +5776,7 @@ mod tests {
                  DROP INDEX channel_by_guide;
                  ALTER TABLE programme DROP COLUMN fixture;
                  ALTER TABLE programme DROP COLUMN competition;
+                 ALTER TABLE programme DROP COLUMN kickoff;
                  PRAGMA user_version = 27;",
             )
             .unwrap();

@@ -1989,11 +1989,19 @@ fn hub_day(start: i64, now: i64) -> String {
 }
 
 /// A fixture's teams and what stands between them, `v` or `@`, from its
-/// title without the `competition` prefix, a trailing `(Live)` or kick-off
-/// time; `v` stands for `vs` and `vs.` too. A title with neither is all
+/// title without the `competition` prefix, a trailing kick-off stamp
+/// (`(2026-12-08 19:45:00)`), `(Live)` or kick-off time; `v` stands for `vs` and `vs.` too. A title with neither is all
 /// `home`.
 fn hub_match<'a>(title: &'a str, competition: Option<&str>) -> (&'a str, &'static str, &'a str) {
     let mut title = hub_title(title, competition).trim();
+    // An event channel's kick-off stamp (ticket 07): the row has the time.
+    if let Some((head, tail)) = title.rsplit_once('(')
+        && tail.len() <= 20
+        && tail.ends_with(')')
+        && crate::fixture::stamp(tail).is_some()
+    {
+        title = head.trim_end();
+    }
     if let Some(head) = title
         .len()
         .checked_sub(6)
@@ -5926,11 +5934,12 @@ impl Screen {
             return;
         };
         let channels = self.hub.channels(&r, HUB_DETAIL_CHANNELS);
-        let description = store::description(&self.conn, &provider_id, &r.best.guide_id, r.start)
-            .unwrap_or_else(|e| {
-                log::error!("reading description: {e}");
-                None
-            });
+        let description =
+            store::description(&self.conn, &provider_id, &r.best.guide_id, r.best.slot)
+                .unwrap_or_else(|e| {
+                    log::error!("reading description: {e}");
+                    None
+                });
         self.hub_logos.clear();
         let rows: Vec<HubChannel> = channels
             .iter()
@@ -13092,6 +13101,7 @@ mod tests {
                         name: "Northwind Sport".into(),
                         icon_url: None,
                         guide_id: "nw".into(),
+                        slot: start,
                     },
                 },
                 first,

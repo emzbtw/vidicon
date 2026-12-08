@@ -8,7 +8,8 @@
 //! `--probe-blackout` what a blackout looks like to mpv (ticket 05),
 //! `--probe-epg` how an external guide matches (EPG sources ticket 01),
 //! `--probe-m3u` what a playlist holds (M3U ticket 01), and
-//! `--probe-fixtures` how fixtures look in a guide (sports hub ticket 01).
+//! `--probe-fixtures` how fixtures look in a guide (sports hub ticket 01),
+//! and `--probe-runs` how event channels repeat them (ticket 07).
 //! Never URLs, hosts, credentials or titles, so the output can be pasted
 //! anywhere. Every request to the provider's API goes through the client's
 //! gate (SPEC 6.2).
@@ -32,6 +33,7 @@ mod epg;
 mod fixtures;
 mod m3u;
 mod pause;
+mod runs;
 mod vod;
 
 pub use blackout::run as blackout;
@@ -39,6 +41,7 @@ pub use epg::run as epg;
 pub use fixtures::run as fixtures;
 pub use m3u::run as m3u;
 pub use pause::run as pause;
+pub use runs::run as runs;
 pub use vod::run as vod;
 
 const GAP: Duration = Duration::from_secs(2);
