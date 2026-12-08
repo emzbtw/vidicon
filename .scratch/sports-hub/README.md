@@ -16,3 +16,5 @@ tickets, 03 on, follow 01's numbers.
 | 07 | One hub row per match | 04 |
 | 08 | Screenshot, docs and milestone review | 05, 06, 07, 09 |
 | 09 | One row per match across airings, no replays | 07 |
+| 10 | Sport categories | 09 |
+| 11 | Research an outside fixtures source | none |

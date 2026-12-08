@@ -1117,6 +1117,25 @@ Figures are the Xtream provider's, then the M3U provider's, over ticket
   1.36k; the hub reads about 990 and 1,340, as it also counts an earlier
   airing on a hidden channel.
 
+**An outside fixtures list, counted 2026-12-08 (sports hub ticket 11)**
+with `vidicon --probe-fixtures-list` (devtools), counts only, against
+ESPN's unofficial scoreboards (about 2.6k events, 10 days back and 2
+ahead). Xtream, then M3U: about 880 and 1,150 hub rows.
+
+- **Matched** by both teams' names: about 33 and 41 % (exact 28 and
+  37 %). By kind: US leagues 84 and 74 %, college 70 and 77 %, football
+  33 to 54 %, rugby and youth under 30 %, combat, cricket and high school
+  none. 37 and 29 % of rows name no listed team: shows that are not
+  matches, combat, high school, European basketball.
+- **Airings against the listed kick-off:** rows with a title kick-off
+  at it for about 80 %. Ordinary channels' matched rows (about 50 and
+  310): at it 35 and 44 %, 3 h or more after (reruns) 50 and 22 %, up to
+  2 h before 10 and 20 %, earlier 4 and 13 %.
+- **fixturedownload.com** (about 500 events, same span) matched 7 and
+  10 % alone, and with ESPN the same 33 and 41 % as ESPN alone.
+- Matching 1k rows against the list takes about 15 ms (release).
+  Findings and sources: `research/fixtures-sources.md`.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.

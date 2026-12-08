@@ -142,6 +142,12 @@ out (reruns, airings beside it, series); then the upcoming rows by
 what could mark a rerun (channel kind, guide reach, spellings, the
 channel's reruns, hour). Counts and title shapes
 (letters as `a`, digits as `9`) only (sports hub tickets 07 and 09).
+`--probe-fixtures-list <path>` matches the hub's rows against an
+outside fixtures list in a JSON file a script fetched (`{"events":
+[{"sport", "league", "start", "sides"}]}`, start in UTC) and prints
+counts only: rows matched exactly and loosely by kind of competition,
+and where matched airings fall against the listed kick-off (sports hub
+ticket 11, `research/fixtures-sources.md`). It fetches nothing.
 
 `VIDICON_FPS=1` scrolls one row per frame (after any `--keys`) and prints
 frame stats every second; `VIDICON_FPS=time` in the guide grid moves the

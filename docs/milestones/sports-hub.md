@@ -88,6 +88,12 @@ matching: a guide programme already belongs to its channel.
   counted again on ticket 09's rows (one per match, no replays); a
   ticket of its own if the numbers support it.
 
+- **No outside fixtures source (ticket 11, 2026-12-08):** the free
+  sources with no sign-up (ESPN, fixturedownload.com, openfootball)
+  match a third to two fifths of the hub's rows and none covers combat,
+  high school, cricket or most rugby, so the hub stays with the guide
+  (`research/fixtures-sources.md`).
+
 ## Carried into the hub tickets
 
 - **Event channels** (ticket 07): every fixture programme is exactly
@@ -109,7 +115,10 @@ matching: a guide programme already belongs to its channel.
 ## Later
 
 - Live scores, after a research ticket on a stable source.
-- An outside fixtures source for the hub: researched in ticket 11.
+- Formula 1 sessions in the hub: not `A v B` titles, so a detection of
+  its own, sessions and UTC times from a free source (ESPN, Jolpica-F1),
+  the guide programme found by time and words on the channels airing
+  it (`research/fixtures-sources.md`, "Motorsport").
 - Followed teams: fixtures of starred teams first.
 - Reminders when a fixture starts. The app has no notifications yet.
 - A setting to open the hub on a chosen provider.
