@@ -1342,18 +1342,21 @@ mod tests {
         assert_eq!(hub(&conn), [(NOW + H, "cup: summit v juniper".into(), 2)]);
     }
 
-    /// A title's kick-off on its programme's start is still the title's: a
-    /// pin's shift leaves it, and the row is 2 h, not the slot's 1 h.
+    /// A title's kick-off on a run's slot start is still the title's: a
+    /// pin's shift leaves it, and the row is 2 h, not to the slot's end.
     #[test]
     fn a_title_kickoff_on_the_slot_start_stays_the_titles() {
         let (_dir, mut conn) = db();
         // 2023-11-14 18:00 in New York.
         let t = 1_700_002_800;
-        let guide = format!(
-            r#"<tv><programme start="{}" stop="{}" channel="h1"><title>Cup: Summit v Juniper (2023-11-14 18:00:00)</title></programme></tv>"#,
-            xmltv_stamp(t, 0),
-            xmltv_stamp(t + H, 0)
-        );
+        let slot = |a: i64| {
+            format!(
+                r#"<programme start="{}" stop="{}" channel="h1"><title>Cup: Summit v Juniper (2023-11-14 18:00:00)</title></programme>"#,
+                xmltv_stamp(a, 0),
+                xmltv_stamp(a + H, 0)
+            )
+        };
+        let guide = format!("<tv>{}{}</tv>", slot(t - H), slot(t));
         write_epg(&mut conn, "p", guide.as_bytes(), 0, NOW).unwrap();
         let hub = |conn: &Connection| -> Vec<(i64, i64, i64)> {
             store::fixtures(conn, "p", NOW, NOW + 48 * H, None, 0, 10)

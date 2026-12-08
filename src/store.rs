@@ -720,6 +720,37 @@ fn fill_kickoffs(tx: &Connection) -> rusqlite::Result<()> {
     for (provider_id, guide_id, start, kickoff) in found {
         update.execute(params![provider_id, guide_id, start, kickoff])?;
     }
+    let providers: Vec<String> = tx
+        .prepare("SELECT DISTINCT provider_id FROM programme WHERE kickoff_from_title")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for provider_id in providers {
+        drop_single_slot_kickoffs(tx, &provider_id)?;
+    }
+    Ok(())
+}
+
+/// Puts a fixture whose title gives a kick-off back at its start when it
+/// starts after that match ended and no slot of it is back to back with
+/// it on its channel: a replay, an ordinary channel's programme (ticket
+/// 07). An event channel's slots air before and during the match, and
+/// the guide may hold only a run's last slot, so one slot alone is not
+/// enough. A run's slots share the title's kick-off, so
+/// `programme_fixture` finds them. After an import writes its
+/// programmes, before pins copy them.
+fn drop_single_slot_kickoffs(tx: &Connection, provider_id: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE programme AS p SET kickoff = start, kickoff_from_title = 0
+         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL AND p.kickoff_from_title
+           AND p.start >= p.kickoff + 7200
+           AND NOT EXISTS (
+               SELECT 1 FROM programme n INDEXED BY programme_fixture
+               WHERE n.provider_id = p.provider_id AND n.fixture IS NOT NULL
+                 AND n.kickoff = p.kickoff AND n.fixture = p.fixture
+                 AND n.epg_channel_id = p.epg_channel_id
+                 AND (n.start = p.stop OR n.stop = p.start))",
+        [provider_id],
+    )?;
     Ok(())
 }
 
@@ -3605,6 +3636,7 @@ pub fn finish_epg_import(tx: &Connection, provider_id: &str, now: i64) -> rusqli
         params![provider_id, now],
     )?;
     tx.execute("DROP TABLE temp.past_programme", [])?;
+    drop_single_slot_kickoffs(tx, provider_id)?;
     if let Some(own) = own_source(tx, provider_id)? {
         copy_pins(tx, provider_id, own)?;
     }
@@ -3985,6 +4017,7 @@ pub fn finish_source_import(
         params![provider_id, now, source],
     )?;
     tx.execute("DROP TABLE temp.past_programme", [])?;
+    drop_single_slot_kickoffs(tx, provider_id)?;
     copy_pins(tx, provider_id, source)?;
     follow_schedules(tx, provider_id)?;
     resolve_guides(tx, provider_id)?;
@@ -5743,7 +5776,7 @@ mod tests {
 
     /// Migrations 33 and 34 fill the kick-off of the fixtures already
     /// stored, and whether it is the title's, from before either and from
-    /// between them.
+    /// between them; a replay is at its start.
     #[test]
     fn migrations_33_and_34_read_stored_kickoffs() {
         let before_33 = "DROP INDEX programme_fixture;
@@ -5768,31 +5801,44 @@ mod tests {
                     "INSERT INTO programme (provider_id, epg_channel_id, start, stop, title, fixture)
                          VALUES
                          ('p', 'a', 0, 60, 'A v B (2023-11-14 19:45:00)', 'a v b (2023-11-14 19:45:00)'),
-                         ('p', 'a', 60, 120, 'A v B 19:45', 'a v b 19:45'),
-                         ('p', 'a', 120, 180, 'News (2023-11-14 19:45:00)', NULL),
-                         ('p', 'a', 1700009100, 1700012700, 'C v D (2023-11-14 19:45:00)',
-                             'c v d (2023-11-14 19:45:00)');",
+                         ('p', 'a', 60, 120, 'A v B (2023-11-14 19:45:00)', 'a v b (2023-11-14 19:45:00)'),
+                         ('p', 'a', 120, 180, 'A v B 19:45', 'a v b 19:45'),
+                         ('p', 'a', 180, 240, 'News (2023-11-14 19:45:00)', NULL),
+                         ('p', 'b', 1700009100, 1700012700, 'C v D (2023-11-14 19:45:00)',
+                             'c v d (2023-11-14 19:45:00)'),
+                         ('p', 'b', 1700012700, 1700016300, 'C v D (2023-11-14 19:45:00)',
+                             'c v d (2023-11-14 19:45:00)'),
+                         ('p', 'c', 1700100000, 1700103600, 'E v F (2023-11-14 19:45:00)',
+                             'e v f (2023-11-14 19:45:00)');",
                 )
                 .unwrap();
                 conn.execute_batch(schema).unwrap();
             }
             let conn = open(&path).unwrap();
             let kickoffs: Vec<(Option<i64>, Option<bool>)> = conn
-                .prepare("SELECT kickoff, kickoff_from_title FROM programme ORDER BY start")
+                .prepare(
+                    "SELECT kickoff, kickoff_from_title FROM programme
+                     ORDER BY epg_channel_id, start",
+                )
                 .unwrap()
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            // A fixture without a day and time in its title starts at its
-            // start; a title's kick-off on the start is still the title's.
+            // A run's slots take the title's kick-off, even on a slot's
+            // start; a fixture without a day and time in its title, or in
+            // one slot after its match, starts at its start.
+            let titled = (Some(1_700_009_100), Some(true));
             assert_eq!(
                 kickoffs,
                 [
-                    (Some(1_700_009_100), Some(true)),
-                    (Some(60), Some(false)),
+                    titled,
+                    titled,
+                    (Some(120), Some(false)),
                     (None, None),
-                    (Some(1_700_009_100), Some(true)),
+                    titled,
+                    titled,
+                    (Some(1_700_100_000), Some(false)),
                 ]
             );
         }

@@ -1242,7 +1242,10 @@ build.
   its daylight saving; a date without a year is the one nearest the
   programme. A clock with no day gives none (6.1), nor does a weekday.
   Without one it is the programme's start, moved with a pin's shift; a
-  title's kick-off is not moved. Migrations 33 and 34 fill it and
+  title's kick-off is not moved. A programme that starts after its
+  title's match ended (2 h after the kick-off) with no slot of it back
+  to back on its channel is a replay: it is at its start too, set after
+  each import writes its programmes. Migrations 33 and 34 fill it and
   `kickoff_from_title` for the fixtures stored before them.
 - **Guide sources** (EPG sources ticket 02, 4.1): each enabled source is
   streamed, gunzipped or unpacked from xz when its first bytes say so

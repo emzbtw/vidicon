@@ -2387,6 +2387,31 @@ mod tests {
         assert!(page(None, 3).is_empty());
     }
 
+    /// A dated title in one slot, such as a replay days later, is not an
+    /// event channel's run: its row is the programme, as in ticket 04.
+    #[test]
+    fn a_dated_fixture_in_one_slot_is_its_programme() {
+        let (_dir, mut conn) = db();
+        import(
+            &mut conn,
+            &br#"[{"stream_id":1,"name":"Channel 1","category_id":"1","epg_channel_id":"e1"}]"#[..],
+        )
+        .unwrap();
+        let start = NOW + 3600;
+        let body = format!(
+            r#"<tv><programme start="{}" stop="{}" channel="e1"><title>Coastal League: Juniper v Summit Nov 10 7:30 PM ET</title></programme></tv>"#,
+            xmltv_stamp(start, 0),
+            xmltv_stamp(start + 5400, 0)
+        );
+        epg_import(&mut conn, body.as_bytes()).unwrap();
+        let rows: Vec<(i64, i64)> = store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.start, r.stop))
+            .collect();
+        assert_eq!(rows, [(start, start + 5400)]);
+    }
+
     /// One hub row per match (ticket 07): an event channel's back-to-back
     /// run of a fixture is one row at its title's kick-off, `LIVE` from
     /// it and gone 2 h after; a run without one is a row at its last

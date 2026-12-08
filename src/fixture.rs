@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(k("A v B 2026-11-01 03:00"), Some(utc(2026, 11, 1, 8, 0)));
         // A month word and a clock, 12 h or 24 h.
         assert_eq!(
-            k("NBA: A @ B Dec 8 7:30 PM ET"),
+            k("Coastal League: A @ B Dec 8 7:30 PM ET"),
             Some(utc(2026, 12, 9, 0, 30))
         );
         assert_eq!(
