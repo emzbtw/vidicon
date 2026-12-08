@@ -341,3 +341,48 @@ lookup before the fix (15.7 to 19.2 ms), so every check shares one set.
 `fixture_read_time` (none marked, the generated guide): page median
 2.97 ms, max 3.7 to 4.7 ms; the count 146 to 147 ms; the last page
 143 to 145 ms. Ticket 09's: 2.7 ms, 139 to 143 ms and 139 ms.
+
+## Ticket 06: the filter
+
+Measured 2026-12-08. `/` reads every row of the window with its title,
+competition and the names of the channels airing it
+(`search::Fixtures::read`: the rows query unpaged, then one query of
+every airing in the window with its channel's name, matched to rows in
+Rust), and builds an index like the channel names' (SPEC 8.5). Each
+keystroke matches that index; the rows shown read their best channel as
+a page's rows do, as Slint asks for them.
+
+### On the user's data
+
+`vidicon --probe-runs`, release build, three runs, on the live database
+read-only. Queries of growing length; matches counted, not shown.
+
+| Metric | Budget | Xtream (about 1k rows) | M3U (about 1.4k rows) | |
+|---|---|---|---|---|
+| Reading the texts, on `/` | < 150 ms (the hub's open) | 101 to 108 ms | 84 to 91 ms | met |
+| A keystroke's match | < 16 ms | 0.2 to 1.3 ms | 0.2 to 0.9 ms | met |
+
+Of the read, the airings query is about 33 ms; the rows query, the
+same as the count's but reading titles, most of the rest.
+
+On the demo (81 rows, debug build), a keystroke to the selection
+moved: about 4 ms, most of it the detail panel.
+
+### Stress case
+
+`cargo test --release fixture_read_time -- --ignored --nocapture`, the
+generated guide of tickets 03 to 10, 37,135 rows, each on two channels:
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| Reading the texts, on `/` | | 802 to 825 ms (rows query about 390 ms, airings about 300 ms, the index about 110 ms) | over the hub's open budget, as opening the hub is at this size (ticket 07) |
+| A keystroke's match | < 16 ms | 1.1 to 11.5 ms (`te`, 37k matches, 6 to 8 ms; `league 4 team 27`, 11.6k, 8 to 11.5 ms) | met |
+
+The user's providers have about 1k rows, so the read was not moved off
+the UI thread.
+
+### Kept through the minute tick
+
+With a filter kept, the minute tick reads the texts again and matches
+again, as the window moves: about 100 ms more on the user's data, on
+top of the tick's own count. Not measured on screen.

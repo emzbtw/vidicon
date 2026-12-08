@@ -1,6 +1,6 @@
 # 06: Filter the hub
 
-Status: open. Blocked by: 04.
+Status: done. Blocked by: 04 (done).
 
 ## Goal
 
@@ -30,8 +30,8 @@ Type to narrow about 40k rows to a team, competition or channel.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 ## Out of scope
 

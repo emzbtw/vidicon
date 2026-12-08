@@ -366,7 +366,7 @@ const KEY_NOTES: [(&str, &str); 7] = [
     ("Account", "1–3 show or hide a login field · Esc closes"),
     (
         "Search",
-        "In the list or the guide: type to filter · Tab all kinds · Enter keeps the filter · Esc clears it",
+        "In the list, the guide or the sports hub: type to filter · Tab all kinds in the list · Enter keeps the filter · Esc clears it",
     ),
     (
         "Manage",
@@ -1787,6 +1787,14 @@ struct Hub {
     logos: Rc<Logos>,
     /// Rows drawn without their logo, by logo URL, to redraw when it comes.
     waiting: RefCell<HashMap<String, Vec<usize>>>,
+    /// The filter's text for every row of the window (ticket 06), read
+    /// when `/` opens it.
+    texts: RefCell<Option<search::Fixtures>>,
+    /// While a query is typed: the rows that match it, as positions in
+    /// `texts`, best first. The rows shown in place of the pages.
+    shown: RefCell<Option<Vec<usize>>>,
+    /// Shown rows read so far, by position in `texts`.
+    found: RefCell<HashMap<usize, store::FixtureRow>>,
 }
 
 impl Hub {
@@ -1797,6 +1805,7 @@ impl Hub {
         let until = now + HUB_AHEAD;
         self.window.set((now, until));
         self.pages.borrow_mut().clear();
+        self.unfilter();
         let count = store::fixture_count(&self.conn, provider_id, now, until, None);
         self.count.set(*count.as_ref().unwrap_or(&0));
         self.notify.reset();
@@ -1813,7 +1822,88 @@ impl Hub {
         self.count.set(0);
         self.pages.borrow_mut().clear();
         self.waiting.borrow_mut().clear();
+        self.unfilter();
         self.notify.reset();
+    }
+
+    /// Reads the filter's texts for the window.
+    fn read_texts(&self) -> rusqlite::Result<()> {
+        let (now, until) = self.window.get();
+        let texts = search::Fixtures::read(&self.conn, &self.provider_id.borrow(), now, until)?;
+        self.texts.replace(Some(texts));
+        Ok(())
+    }
+
+    /// Shows the rows matching `query`, best first, or with an empty one
+    /// the pages again. The texts must be read.
+    fn match_query(&self, search: &mut search::Search, query: &str) {
+        let shown = match query {
+            "" => None,
+            _ => self
+                .texts
+                .borrow()
+                .as_ref()
+                .map(|t| t.matching(search, query)),
+        };
+        self.shown.replace(shown);
+        self.found.borrow_mut().clear();
+        self.waiting.borrow_mut().clear();
+        self.notify.reset();
+    }
+
+    /// Drops the filter and its texts, showing the pages.
+    fn unfilter(&self) {
+        self.texts.replace(None);
+        self.shown.replace(None);
+        self.found.borrow_mut().clear();
+        self.waiting.borrow_mut().clear();
+        self.notify.reset();
+    }
+
+    /// How many rows the filter shows, if a query is typed.
+    fn shown_count(&self) -> Option<usize> {
+        self.shown.borrow().as_ref().map(Vec::len)
+    }
+
+    /// Where the filter shows the row keyed `(start, key)`, if it does.
+    fn shown_position(&self, start: i64, key: &str) -> Option<usize> {
+        let texts = self.texts.borrow();
+        let rows = &texts.as_ref()?.rows;
+        self.shown
+            .borrow()
+            .as_ref()?
+            .iter()
+            .position(|&at| rows[at].start == start && rows[at].key == key)
+    }
+
+    /// The filter's row at position `at` in the texts, with its best
+    /// channel and channel count read as a page's rows are.
+    fn found_row(&self, at: usize) -> Option<store::FixtureRow> {
+        if let Some(row) = self.found.borrow().get(&at) {
+            return Some(row.clone());
+        }
+        let t = self.texts.borrow().as_ref()?.rows.get(at)?.clone();
+        let (now, _) = self.window.get();
+        let (mut best, channels) = store::fixture_channels(
+            &self.conn,
+            &self.provider_id.borrow(),
+            now,
+            (t.start, t.stop, &t.key),
+            1,
+        )
+        .inspect_err(|e| log::error!("reading fixture channels: {e}"))
+        .ok()?;
+        let row = store::FixtureRow {
+            start: t.start,
+            stop: t.stop,
+            key: t.key,
+            title: t.title,
+            competition: t.competition,
+            channels,
+            best: best.pop()?,
+        };
+        self.found.borrow_mut().insert(at, row.clone());
+        Some(row)
     }
 
     /// Where the row keyed `(start, key)` is now, or the row after it if it
@@ -1870,7 +1960,11 @@ impl Hub {
     }
 
     fn row(&self, i: usize) -> Option<store::FixtureRow> {
-        self.page(i / HUB_PAGE)?.get(i % HUB_PAGE).cloned()
+        let at = self.shown.borrow().as_ref().map(|s| s.get(i).copied());
+        match at {
+            Some(at) => self.found_row(at?),
+            None => self.page(i / HUB_PAGE)?.get(i % HUB_PAGE).cloned(),
+        }
     }
 
     /// Up to `limit` of the shown channels airing `r`, best first.
@@ -1904,18 +1998,19 @@ impl Model for Hub {
     type Data = HubItem;
 
     fn row_count(&self) -> usize {
-        self.count.get()
+        self.shown_count().unwrap_or(self.count.get())
     }
 
     fn row_data(&self, i: usize) -> Option<HubItem> {
         let now = import::unix_now();
         let r = self.row(i)?;
         // The first row of its day says the day; live rows say minutes
-        // played instead, so the first row after them says `Today`.
-        let first = i
-            .checked_sub(1)
-            .and_then(|p| self.row(p))
-            .is_none_or(|p| p.start <= now || hub_day(p.start, now) != hub_day(r.start, now));
+        // played instead, so the first row after them says `Today`. Rows
+        // the filter shows, best match first, each say theirs.
+        let first = self.shown_count().is_some()
+            || i.checked_sub(1)
+                .and_then(|p| self.row(p))
+                .is_none_or(|p| p.start <= now || hub_day(p.start, now) != hub_day(r.start, now));
         let icon = r.best.icon_url.as_deref();
         let logo = self.logos.get(icon, ROW_LOGO);
         if let Some(url) = icon.filter(|_| logo.size().width == 0) {
@@ -4998,6 +5093,9 @@ struct Screen {
     hub_selected: usize,
     /// Logo URLs the hub's detail panel is waiting for.
     hub_logos: HashSet<String>,
+    /// The hub's filter (ticket 06), as the guide grid's.
+    hub_query: String,
+    hub_searching: bool,
     guide: Rc<Guide>,
     guide_selected: usize,
     /// The time `j`/`k` keep to in the grid; `None` is now, following the
@@ -5913,16 +6011,19 @@ impl Screen {
             self.load_hub(true);
             return;
         }
+        self.drop_hub_filter();
         self.hub.close();
         self.window().invoke_show_selected();
     }
 
     /// Reads the sports hub's rows for now. `reset` returns it to the top;
     /// otherwise the selection stays on its fixture, or the one after it
-    /// if that has ended.
+    /// if that has ended; with a filter, the selection's place if its
+    /// fixture no longer matches. A filter is kept unless `reset`.
     fn load_hub(&mut self, reset: bool) {
         let t = Instant::now();
         let kept = if reset {
+            self.drop_hub_filter();
             None
         } else {
             self.hub.row(self.hub_selected)
@@ -5932,25 +6033,116 @@ impl Screen {
             log::error!("reading fixtures: {e}");
             self.set_error(&format!("reading fixtures: {e}"));
         }
+        if !self.hub_query.is_empty() {
+            self.read_hub_texts();
+            self.hub.match_query(&mut self.search, &self.hub_query);
+        }
         let n = self.hub.row_count();
         let every = !store::any_sport(&self.conn, &id).unwrap_or_else(|e| {
             log::error!("reading sport categories: {e}");
             false
         });
+        self.show_hub_count();
         let w = self.window();
-        w.set_hub_count(count(n as i64, "fixture").into());
         w.set_hub_every_category(every);
         if reset {
             w.invoke_hub_to_top();
             self.hub_select(0);
         } else {
             // Not scrolled to: the minute tick leaves a view the wheel moved.
-            let at = kept.map_or(0, |r| self.hub.position(r.start, &r.key));
+            let at = match (&kept, self.hub.shown_count()) {
+                (None, _) => 0,
+                (Some(r), None) => self.hub.position(r.start, &r.key),
+                (Some(r), Some(_)) => self
+                    .hub
+                    .shown_position(r.start, &r.key)
+                    .unwrap_or(self.hub_selected),
+            };
             self.hub_selected = at.min(n.saturating_sub(1));
             w.set_hub_selected(self.hub_selected as i32);
             self.hub_detail();
         }
         log::debug!("sports hub: {n} fixtures in {} µs", t.elapsed().as_micros());
+    }
+
+    /// The header's count: the window's fixtures, or how many of them the
+    /// filter shows.
+    fn show_hub_count(&self) {
+        let total = count(self.hub.count.get() as i64, "fixture");
+        let text = match self.hub.shown_count() {
+            Some(n) => format!("{n} of {total}"),
+            None => total,
+        };
+        let w = self.window();
+        w.set_hub_count(text.into());
+        w.set_hub_query(self.hub_query.as_str().into());
+        w.set_hub_searching(self.hub_searching);
+    }
+
+    /// Reads the filter's texts for the hub's window, unless held.
+    fn read_hub_texts(&mut self) {
+        if self.hub.texts.borrow().is_some() {
+            return;
+        }
+        let t = Instant::now();
+        if let Err(e) = self.hub.read_texts() {
+            log::error!("reading fixtures: {e}");
+            self.set_error(&format!("reading fixtures: {e}"));
+        }
+        log::debug!("sports hub texts in {} µs", t.elapsed().as_micros());
+    }
+
+    /// `/` in the hub: opens its filter (SPEC 8.2, 8.5).
+    fn open_hub_search(&mut self) {
+        self.hub_searching = true;
+        self.read_hub_texts();
+        self.show_hub_count();
+    }
+
+    /// Leaving the hub, or a provider switch, drops its filter.
+    fn drop_hub_filter(&mut self) {
+        self.hub_query.clear();
+        self.hub_searching = false;
+        self.hub.unfilter();
+        self.show_hub_count();
+    }
+
+    /// A key while typing in the hub's filter: each edit shows the matching
+    /// rows from the top, best first.
+    fn edit_hub_search(&mut self, key: SearchKey) {
+        let started = Instant::now();
+        match key {
+            SearchKey::Type(text) => self.hub_query.push_str(&text),
+            SearchKey::Backspace => {
+                self.hub_query.pop();
+            }
+            SearchKey::Keep => {
+                self.hub_searching = false;
+                self.show_hub_count();
+                return;
+            }
+            SearchKey::Clear => {
+                // Stay on the selected fixture among them all.
+                let kept = self.hub.row(self.hub_selected);
+                self.drop_hub_filter();
+                let at = kept.map_or(0, |r| self.hub.position(r.start, &r.key));
+                self.hub_select(at);
+                return;
+            }
+            SearchKey::Nav(_) => unreachable!("handled by handle_key"),
+        }
+        self.read_hub_texts();
+        self.hub.match_query(&mut self.search, &self.hub_query);
+        self.show_hub_count();
+        self.window().invoke_hub_to_top();
+        self.hub_select(0);
+        log::debug!(
+            "hub search {:?}: {} of {} in {} µs",
+            self.hub_query,
+            self.hub.row_count(),
+            self.hub.count.get(),
+            started.elapsed().as_micros()
+        );
     }
 
     fn hub_select(&mut self, i: usize) {
@@ -6057,9 +6249,9 @@ impl Screen {
         }
     }
 
-    /// A key in the sports hub (SPEC 8.3): moves, Enter, `b` back, and the
-    /// keys that work anywhere; the Player's as in the list. Others do
-    /// nothing there.
+    /// A key in the sports hub (SPEC 8.3): moves, Enter, `b` back, `/` and
+    /// Esc for its filter, and the keys that work anywhere; the Player's
+    /// as in the list. Others do nothing there.
     fn hub_key(&mut self, action: Action) -> bool {
         let page = self.window().get_page_rows().max(1) as isize;
         let at = |d: isize| self.hub_selected.saturating_add_signed(d);
@@ -6071,6 +6263,10 @@ impl Screen {
             Action::Bottom => self.hub_select(usize::MAX),
             Action::Play => self.hub_play(self.hub_selected),
             Action::Hub => self.toggle_hub(),
+            Action::Search => self.open_hub_search(),
+            Action::ClearFilter if self.hub_searching || !self.hub_query.is_empty() => {
+                self.edit_hub_search(SearchKey::Clear)
+            }
             Action::Control(Control::Live) => self.go_live(),
             Action::Control(c) => self.control(c),
             Action::Record => self.record(),
@@ -11807,6 +12003,15 @@ impl Screen {
                 }
                 None => return false,
             }
+        } else if self.hub_open && self.hub_searching {
+            match search_key(text, ctrl) {
+                Some(SearchKey::Nav(a)) => a,
+                Some(key) => {
+                    self.edit_hub_search(key);
+                    return true;
+                }
+                None => return false,
+            }
         } else if self.searching {
             if text.chars().eq([char::from(slint::platform::Key::Tab)]) {
                 self.toggle_wide();
@@ -12408,6 +12613,9 @@ pub fn run(
         notify: ModelNotify::default(),
         logos: logos.clone(),
         waiting: RefCell::default(),
+        texts: RefCell::default(),
+        shown: RefCell::default(),
+        found: RefCell::default(),
     });
     window.set_hub_rows(ModelRc::from(hub.clone() as Rc<dyn Model<Data = HubItem>>));
     let (index_tx, mut index_rx) = mpsc::unbounded_channel();
@@ -12486,6 +12694,8 @@ pub fn run(
             hub,
             hub_selected: 0,
             hub_logos: HashSet::new(),
+            hub_query: String::new(),
+            hub_searching: false,
             guide_selected: 0,
             guide_anchor: None,
             guide_on_now: true,
@@ -13126,6 +13336,62 @@ mod tests {
 
     fn key(k: Key) -> String {
         char::from(k).to_string()
+    }
+
+    /// Sports hub ticket 06: the hub's model under its filter. Typing
+    /// shows the matching rows; kept, a minute on the window is read again
+    /// and the fixture still matches; cleared, every row shows again with
+    /// the fixture in its place.
+    #[test]
+    fn hub_filter_keeps_and_clears() {
+        use super::*;
+        let (_dir, conn, now) = crate::search::hub_db();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let hub = Hub {
+            conn: Rc::new(conn),
+            provider_id: RefCell::default(),
+            window: Cell::new((0, 0)),
+            count: Cell::new(0),
+            pages: RefCell::default(),
+            notify: ModelNotify::default(),
+            logos: Rc::new(Logos {
+                window: slint::Weak::default(),
+                tx,
+                images: RefCell::default(),
+                failed: RefCell::default(),
+                clock: Cell::new(0),
+            }),
+            waiting: RefCell::default(),
+            texts: RefCell::default(),
+            shown: RefCell::default(),
+            found: RefCell::default(),
+        };
+        hub.load("p", now).unwrap();
+        assert_eq!(hub.row_count(), 2);
+        let mut search = search::Search::new();
+        hub.read_texts().unwrap();
+        // Driftwood TV airs the first match, but is not its best channel.
+        hub.match_query(&mut search, "driftwood");
+        assert_eq!(hub.row_count(), 1);
+        let row = hub.row(0).unwrap();
+        assert_eq!(
+            (row.key.as_str(), row.best.name.as_str(), row.channels),
+            ("juniper v northwind", "Kestrel Sport", 2)
+        );
+
+        // Kept: the minute tick reads the window again and matches again.
+        hub.load("p", now + 60).unwrap();
+        assert_eq!(hub.shown_count(), None);
+        hub.read_texts().unwrap();
+        hub.match_query(&mut search, "driftwood");
+        assert_eq!(hub.shown_position(row.start, &row.key), Some(0));
+        assert_eq!(hub.row(0), Some(row.clone()));
+
+        // Cleared: every row, the fixture at its place among them.
+        hub.unfilter();
+        assert_eq!(hub.row_count(), 2);
+        assert_eq!(hub.position(row.start, &row.key), 0);
+        assert_eq!(hub.row(1).unwrap().key, "quarry v ridge");
     }
 
     /// A sports hub row (sports hub ticket 04): `LIVE` and how far in,

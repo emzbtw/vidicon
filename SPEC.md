@@ -1977,11 +1977,23 @@ branch).
   has ended); a guide import does the same, a provider switch starts at
   the top. Enter plays the best channel live. `j`/`k`, arrows, page keys
   and `g`/`G` move; `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the
-  Player keys work as in the list; Esc and other keys do nothing there.
+  Player keys work as in the list; other keys do nothing there.
+  `/` filters the rows (sports hub ticket 06, 8.5) on the provider's
+  title (so the teams, and words the row's name leaves out), the
+  competition and the names of all the channels airing it, not only the
+  best one's. Typing shows the matching rows best match first, from the
+  top, each non-live row with its day under the start, as neighbours
+  may be days apart; Enter keeps the filter, Esc clears it, back on the
+  selected fixture among them all. The header shows the field (`Team,
+  competition or channel…` while empty), `Enter keeps the filter · Esc
+  clears it` while typing, and the count as `18 of 81 fixtures`; with
+  none matching, "No fixtures match." The minute tick and a guide import
+  keep a filter and match again, the selection on its fixture if it
+  still matches; `b` out and a provider switch drop it.
   With no fixtures: "No fixtures in the guide, live or in the next
   48 h.", or with categories marked "No fixtures in the categories
-  marked sport, live or in the next 48 h." The status bar's hints read `j k move  Enter play  b list  r refresh
-  p provider  ? keys  q quit`,
+  marked sport, live or in the next 48 h." The status bar's hints read `j k move  Enter play  / search  b list
+  r refresh  p provider  ? keys  q quit`,
   and while something plays `b list` and the Player's, the playing
   channel compactly. Mouse: 8.4.
 - **Account dashboard** (ticket 21): `i`, or a click on the status bar's
@@ -2310,7 +2322,7 @@ configurable later.
 | `g` / `G`, Home / End | Top / bottom |
 | `h` / `l`, Left / Right | Previous / next category; in the guide grid, previous / next programme (8.2) |
 | Tab / Shift-Tab | Next / previous kind in the library: Live, Movies, Series, wrapping (VOD ticket 03). In the guide grid, next / previous category |
-| `/` | Search; typing filters live, Tab widens to all kinds and back (8.5), Enter keeps the filter, Esc clears. In the guide grid, its own filter (8.2) |
+| `/` | Search; typing filters live, Tab widens to all kinds and back (8.5), Enter keeps the filter, Esc clears. In the guide grid and the sports hub, their own filters (8.2) |
 | Enter | Play selected channel or movie (VOD ticket 04), a movie or episode from where it stopped (VOD ticket 07); on a series, into its episodes, and there play the selected one (VOD ticket 05, 8.2), or in Continue watching play its next episode (VOD ticket 07); in the guide grid, a past programme the archive keeps from its start (8.2) |
 | `f` | Toggle favourite: the channel, movie or series selected (in a series' episodes, the series) |
 | `J` / `K` | Move favourite down / up (in Favourites only, across kinds) |
@@ -2329,7 +2341,7 @@ configurable later.
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
-| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |
@@ -2419,7 +2431,9 @@ wheel and a drag scroll the list.
 ### 8.5 Search
 
 Fuzzy match (nucleo) over names within the current category, best match
-first; in the guide grid, over the category's guide channels only (8.2).
+first; in the guide grid, over the category's guide channels only (8.2);
+in the sports hub, over its rows' titles, competitions and channel names
+(8.2, sports hub ticket 06).
 `/` in a Live, Movies or Series category searches that kind only; in
 Favourites, Recently played and Continue watching it searches what they
 hold, each title against its own kind's names. The search bar names the
@@ -2476,6 +2490,16 @@ provider: about 58k channel, 183k movie and 49k series names.**
   keystrokes. No FTS prefilter was needed.
 - Tab reads each kind's All keys, 90 to 120 ms at these sizes, once per
   widening and again only after an import or an order change.
+
+**Measured, 2026-12-08 (sports hub ticket 06), release build.** The
+hub's filter holds each row's title, competition and channel names in
+one more index of the same layout, read when `/` opens it (two queries:
+the rows, and every airing in the window with its channel's name) and
+dropped when the filter is cleared or the hub closes (ADR 0003). On the
+user's providers (about 1k and 1.4k rows) the read takes 85 to 108 ms
+and a keystroke 0.2 to 1.3 ms. In the generated stress case (37k rows)
+the read takes about 810 ms and a keystroke 1 to 12 ms.
+`docs/perf/sports-hub.md`.
 
 ## 9. Player (ADR 0002)
 

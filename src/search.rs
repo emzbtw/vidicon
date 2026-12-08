@@ -59,6 +59,17 @@ impl Index {
         }
     }
 
+    /// An index of `texts` keyed by their positions, for a list the caller
+    /// holds rather than a kind's names: the sports hub's rows (sports hub
+    /// ticket 06). Matched with [`Search::filter_in`].
+    fn of(texts: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let mut index = Self::new(Kind::Live);
+        for (i, text) in texts.into_iter().enumerate() {
+            index.insert(i as i64, text.as_ref());
+        }
+        index
+    }
+
     /// Names are NFKC-folded, so `uhd` finds `ᵁᴴᴰ` (SPEC 5 `name_norm`).
     fn insert(&mut self, key: i64, name: &str) {
         let folded: String = name.nfkc().collect();
@@ -176,6 +187,12 @@ impl Search {
         })))
     }
 
+    /// As [`Search::filter`], over an [`Index::of`] the caller holds.
+    fn filter_in(&mut self, index: &Index, keys: &[i64], query: &str) -> Vec<i64> {
+        let pattern = pattern(query);
+        ranked(score(&mut self.matchers, &pattern, keys, |k| index.get(k)))
+    }
+
     /// As [`Search::filter`], for a list of several kinds: `keys` are
     /// [`store::list_key`]s, each matched against its own kind's names,
     /// best match first across kinds. `None` until each kind the list holds
@@ -217,6 +234,47 @@ impl Search {
             }
         }
         Some(groups)
+    }
+}
+
+/// The sports hub's rows and the text its filter matches each on (sports
+/// hub ticket 06, SPEC 8.5): the provider's title, the competition and
+/// the names of the channels airing it, held while the filter is open
+/// (ADR 0003).
+pub struct Fixtures {
+    pub rows: Vec<store::FixtureText>,
+    index: Index,
+    keys: Vec<i64>,
+}
+
+impl Fixtures {
+    pub fn read(
+        conn: &Connection,
+        provider_id: &str,
+        now: i64,
+        until: i64,
+    ) -> rusqlite::Result<Self> {
+        let rows = store::fixture_texts(conn, provider_id, now, until)?;
+        let index = Index::of(rows.iter().map(|r| {
+            let mut text = r.title.clone();
+            for part in r.competition.iter().chain(&r.channels) {
+                text.push_str("  ");
+                text.push_str(part);
+            }
+            text
+        }));
+        let keys = (0..rows.len() as i64).collect();
+        Ok(Self { rows, index, keys })
+    }
+
+    /// The positions in `rows` of those matching `query`, best first;
+    /// equal scores keep the hub's order.
+    pub fn matching(&self, search: &mut Search, query: &str) -> Vec<usize> {
+        search
+            .filter_in(&self.index, &self.keys, query)
+            .into_iter()
+            .map(|k| k as usize)
+            .collect()
     }
 }
 
@@ -301,6 +359,57 @@ fn score<'a>(
             .flat_map(|p| p.join().expect("search thread"))
             .collect()
     })
+}
+
+/// A database for the sports hub's filter (ticket 06): Kestrel Sport and
+/// Driftwood TV, both airing `Coastal League: Northwind v Juniper` an
+/// hour after the time returned, Kestrel Sport `Summit Cup | Quarry v
+/// Ridge` after it, and a programme that is no fixture.
+#[cfg(test)]
+pub(crate) fn hub_db() -> (tempfile::TempDir, Connection, i64) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = store::open(&dir.path().join("v.db")).unwrap();
+    let tx = conn.transaction().unwrap();
+    store::begin_channel_import(&tx, "p", "P", [("a", "Sport")]).unwrap();
+    for (id, name) in [(1, "Kestrel Sport"), (2, "Driftwood TV")] {
+        let epg = format!("k{id}");
+        let c = store::NewChannel {
+            stream_id: id,
+            num: Some(id),
+            name,
+            category_id: Some("a"),
+            epg_channel_id: Some(&epg),
+            icon_url: None,
+            extension: "ts",
+            archive_days: 0,
+            url: None,
+            tvg_name: None,
+            headers: None,
+        };
+        store::insert_channel(&tx, "p", &c).unwrap();
+    }
+    store::finish_channel_import(&tx, "p", 0).unwrap();
+    let now = 1_700_000_000;
+    store::begin_epg_import(&tx, "p", now).unwrap();
+    let progs = [
+        ("k1", 1, "Coastal League: Northwind v Juniper"),
+        ("k2", 1, "Coastal League: Northwind v Juniper"),
+        ("k1", 3, "Summit Cup | Quarry v Ridge"),
+        ("k1", 5, "Evening News"),
+    ];
+    for (epg, h, title) in progs {
+        let p = store::NewProgramme {
+            epg_channel_id: epg,
+            start: now + h * 3600,
+            stop: now + h * 3600 + 7200,
+            title,
+            description: None,
+        };
+        store::insert_programme(&tx, "p", &p).unwrap();
+    }
+    store::resolve_guides(&tx, "p").unwrap();
+    tx.commit().unwrap();
+    (dir, conn, now)
 }
 
 #[cfg(test)]
@@ -610,6 +719,86 @@ mod tests {
         assert_eq!(index.len(), 3);
         assert!(t.elapsed().as_secs() < 1, "waited {:?}", t.elapsed());
         epg.commit().unwrap();
+    }
+
+    /// Sports hub ticket 06: the hub's filter matches a row on its title,
+    /// so a team; its competition; and any channel airing it, not only
+    /// the best one.
+    #[test]
+    fn the_hub_filters_on_teams_competitions_and_channels() {
+        let (_dir, conn, now) = hub_db();
+        let hub = Fixtures::read(&conn, "p", now, now + 48 * 3600).unwrap();
+        let rows: Vec<(&str, Option<&str>, Vec<&str>)> = hub
+            .rows
+            .iter()
+            .map(|r| {
+                let channels = r.channels.iter().map(String::as_str).collect();
+                (r.key.as_str(), r.competition.as_deref(), channels)
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "juniper v northwind",
+                    Some("Coastal League"),
+                    vec!["Driftwood TV", "Kestrel Sport"]
+                ),
+                ("quarry v ridge", Some("Summit Cup"), vec!["Kestrel Sport"]),
+            ]
+        );
+        // The same rows the hub pages, in its order.
+        let paged = store::fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10).unwrap();
+        let keys: Vec<&str> = paged.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(keys, ["juniper v northwind", "quarry v ridge"]);
+        // Driftwood TV is not the first match's best channel.
+        assert_eq!(paged[0].best.name, "Kestrel Sport");
+
+        let mut search = Search::new();
+        let mut find = |q| hub.matching(&mut search, q);
+        // Fuzzy, as the main screen's: the letters of `ridge` are also
+        // scattered through the first row's text, which ranks below.
+        assert_eq!(find("ridge"), [1, 0]);
+        assert_eq!(find("summit cup"), [1]);
+        assert_eq!(find("driftwood"), [0]);
+        assert_eq!(find("northwind driftwood"), [0]);
+        // Ties keep the hub's order.
+        assert_eq!(find("kestrel"), [0, 1]);
+        assert!(find("harbour").is_empty());
+    }
+
+    /// SPEC 10's 16 ms per keystroke at about 40k hub rows (sports hub
+    /// ticket 06), each matched on its title, competition and two
+    /// channels. As [`fifty_thousand_names`], only a guard in debug
+    /// builds; release figures are in `docs/perf/sports-hub.md`.
+    #[test]
+    fn forty_thousand_hub_rows() {
+        let texts: Vec<String> = (0..40_000)
+            .map(|i| {
+                format!(
+                    "League {l}: Team {a} v Team {b} (HD)  League {l}  Channel {c}  Channel {d}",
+                    l = i % 40,
+                    a = i % 997,
+                    b = i % 991,
+                    c = i % 15_000,
+                    d = (i + 7) % 15_000,
+                )
+            })
+            .collect();
+        let index = Index::of(&texts);
+        let keys: Vec<i64> = (0..texts.len() as i64).collect();
+        let mut search = Search::new();
+        for query in ["t", "team 9", "league 4 team 27", "channel 1234"] {
+            let t = Instant::now();
+            let found = search.filter_in(&index, &keys, query);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "40k hub rows, {query:?}: {} matches in {ms:.1} ms",
+                found.len()
+            );
+            assert!(!found.is_empty());
+            assert!(ms < 200.0, "{query:?}: {ms} ms");
+        }
     }
 
     /// SPEC 10: under 16 ms per keystroke at 50k channels. Debug builds of

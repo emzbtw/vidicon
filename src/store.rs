@@ -2813,6 +2813,83 @@ pub fn fixture_count(
     .map(|n| n as usize)
 }
 
+/// A hub row and what the hub's filter matches it on (sports hub ticket
+/// 06).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixtureText {
+    pub start: i64,
+    pub stop: i64,
+    pub key: String,
+    /// One channel's title, as the guide gives it.
+    pub title: String,
+    pub competition: Option<String>,
+    /// The names of the shown channels airing it, as [`fixture_channels`]
+    /// finds them, sorted and without repeats.
+    pub channels: Vec<String>,
+}
+
+/// Every row [`fixtures`] reads for the window, in its order, with the
+/// names of the channels airing each: what the hub's filter matches
+/// (sports hub ticket 06). Two queries, not a lookup per row: the rows,
+/// then every airing in the window with its channel's name.
+pub fn fixture_texts(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+) -> rusqlite::Result<Vec<FixtureText>> {
+    let mut airings: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT DISTINCT p.fixture, p.kickoff, c.name
+         FROM programme p
+         JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL
+           -- An airing beside a row starts before the row's match ends.
+           AND p.kickoff > ?2 - {LONGEST_MATCH} AND p.kickoff < ?3 + {LONGEST_MATCH}
+           AND {MATCH_STOP} > ?2 AND {AIRING}
+           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}",
+        AIRING = airing("p"),
+        IN_SPORT = in_sport("c"),
+    ))?;
+    let rows = stmt.query_map(params![provider_id, now, until], |r| {
+        Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+    })?;
+    for row in rows {
+        let (fixture, kickoff, name) = row?;
+        airings.entry(fixture).or_default().push((kickoff, name));
+    }
+    conn.prepare_cached(&fixtures_query())?
+        .query_map(
+            params![provider_id, now, until, now - LONGEST_MATCH, "", -1],
+            |r| {
+                Ok(FixtureText {
+                    start: r.get(0)?,
+                    stop: r.get(1)?,
+                    key: r.get(2)?,
+                    title: r.get(3)?,
+                    competition: r.get(4)?,
+                    channels: Vec::new(),
+                })
+            },
+        )?
+        .map(|row| {
+            let mut row = row?;
+            // As `fixture_channels` reads a row's airings.
+            let mut names: Vec<String> = airings
+                .get(&row.key)
+                .into_iter()
+                .flatten()
+                .filter(|(kickoff, _)| (row.start..row.stop).contains(kickoff))
+                .map(|(_, name)| name.clone())
+                .collect();
+            names.sort_unstable();
+            names.dedup();
+            row.channels = names;
+            Ok(row)
+        })
+        .collect()
+}
+
 /// The description of a channel's programme starting at `start`, if the
 /// guide has one. The guide grid's detail strip (SPEC 8.2).
 pub fn description(

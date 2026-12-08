@@ -13,6 +13,12 @@ All provider data lives in a local SQLite database.
 - **Exception, amended 2026-09-29:** channel names (with their row keys) are
   held in memory for fuzzy search. Everything else about a channel, and all
   EPG data, is still read from SQLite by page.
+- **Exception, amended 2026-12-08 (sports hub ticket 06):** while the
+  sports hub's filter is open, each hub row's title, competition and the
+  names of the channels airing it are held in memory for the same fuzzy
+  matching: about 1k to 1.4k rows on the user's providers, 37k in the
+  stress case. Read when `/` opens the filter, dropped when Esc clears it
+  or the hub closes. The rows shown are still read from SQLite.
 - Old EPG entries are pruned on import.
 - On launch the app serves the local copy immediately and refreshes in the
   background when data is older than 12 h (6 h selectable).

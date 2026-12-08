@@ -537,7 +537,7 @@ component StatusBar inherits Rectangle {
             text: message != "" ? message
                 : compact-playing != "" ? compact-playing
                 : playing ? (hub ? "b list" : guide ? "t list" : titles ? "Tab kind" : "/ search   t guide") + "   space " + (paused ? "resume" : "pause") + (behind ? "   L live" : "") + (movie ? "" : recording != "" ? "   R stop rec" : "   R record") + "   s stop   m mute   - last channel   q quit"
-                : hub ? "j k move   Enter play   b list   r refresh   p provider   ? keys   q quit"
+                : hub ? "j k move   Enter play   / search   b list   r refresh   p provider   ? keys   q quit"
                 : episodes ? "j k episode   h l season   Enter play   Esc back   ? keys   q quit"
                 : titles ? "Tab kind   f favourite   a order   e categories   r refresh   p provider   ? keys   q quit"
                 : (guide ? "t list" : "/ search   t guide   b sports") + "   f favourite   r refresh   p provider   ? keys   q quit";
@@ -822,6 +822,9 @@ export component AppWindow inherits Window {
     in property <[HubItem]> hub-rows;
     in property <int> hub-selected;
     in property <string> hub-count;
+    // The hub's filter (sports hub ticket 06), as the grid's.
+    in property <bool> hub-searching;
+    in property <string> hub-query;
     // No category is marked sport, so the hub lists every one's fixtures
     // (sports hub ticket 10).
     in property <bool> hub-every-category: true;
@@ -3020,6 +3023,41 @@ export component AppWindow inherits Window {
                     color: Palette.dim;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                if hub-searching : Text {
+                    text: "Enter keeps the filter  ·  Esc clears it";
+                    font-size: 12px;
+                    color: Palette.dim;
+                    vertical-alignment: center;
+                }
+                // The filter: accent while typing, kept after Enter.
+                if hub-searching || hub-query != "" : Rectangle {
+                    width: 320px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: hub-searching ? Palette.accent : Palette.line;
+                    background: hub-searching ? Palette.surface-2 : Palette.surface;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Text {
+                            text: "/";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Palette.accent;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: hub-query != "" ? hub-query + (hub-searching ? "▏" : "") : "Team, competition or channel…";
+                            font-size: 13px;
+                            color: hub-query != "" ? Palette.text : Palette.dim;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
                 }
                 Text {
                     text: hub-count;
@@ -3102,7 +3140,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 if hub-open && hub-rows.length == 0 : Text {
-                    text: hub-every-category
+                    text: hub-query != "" ? "No fixtures match."
+                        : hub-every-category
                         ? "No fixtures in the guide, live or in the next 48 h."
                         : "No fixtures in the categories marked sport, live or in the next 48 h.";
                     color: Palette.dim;

@@ -111,6 +111,26 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
             counted.as_secs_f64() * 1000.0,
             t.elapsed().as_secs_f64() * 1000.0
         );
+        // The filter (ticket 06): its texts, read on `/`, then a match per
+        // keystroke, for queries of growing length.
+        let t = std::time::Instant::now();
+        let texts = crate::search::Fixtures::read(&db, &p.id, now, now + AHEAD)
+            .map_err(|e| e.to_string())?;
+        let read = t.elapsed().as_secs_f64() * 1000.0;
+        let mut search = crate::search::Search::new();
+        let matched: Vec<String> = ["c", "ci", "cit", "city", "city v", "fc"]
+            .iter()
+            .map(|q| {
+                let t = std::time::Instant::now();
+                let n = texts.matching(&mut search, q).len();
+                format!("{q:?} {n} in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0)
+            })
+            .collect();
+        println!(
+            "hub filter: {} rows' texts in {read:.1} ms; {}",
+            texts.rows.len(),
+            matched.join(", ")
+        );
         let cats = store::channel_categories(&db, &p.id).map_err(|e| e.to_string())?;
         sports(&hub, &cats);
     }

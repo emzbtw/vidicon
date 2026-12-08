@@ -2968,6 +2968,23 @@ mod tests {
                 first.as_secs_f64() * 1000.0,
                 t.elapsed().as_secs_f64() * 1000.0,
             );
+            // The filter (ticket 06): its texts read on `/`, then a match
+            // per keystroke.
+            let t = std::time::Instant::now();
+            let hub = crate::search::Fixtures::read(&conn, "p", NOW, until).unwrap();
+            assert_eq!(hub.rows.len(), count);
+            eprint!(
+                "filter texts in {:.1} ms;",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+            let mut search = crate::search::Search::new();
+            for query in ["t", "te", "team 9", "league 4 team 27", "channel 1234"] {
+                let t = std::time::Instant::now();
+                let n = hub.matching(&mut search, query).len();
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                eprint!(" {query:?} {n} in {ms:.1} ms;");
+            }
+            eprintln!();
         }
     }
 
