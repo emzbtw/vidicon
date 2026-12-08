@@ -431,6 +431,76 @@ fn airings(runs: &[Run], now: i64, reach: &std::collections::HashMap<String, i64
         first.len()
     );
 
+    // Rows still split by a side spelled otherwise (after accents and
+    // fillers, ticket 09): pairs of rows under 2 h apart, by keys. Those
+    // sharing one side exactly, by how the other sides differ: one's words
+    // inside the other's (a word more), the same first word or its start
+    // (a short form), or neither (another match: a team's other sport or
+    // side). Then pairs sharing no side but both sides' first words. Each
+    // pair counts once, and each row in a likely duplicate pair once.
+    let first_word = |x: &str| x.split(' ').next().unwrap_or("").to_owned();
+    let first_words_close = |x: &str, y: &str| {
+        let (x, y) = (first_word(x), first_word(y));
+        x == y || x.len().min(y.len()) >= 3 && (x.starts_with(&y) || y.starts_with(&x))
+    };
+    let word_inside = |x: &str, y: &str| {
+        let (x, y) = (format!(" {x} "), format!(" {y} "));
+        x.contains(&y) || y.contains(&x)
+    };
+    let row_sides: Vec<(i64, String, (String, String))> = row_airings
+        .iter()
+        .filter_map(|a| Some((a.start, key(a), sides(&key(a))?)))
+        .collect();
+    let (mut word_more, mut short, mut apart, mut both_close) = (0, 0, 0, 0);
+    let mut duplicate_rows: HashSet<(i64, &str)> = HashSet::new();
+    for (i, (s1, k1, (h, w))) in row_sides.iter().enumerate() {
+        for (s2, k2, (bh, bw)) in &row_sides[i + 1..] {
+            if k1 == k2 || (s1 - s2).abs() >= 2 * 3600 {
+                continue;
+            }
+            let other = if h == bh {
+                Some((w, bw))
+            } else if h == bw {
+                Some((w, bh))
+            } else if w == bh {
+                Some((h, bw))
+            } else if w == bw {
+                Some((h, bh))
+            } else {
+                None
+            };
+            let duplicate = match other {
+                Some((x, y)) if word_inside(x, y) => {
+                    word_more += 1;
+                    true
+                }
+                Some((x, y)) if first_words_close(x, y) => {
+                    short += 1;
+                    true
+                }
+                Some(_) => {
+                    apart += 1;
+                    false
+                }
+                None if (first_words_close(h, bh) && first_words_close(w, bw))
+                    || (first_words_close(h, bw) && first_words_close(w, bh)) =>
+                {
+                    both_close += 1;
+                    true
+                }
+                None => false,
+            };
+            if duplicate {
+                duplicate_rows.insert((*s1, k1));
+                duplicate_rows.insert((*s2, k2));
+            }
+        }
+    }
+    println!(
+        "pairs of rows under 2 h apart sharing one side: {word_more} a word more, {short} a short form, {apart} neither; sharing both sides' first words only: {both_close}; rows in a likely duplicate pair: {}",
+        duplicate_rows.len()
+    );
+
     upcoming(&row_airings, &all, now, reach, &per_channel);
 
     // Keys' shapes, to see what the key leaves in.

@@ -286,3 +286,11 @@ apart sharing one side are one match. Measured, not built:
 Each was over the import budget or the page's (16 ms, pages already about
 12 ms), for 1 to 2 % of rows. The user dropped it; an outside fixtures
 source is researched instead (ticket 11).
+
+### Accents and fillers in the key
+
+`fixture_import_time`, this build and the commit before in turn, two
+runs each (6 imports): medians 12.69 s before and 12.75 s after
+(+0.5 %); most titles are ASCII and skip the fold. Hub reads on the
+user's migrated copy: pages up to 11 to 17 ms, the count 23 to 30 ms,
+`G` 26 to 35 ms, as before. Migration 37 took 1.5 s on that copy.

@@ -47,7 +47,11 @@ pub fn detect(title: &str, start: i64) -> Option<Fixture> {
         .filter(|head| !head.is_empty() && !has_pattern(&head.to_lowercase()))
         .map(str::to_owned);
     Some(Fixture {
-        key: teams(&plain).unwrap_or_else(|| plain.replace(" vs. ", " v ").replace(" vs ", " v ")),
+        key: teams(&plain).unwrap_or_else(|| {
+            unaccented(&plain)
+                .replace(" vs. ", " v ")
+                .replace(" vs ", " v ")
+        }),
         competition,
     })
 }
@@ -161,9 +165,12 @@ pub(crate) fn year_before_teams(lower: &str) -> Option<(i64, bool)> {
 /// `,`, a bracket) or a word starting with a digit, less clock, zone,
 /// day and label words at the outer ends. So the competition prefix,
 /// stamps, dates, times and labels such as ` - MD 6` or `(HD)` are out.
-/// None when a side is left empty.
+/// Accents are folded and filler words such as `de` dropped, as titles of
+/// one match differ there (ticket 09, the user's check). None when a side
+/// is left empty.
 pub fn teams(title: &str) -> Option<String> {
     let lower = title.to_lowercase();
+    let lower = unaccented(&lower);
     let b = lower.as_bytes();
     let mut spaced = String::with_capacity(lower.len() + 8);
     let mut depth = 0u32;
@@ -246,7 +253,9 @@ pub fn teams(title: &str) -> Option<String> {
     {
         away = head;
     }
-    let (home, away) = (unclubbed(home), unclubbed(away));
+    // Fillers first, so `The FC Coast` and `FC Coast` lose the tag alike.
+    let (home, away) = (unfilled(home), unfilled(away));
+    let (home, away) = (unclubbed(&home), unclubbed(&away));
     if home.is_empty() || away.is_empty() {
         return None;
     }
@@ -281,6 +290,45 @@ fn unclubbed<'a>(side: &'a [&'a str]) -> &'a [&'a str] {
         s = head;
     }
     s
+}
+
+/// A side less filler words (`de`, `the`), unless that leaves nothing:
+/// `Atlético de Coast` and `Atletico Coast` are one team.
+fn unfilled<'a>(side: &[&'a str]) -> Vec<&'a str> {
+    const FILLER: [&str; 12] = [
+        "de", "del", "des", "der", "da", "do", "di", "du", "the", "of", "and", "&",
+    ];
+    let kept: Vec<&str> = side
+        .iter()
+        .copied()
+        .filter(|w| !FILLER.contains(w))
+        .collect();
+    if kept.is_empty() { side.to_vec() } else { kept }
+}
+
+/// `lower` decomposed (NFD) with the combining marks off, so `é` is `e`,
+/// and the letters that do not decompose (`ø`, `ß`) spelled in ASCII.
+/// Most titles are ASCII, and are passed over.
+fn unaccented(lower: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_normalization::UnicodeNormalization;
+    if lower.is_ascii() {
+        return lower.into();
+    }
+    let mut out = String::with_capacity(lower.len());
+    for c in lower.nfd() {
+        match c {
+            _ if unicode_normalization::char::is_combining_mark(c) => {}
+            'ø' => out.push('o'),
+            'ł' => out.push('l'),
+            'đ' => out.push('d'),
+            'ı' => out.push('i'),
+            'ß' => out.push_str("ss"),
+            'æ' => out.push_str("ae"),
+            'œ' => out.push_str("oe"),
+            _ => out.push(c),
+        }
+    }
+    out.into()
 }
 
 /// A superscript or modifier letter, as providers' tags use (`ᴸᶦᵛᵉ`).
@@ -719,6 +767,29 @@ mod tests {
                 "{title}"
             );
         }
+        // Accents and filler words, as one match's titles differ there.
+        for title in [
+            "Northwind Atlético de Coast v Vølund Juniper",
+            "Northwind Atletico Coast vs Volund Juniper",
+            "NORTHWIND ATLÉTICO DE COAST v VØLUND JUNIPER",
+            "The Northwind Atletico of Coast v Volund Juniper",
+        ] {
+            assert_eq!(
+                key(title).as_deref(),
+                Some("northwind atletico coast v volund juniper"),
+                "{title}"
+            );
+        }
+        // Fillers go before club tags, so a tag behind one goes too.
+        assert_eq!(key("The FC Coast v Juniper"), key("FC Coast v Juniper"));
+        assert_eq!(
+            key("FC Coast v Juniper").as_deref(),
+            Some("coast v juniper")
+        );
+        // The title kept as the key when a side is empty is folded too.
+        assert_eq!(key("Cup: v Jüniper 19:45"), key("Cup: v Juniper 19:45"));
+        // A side of filler words alone stays.
+        assert_eq!(key("The v Juniper").as_deref(), Some("juniper v the"));
         assert_eq!(
             key("Northwind U19 v Juniper U19").as_deref(),
             Some("juniper u19 v northwind u19")

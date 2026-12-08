@@ -466,6 +466,9 @@ const MIGRATIONS: &[&str] = &[
     // brackets and club tags, and more titles are replays (ticket 09 review
     // and the user's check). [`migrate`] keys the stored fixtures again.
     "",
+    // 37: the teams key folds accents and drops filler words (ticket 09,
+    // the user's check). [`migrate`] keys the stored fixtures again.
+    "",
 ];
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
@@ -673,7 +676,7 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     }
     if version < 32 {
         fill_fixtures(&tx)?;
-    } else if version < 36 {
+    } else if version < 37 {
         rekey_fixtures(&tx)?;
     }
     if version < 35 {
@@ -682,7 +685,7 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Migrations 35 and 36: keys the stored fixtures by their teams, and
+/// Migrations 35 to 37: keys the stored fixtures by their teams, and
 /// unmarks replays. Holds only the fixtures' keys, as [`fill_fixtures`] does.
 fn rekey_fixtures(tx: &Connection) -> rusqlite::Result<()> {
     let mut found = Vec::new();
@@ -5895,6 +5898,30 @@ mod tests {
                 ("q".into(), 0, Some("harbour town v juniper".into()), None),
             ]
         );
+    }
+
+    /// Migration 37 keys the stored fixtures again with accents folded
+    /// and filler words dropped (sports hub ticket 09).
+    #[test]
+    fn migration_37_folds_accents_in_stored_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let conn = open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO programme (provider_id, epg_channel_id, start, stop, title,
+                     fixture, competition, kickoff, kickoff_from_title) VALUES
+                     ('p', 'a', 0, 60, 'Northwind Atlético de Coast v Juniper',
+                         'juniper v northwind atlético de coast', NULL, 0, 0);
+                 PRAGMA user_version = 36;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let key: String = conn
+            .query_row("SELECT fixture FROM programme", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(key, "juniper v northwind atletico coast");
     }
 
     /// Migration 35 keys the stored fixtures by their teams, and unmarks

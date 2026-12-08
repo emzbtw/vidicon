@@ -200,3 +200,33 @@ Decided with the user (2026-12-08), for every fixture, not per team:
 
 Left after that: the user's check on both providers, and a
 `code-review` of the new diff.
+
+## Accents and fillers (2026-12-08, fifth session)
+
+Step 1 done: `fixture::teams` folds accents (NFD, marks off, `ø` `ß` `æ`
+and the like spelled in ASCII) and drops filler words (`de`, `del`,
+`da`, `do`, `the`, `of`, `and`, ...) unless a side is left empty.
+Migration 37 keys the stored fixtures again. Tests: the key, the
+migration, and a hub test (accented and plain one row, a rerun under
+the other spelling no row).
+
+Step 2, on a migrated copy (SPEC 6.1, `docs/perf/sports-hub.md`): 3 and
+4 matches joined; import +0.5 %. `--probe-runs` now counts pairs of
+rows under 2 h apart still split, by keys. Sharing one side exactly:
+the other a word more 19 and 10, a short form 14 and 27, neither 130
+and 110. Sharing no side but both first words: 42 and 81. So the one
+team at a time rule as measured in the third session would merge about
+130 and 110 pairs of other matches (a club's other sport or side) to
+catch about 33 and 37 pairs; it needs the other side close too. Rows in
+a likely duplicate pair: about 75 and 130, about 40 and 65 rows too many.
+
+Step 3, decided with the user (2026-12-08): no team rule. About 40 and
+65 duplicate rows stay. Left: the user's check on both
+providers, and a `code-review` of the diff since `4ba1984`.
+
+The `code-review` of this diff (2026-12-08): fixed the title kept as
+the key when a side is empty (now folded too), fillers dropped before
+club tags, the probe counting pairs once by keys, and the numbers above
+and in SPEC 6.1. Left: the accent fold written out three times
+(`config::slug`, `probe/fixtures_list`, `fixture::unaccented`) and the
+key as a `home v away` string.

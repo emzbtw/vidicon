@@ -1116,6 +1116,16 @@ Figures are the Xtream provider's, then the M3U provider's, over ticket
 - **Hub rows:** one per match at its earliest airing, about 1.02k and
   1.36k; the hub reads about 990 and 1,340, as it also counts an earlier
   airing on a hidden channel.
+- **Accents and fillers** (2026-12-08 evening, the user's check), on
+  that evening's guide, so beside the counts above only as a change: folding
+  accents and dropping filler words (`de`, `the`) in the key joins 3 and
+  4 matches, hub rows down by 3 on each (about 980 and 1,120). Pairs of rows
+  under 2 h apart still split, by keys: sharing one side exactly, the
+  other a word more 19 and 10, a short form (same first word or its
+  start) 14 and 27, neither 130 and 110 (another match: a team's other
+  sport or side); sharing no side but both sides' first words 42 and 81.
+  Rows in a likely duplicate pair (all but "neither"): about 75 and 130,
+  so about 40 and 65 rows too many.
 
 **An outside fixtures list, counted 2026-12-08 (sports hub ticket 11)**
 with `vidicon --probe-fixtures-list` (devtools), counts only, against

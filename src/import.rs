@@ -2682,6 +2682,56 @@ mod tests {
         assert!(page(None, 5).is_empty());
     }
 
+    /// Accents and filler words (ticket 09, the user's check): an
+    /// accented and a plain spelling at one time are one row, and a rerun
+    /// under another spelling is not a row.
+    #[test]
+    fn hub_folds_accents_and_fillers() {
+        let (_dir, mut conn) = db();
+        let chans: Vec<String> = (1..=3)
+            .map(|id| {
+                format!(
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
+                )
+            })
+            .collect();
+        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
+        let m = |minutes: i64| NOW + minutes * 60;
+        let progs = [
+            (1, m(60), "Northwind Atletico de Coast v Harbour City"),
+            (2, m(60), "Cup: Northwind Atlético de Coast v Harbour City"),
+            (3, m(300), "Northwind Atlético Coast v Harbour City"),
+        ];
+        let body: String = progs
+            .iter()
+            .map(|(ch, start, title)| {
+                format!(
+                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
+                    xmltv_stamp(*start, 0),
+                    xmltv_stamp(start + 7200, 0),
+                )
+            })
+            .collect();
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        let hub = |now: i64| -> Vec<(i64, String, i64)> {
+            store::fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.start, r.key, r.channels))
+                .collect()
+        };
+        assert_eq!(
+            hub(NOW),
+            [(
+                m(60),
+                "harbour city v northwind atletico coast".to_string(),
+                2
+            )]
+        );
+        // Once the live airing ends, the rerun is not a row.
+        assert!(hub(m(181)).is_empty());
+    }
+
     /// Channels `ch0.uk` .. for the fixture benchmarks, each with a guide.
     fn bench_channels(conn: &mut Connection, n: usize) {
         let ids: Vec<String> = (0..n).map(|i| format!("ch{i}.uk")).collect();
