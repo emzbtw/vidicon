@@ -13,5 +13,5 @@ tickets, 03 on, follow 01's numbers.
 | 04 | The sports hub screen | 03 |
 | 05 | Other channels, record and catch-up in the hub | 04 |
 | 06 | Filter the hub | 04 |
-| 07 | Check event channels against the hub | 04 |
+| 07 | One hub row per match | 04 |
 | 08 | Screenshot, docs and milestone review | 05, 06, 07 |

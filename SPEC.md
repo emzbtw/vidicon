@@ -999,6 +999,25 @@ in about 14 s by a debug build, then polled every 30 min for 9 h.
   retimed: titles hold the time, so a moved fixture reads as dropped
   and added. A fixture's title is not stable across updates.
 
+**Fixtures in the hub window, counted 2026-12-08 (after sports hub
+ticket 04)**, from the database read-only, counts only, live and the
+next 48 h on shown channels:
+
+- **Rows and matches:** about 22k hub rows are about 2.6k different
+  matches on an Xtream provider, and about 21k rows are about 2.9k on
+  the M3U provider. Matches listed at 5 or more starts give about 95 %
+  and 91 % of the rows, and nearly every such run is back to back on
+  one channel: event channels fill each 2 h slot with the same
+  `A vs B` until the event. Ticket 07 makes them one row per match.
+- **Competitions:** about 2k and 1.4k distinct prefixes, about 9 in 10
+  on a single guide channel; on the Xtream provider about 83 % are the
+  event channel's own name. The 10 largest cover 8 to 10 % of rows.
+- **Sport:** named (by a fixed list of sport and league words) for
+  about 40 % of rows on the Xtream provider, nearly all by channel
+  name, and 13 % on the M3U provider; by the competition for 3 to 5 %,
+  by the channel's category for 3 %. About 30 and 24 shown live
+  categories name a sport.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.

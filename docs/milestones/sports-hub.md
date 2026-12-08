@@ -82,14 +82,20 @@ matching: a guide programme already belongs to its channel.
   and not in the title.
 - **Grouping by sport (ticket 01):** not in this milestone. Categories
   are too rare, and the title prefix (on about 81 % of fixtures) names
-  the competition, not the sport; it is the row's competition.
+  the competition, not the sport; it is the row's competition. Counted
+  again after ticket 04 (SPEC 6.1): the prefix is often the event
+  channel's name, and words name a sport for 13 to 40 % of rows. To be
+  counted again on ticket 07's one row per match; a ticket of its own
+  if the numbers support it.
 
 ## Carried into the hub tickets
 
-- **Event channels** as a second source (ticket 07): every fixture
-  programme is exactly 2 h and one title airs on about 200 channels,
-  which looks like placeholder entries on event channels already. Check
-  against the stored channels whether the guide misses matches.
+- **Event channels** (ticket 07): every fixture programme is exactly
+  2 h and one title airs on about 200 channels. Counted after ticket 04
+  (SPEC 6.1, 2026-12-08), over 90 % of hub rows are event channels
+  repeating a match in every slot until it starts, so 07 makes them one
+  row per match at the time it is played, instead of adding event
+  channels as a second source.
 - **How the import marks fixtures** (ticket 03): about 67k of 606k
   programmes (11 %), so a flag with a partial index and a small table
   are both cheap; 03 picks one.
