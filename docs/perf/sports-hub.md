@@ -61,6 +61,79 @@ its channels by `channel_by_guide`, with no sort step; only
 SQLite scanned the provider's channels per programme: 337 ms a page,
 two minutes for the window.
 
-Not yet measured: the hub's own read once ticket 04 adds hidden channels
-and the best channel, and the real provider's guide (about 606k
-programmes on the M3U one).
+The hub's own read, with hidden channels and the best channel: ticket 04
+below.
+
+## Ticket 04: the hub screen
+
+Measured 2026-12-07.
+
+### Reading the window
+
+The same test as ticket 03, now reading what the screen reads: hidden
+channels left out and each row's best channel (a favourite first, then
+the provider's order) looked up per row, and the count and a jump that
+open the hub and `G` use.
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| A page of 100 hub rows | < 16 ms | median 2.45 ms, max 3.4 ms | met |
+| Counting the window's rows | | 66 ms at 37,500 rows | |
+| The last page, from the top | | 68 ms | |
+
+The best channel adds about 1.7 ms a page to ticket 03's 0.77 ms. A
+page far down is read after the nearest page held, by keys alone up to
+it: reading it with `OFFSET` counted each skipped row's channels too and
+took 293 ms to the end.
+
+### On screen
+
+Release build with `devtools`, the fake provider in `tools/demo/` padded
+to 50,000 channels (1.86M programmes; its generated sport channels give
+38,337 hub rows, more than the about 25k to 27k on the user's providers and
+close to the 40k the milestone planned for), the window full-screen on
+the 144 Hz output.
+
+```sh
+RUST_LOG=vidicon=debug vidicon --screenshot /dev/null --keys 'b G g' 2>&1 | grep -E 'sports hub|key [0-9]'
+VIDICON_FPS=1 RUST_LOG=vidicon=debug vidicon --keys b
+```
+
+`key N: frame … ms after it was pressed` (devtools) times each replayed
+key to the next frame drawn. Five runs:
+
+| Metric | Proposed budget | Measured |
+|---|---|---|
+| `b` to the hub's first frame | < 150 ms | 97 to 105 ms, of which the count 69 to 76 ms |
+| `G` to its frame | < 150 ms | 83 to 88 ms |
+| `g` back to the top | < 16 ms | 6 to 9 ms |
+| Scrolling, one row per frame | 144 fps | 141.6 to 144.1 fps a second, render p50 1.1 ms |
+| The minute tick, hub open | | 97 and 108 ms: one frame of 118 and 148 ms |
+
+The count is most of opening the hub. On a copy of the 50k database,
+grouping costs about 14 ms of it, joining to the channels 31 ms and
+leaving out hidden channels 37 ms, as SQLite reads each channel's row
+for its category. Adding `category_id` and `shown` to
+`channel_by_guide` saved 17 ms (90 to 73 ms), so it was left out.
+
+The minute tick counts again and finds the selection's place, so a row
+that ended leaves and the selection stays on its fixture. While the hub
+is open that drops one frame a minute at 144 Hz. Reading only the rows
+that ended or entered since the last tick, or counting off the UI
+thread, would remove it.
+
+The detail panel (redesign after review) reads the selected fixture's
+channels and description on every move. Scrolling one row per frame on
+the 3,000-channel demo (about 4k rows), each frame moving the selection
+and so reading the panel again, held 141.1 to 143.3 fps a second,
+render p50 2.6 ms. The panel's queries read one fixture's rows by
+`(start, fixture)`, so their cost does not grow with the row count.
+
+### Rows split by the competition
+
+The key keeps the competition and its separator (ticket 03), so the
+same match with and without a prefix, or with `:` and `|`, are separate
+rows. On the user's two providers with fixtures (2026-12-07, the
+programmes already stored, detected as `fixture::detect` does): about
+25k and 27k rows, of which about 60 matches (about 130 rows, 0.5 %) on
+each share a start and teams under different keys. Kept as it is.

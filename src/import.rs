@@ -2255,7 +2255,7 @@ mod tests {
                 ("a".into(), at(7), "juniper v harbour town".into(), None),
             ]
         );
-        let rows = store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 10).unwrap();
+        let rows = store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10).unwrap();
         assert_eq!(
             rows.iter()
                 .map(|r| (r.start, r.key.as_str(), r.channels))
@@ -2271,6 +2271,120 @@ mod tests {
             rows[0].title
         );
         assert_eq!(rows[0].competition, league);
+    }
+
+    /// The sports hub's window (ticket 04): live and 48 h ahead, ended
+    /// rows out, fixtures only on hidden channels out, in start order, the
+    /// best channel a favourite, then the provider's order.
+    #[test]
+    fn hub_window_leaves_out_ended_and_hidden() {
+        let (_dir, mut conn) = db();
+        let chans: Vec<String> = (1..=5)
+            .map(|id| {
+                let cat = if id == 5 { 2 } else { 1 };
+                format!(
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"{cat}","epg_channel_id":"e{id}"}}"#
+                )
+            })
+            .collect();
+        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
+        // Category 2 hidden, channel 3 hidden by a rule.
+        let hidden = conn
+            .execute(
+                "UPDATE category SET shown = 0 WHERE provider_id = 'p' AND category_id = '2'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(hidden, 1);
+        store::toggle_channel_rule(&mut conn, "p", "channel 3").unwrap();
+        let progs = [
+            (1, -3, "Old v Gone"),
+            (1, -1, "Live v Now"),
+            (2, -1, "Live vs Now"),
+            (3, 1, "Cup: North v South"),
+            (4, 1, "Cup: North v South"),
+            (3, 2, "Hidden v Only"),
+            (5, 3, "Category v Hidden"),
+            (1, 47, "Late v Kick"),
+            (1, 49, "Too v Far"),
+        ];
+        let body: String = progs
+            .iter()
+            .map(|(ch, at, title)| {
+                let start = NOW + at * 3600;
+                format!(
+                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
+                    xmltv_stamp(start, 0),
+                    xmltv_stamp(start + 7200, 0),
+                )
+            })
+            .collect();
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        let until = NOW + 48 * 3600;
+        let hub = |conn: &Connection| -> Vec<(i64, String, i64, String)> {
+            store::fixtures(conn, "p", NOW, until, None, 0, 10)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.start - NOW, r.key, r.channels, r.best.name))
+                .collect()
+        };
+        let row =
+            |h: i64, key: &str, n: i64, ch: &str| (h * 3600, key.to_string(), n, ch.to_string());
+        assert_eq!(
+            hub(&conn),
+            [
+                row(-1, "live v now", 2, "Channel 1"),
+                row(1, "cup: north v south", 1, "Channel 4"),
+                row(47, "late v kick", 1, "Channel 1"),
+            ]
+        );
+        assert_eq!(
+            store::fixture_count(&conn, "p", NOW, until, None).unwrap(),
+            3
+        );
+
+        // A favourite comes first.
+        store::toggle_favourite(&conn, "p", Kind::Live, 2).unwrap();
+        assert_eq!(hub(&conn)[0], row(-1, "live v now", 2, "Channel 2"));
+        // The detail panel's list, in the same order, with each guide.
+        let carrying: Vec<(String, String)> =
+            store::fixture_channels(&conn, "p", NOW, until, (NOW - 3600, "live v now"), 8)
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.name, c.guide_id))
+                .collect();
+        assert_eq!(
+            carrying,
+            [
+                ("Channel 2".to_string(), "e2".to_string()),
+                ("Channel 1".to_string(), "e1".to_string())
+            ]
+        );
+
+        // A row's place, and a page after a held one or skipping ahead.
+        let first = hub(&conn).remove(0);
+        let second = (NOW + 3600, "cup: north v south");
+        assert_eq!(
+            store::fixture_count(&conn, "p", NOW, until, Some(second)).unwrap(),
+            1
+        );
+        let page = |after, skip| {
+            store::fixtures(&conn, "p", NOW, until, after, skip, 1)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            page(Some((NOW + first.0, first.1.as_str())), 0),
+            ["cup: north v south"]
+        );
+        assert_eq!(page(None, 2), ["late v kick"]);
+        assert_eq!(
+            page(Some((NOW + first.0, first.1.as_str())), 1),
+            ["late v kick"]
+        );
+        assert!(page(None, 3).is_empty());
     }
 
     /// Channels `ch0.uk` .. for the fixture benchmarks, each with a guide.
@@ -2327,7 +2441,7 @@ mod tests {
         epg_import(&mut conn, Xmltv::new(BENCH_CHANNELS).with_fixtures()).unwrap();
         let until = NOW + 48 * 3600;
         let plan: Vec<String> = conn
-            .prepare(&format!("EXPLAIN QUERY PLAN {}", store::FIXTURES))
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", store::fixtures_query()))
             .unwrap()
             .query_map(rusqlite::params!["p", 0, 1, 0, "", 100], |r| r.get(3))
             .unwrap()
@@ -2346,6 +2460,7 @@ mod tests {
                     NOW,
                     until,
                     after.as_ref().map(|(s, k)| (*s, k.as_str())),
+                    0,
                     100,
                 )
                 .unwrap();
@@ -2362,6 +2477,23 @@ mod tests {
                 pages.len(),
                 t.elapsed().as_millis(),
                 pages[pages.len() / 2],
+            );
+            // What opening the hub reads (ticket 04): the count, the first
+            // page, and the last page by offset from the top, as `G` does.
+            let t = std::time::Instant::now();
+            let count = store::fixture_count(&conn, "p", NOW, until, None).unwrap();
+            let counted = t.elapsed();
+            let t = std::time::Instant::now();
+            store::fixtures(&conn, "p", NOW, until, None, 0, 100).unwrap();
+            let first = t.elapsed();
+            let t = std::time::Instant::now();
+            let last = store::fixtures(&conn, "p", NOW, until, None, count - 50, 100).unwrap();
+            assert_eq!(last.len(), 50);
+            eprintln!(
+                "count {count} in {:.1} ms, first page {:.2} ms, last page by offset {:.1} ms",
+                counted.as_secs_f64() * 1000.0,
+                first.as_secs_f64() * 1000.0,
+                t.elapsed().as_secs_f64() * 1000.0,
             );
         }
     }

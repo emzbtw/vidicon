@@ -89,6 +89,24 @@ export struct GuideDetail { channel: string, title: string, times: string, repla
 // A half-hour tick in the guide grid's header, `x` 0 to 1 across the
 // timeline.
 export struct GuideTick { label: string, x: float }
+// A sports hub row (sports hub ticket 04): `when` the start, or LIVE
+// with `progress` under it; `day` the day on the first row of each day;
+// `title` the match; the competition, the best channel and `+2` when two
+// more carry it, with that channel's logo or initials.
+export struct HubItem {
+    when: string, day: string, live: bool, progress: float, title: string, competition: string,
+    channel: string, more: string, initials: string, tile: color, logo: image,
+}
+// A channel carrying the hub's selected fixture.
+export struct HubChannel { name: string, initials: string, tile: color, logo: image }
+// The hub's detail panel: the selected fixture's teams and `v` or `@`
+// (all in `home` when the title has neither), times, how far in or how
+// long until, description, and the channels carrying it, best first.
+export struct HubDetail {
+    live: bool, competition: string, home: string, sep: string, away: string,
+    times: string, status: string, progress: float, description: string,
+    heading: string, channels: [HubChannel], more: string,
+}
 // A guide grid row: the channel, then its programmes in the span shown.
 export struct GuideItem { num: string, name: string, favourite: bool, initials: string, tile: color, logo: image, blocks: [GuideBlock] }
 // A line of the Recordings view (recording ticket 04): a group's `heading`,
@@ -401,6 +419,8 @@ component StatusBar inherits Rectangle {
     in property <string> compact-playing;
     // The guide grid is open: `t` goes back to the list, `/` is not there yet.
     in property <bool> guide;
+    // The sports hub is open: `b` goes back to the list.
+    in property <bool> hub;
     // "● REC 0:12" while recording, else empty.
     in property <string> recording;
     // A movie plays: nothing to record (VOD ticket 04).
@@ -515,10 +535,11 @@ component StatusBar inherits Rectangle {
         Text {
             text: message != "" ? message
                 : compact-playing != "" ? compact-playing
-                : playing ? (guide ? "t list" : titles ? "Tab kind" : "/ search   t guide") + "   space " + (paused ? "resume" : "pause") + (behind ? "   L live" : "") + (movie ? "" : recording != "" ? "   R stop rec" : "   R record") + "   s stop   m mute   - last channel   q quit"
+                : playing ? (hub ? "b list" : guide ? "t list" : titles ? "Tab kind" : "/ search   t guide") + "   space " + (paused ? "resume" : "pause") + (behind ? "   L live" : "") + (movie ? "" : recording != "" ? "   R stop rec" : "   R record") + "   s stop   m mute   - last channel   q quit"
+                : hub ? "j k move   Enter play   b list   r refresh   p provider   ? keys   q quit"
                 : episodes ? "j k episode   h l season   Enter play   Esc back   ? keys   q quit"
                 : titles ? "Tab kind   f favourite   a order   e categories   r refresh   p provider   ? keys   q quit"
-                : (guide ? "t list" : "/ search   t guide") + "   f favourite   r refresh   p provider   ? keys   q quit";
+                : (guide ? "t list" : "/ search   t guide   b sports") + "   f favourite   r refresh   p provider   ? keys   q quit";
             font-size: 12px;
             color: message-error ? Palette.warn : message != "" ? Palette.text : Palette.dim;
             horizontal-alignment: right;
@@ -794,10 +815,18 @@ export component AppWindow inherits Window {
     in property <string> guide-query;
     in property <GuideDetail> guide-detail;
     in property <GuideSel> guide-sel;
+    // `b`: the sports hub (SPEC 8.2) in place of the three panes, its
+    // fixtures, the selected one and `1204 fixtures`.
+    in property <bool> hub-open;
+    in property <[HubItem]> hub-rows;
+    in property <int> hub-selected;
+    in property <string> hub-count;
+    in property <HubDetail> hub-detail;
     // Rows that fit in the list, for page and half-page moves.
     out property <int> page-rows: managing
         ? max(1, floor(manage-list.visible-height / manage-row-height))
         : guide-open ? max(1, floor(guide-list.visible-height / guide-row-height))
+        : hub-open ? max(1, floor(hub-list.visible-height / hub-row-height))
         : max(1, floor(list.visible-height / row-height));
 
     // Key text and whether Ctrl was held; true if handled.
@@ -870,11 +899,15 @@ export component AppWindow inherits Window {
     callback guide-pan(float);
     callback guide-scroll(float);
     callback guide-category(int);
+    // A hub row clicked or double-clicked.
+    callback hub-select(int);
+    callback hub-play(int);
 
     property <length> row-height: searching ? 64px : 52px;
     property <length> episode-row-height: 46px;
     property <length> alternate-row-height: 30px;
     property <length> guide-row-height: 52px;
+    property <length> hub-row-height: 50px;
     // The grid's fixed channel column; the timeline takes the rest of a
     // row, less `guide-gap` on the right.
     property <length> guide-column: 320px;
@@ -950,6 +983,23 @@ export component AppWindow inherits Window {
         guide-list.content-y = 0;
     }
 
+    public function show-hub-selected() {
+        scroll-to-hub-selected();
+        recheck.running = true;
+    }
+
+    function scroll-to-hub-selected() {
+        if (hub-selected * hub-row-height < -hub-list.content-y) {
+            hub-list.content-y = -hub-selected * hub-row-height;
+        } else if ((hub-selected + 1) * hub-row-height > -hub-list.content-y + hub-list.visible-height) {
+            hub-list.content-y = -((hub-selected + 1) * hub-row-height - hub-list.visible-height);
+        }
+    }
+
+    public function hub-to-top() {
+        hub-list.content-y = 0;
+    }
+
     // Called by Rust right after it changes the selection or category, so
     // scrolling never races other state changes.
 
@@ -978,6 +1028,8 @@ export component AppWindow inherits Window {
             self.running = false;
             if (guide-open) {
                 scroll-to-guide-selected();
+            } else if (hub-open) {
+                scroll-to-hub-selected();
             } else {
                 scroll-to-selected();
             }
@@ -1007,8 +1059,9 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             HorizontalLayout {
-                // Under the guide grid while it is open: not drawn.
-                visible: !guide-open;
+                // Under the guide grid or the sports hub while either is
+                // open: not drawn.
+                visible: !guide-open && !hub-open;
                 // Category sidebar
                 Rectangle {
                     min-width: focus-mode ? 0px : 180px;
@@ -2488,11 +2541,12 @@ export component AppWindow inherits Window {
                 paused: playing.paused;
                 behind: playing.behind;
                 guide: guide-open;
+                hub: hub-open;
                 titles: listing-titles;
                 recording: playing.recording;
                 movie: playing.movie;
                 episodes: episodes-focused;
-                compact-playing: (focus-mode || guide-open) && playing.visible
+                compact-playing: (focus-mode || guide-open || hub-open) && playing.visible
                     ? (playing.paused ? "❚❚ " : "▶ ") + playing.name + (playing.catch-up ? " · catch-up" : "") + (playing.muted ? " · muted" : "")
                     : "";
                 provider-clicked => { open-picker(); }
@@ -2900,6 +2954,260 @@ export component AppWindow inherits Window {
                         width: 2px;
                         height: parent.height;
                         background: Palette.accent;
+                    }
+                }
+            }
+        }
+        // `b`: the sports hub (SPEC 8.2), over the three panes as the grid
+        // is: the fixtures on the left, the selected one's detail on the
+        // right. Always built, so `hub-list` can be scrolled from Rust.
+        Rectangle {
+            visible: hub-open;
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: status-bar.y;
+            background: Palette.bg;
+            property <length> panel-width: 420px;
+            property <length> list-top: 72px;
+            HorizontalLayout {
+                x: 20px;
+                y: 16px;
+                width: parent.width - 40px;
+                height: 40px;
+                spacing: 14px;
+                Text {
+                    text: "Sports";
+                    font-family: "Inter Display";
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: Palette.text;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "Live now and the next 48 h";
+                    font-size: 13px;
+                    color: Palette.dim;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: hub-count;
+                    font-size: 13px;
+                    color: Palette.dim;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                x: 20px;
+                y: list-top;
+                width: parent.width - 60px - panel-width;
+                height: parent.height - list-top - 12px;
+                hub-list := ListView {
+                    mouse-drag-pan-enabled: true;
+                    for r[i] in hub-rows : Rectangle {
+                        height: hub-row-height;
+                        border-radius: 8px;
+                        background: i == hub-selected ? Palette.accent-dim : transparent;
+                        border-width: i == hub-selected ? 1px : 0px;
+                        border-color: Palette.accent;
+                        TouchArea {
+                            clicked => { hub-select(i); }
+                            double-clicked => { hub-play(i); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 14px;
+                            // The start, or LIVE and how far in.
+                            VerticalLayout {
+                                width: 58px;
+                                alignment: center;
+                                spacing: 4px;
+                                Text {
+                                    text: r.when;
+                                    font-size: 13px;
+                                    font-weight: r.live ? 800 : 600;
+                                    color: r.live ? Palette.accent : Palette.text;
+                                }
+                                if r.live : Progress {
+                                    width: 40px;
+                                    value: r.progress;
+                                }
+                                if r.day != "" : Text {
+                                    text: r.day;
+                                    font-size: 10px;
+                                    color: Palette.accent;
+                                    overflow: elide;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                LogoTile {
+                                    size: 30px;
+                                    initials: r.initials;
+                                    tile: r.tile;
+                                    logo: r.logo;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: r.title;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: Palette.text;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: (r.competition != "" ? r.competition + "  ·  " : "") + r.channel + (r.more != "" ? "  " + r.more : "");
+                                    font-size: 11px;
+                                    color: Palette.dim;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+                if hub-open && hub-rows.length == 0 : Text {
+                    text: "No fixtures in the guide, live or in the next 48 h.";
+                    color: Palette.dim;
+                }
+            }
+            // The selected fixture, and the channels carrying it.
+            if hub-rows.length > 0 : Rectangle {
+                x: parent.width - 20px - panel-width;
+                y: list-top;
+                width: panel-width;
+                height: parent.height - list-top - 12px;
+                border-radius: 12px;
+                background: Palette.surface;
+                clip: true;
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 6px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        if hub-detail.live : Rectangle {
+                            width: 40px;
+                            height: 18px;
+                            border-radius: 4px;
+                            background: Palette.accent;
+                            Text {
+                                text: "LIVE";
+                                font-size: 10px;
+                                font-weight: 800;
+                                color: Palette.bg;
+                            }
+                        }
+                        Text {
+                            text: hub-detail.competition;
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Palette.dim;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    Text {
+                        text: hub-detail.home;
+                        font-family: "Inter Display";
+                        font-size: 26px;
+                        font-weight: 700;
+                        color: Palette.text;
+                        wrap: word-wrap;
+                    }
+                    if hub-detail.away != "" : Text {
+                        text: hub-detail.sep;
+                        font-size: 13px;
+                        color: Palette.dim;
+                    }
+                    if hub-detail.away != "" : Text {
+                        text: hub-detail.away;
+                        font-family: "Inter Display";
+                        font-size: 26px;
+                        font-weight: 700;
+                        color: Palette.text;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 8px; }
+                    Text {
+                        text: hub-detail.times;
+                        font-size: 13px;
+                        color: Palette.text;
+                    }
+                    Text {
+                        text: hub-detail.status;
+                        font-size: 13px;
+                        color: hub-detail.live ? Palette.accent : Palette.dim;
+                    }
+                    if hub-detail.live : Progress {
+                        value: hub-detail.progress;
+                    }
+                    if hub-detail.description != "" : Rectangle { height: 6px; }
+                    // Up to six lines: Slint does not elide wrapped text, so
+                    // the rest is clipped at a line's edge (Inter 13 px
+                    // lines are about 15.75 px).
+                    if hub-detail.description != "" : Rectangle {
+                        height: min(description.preferred-height, 6 * 15.75px);
+                        clip: true;
+                        description := Text {
+                            y: 0;
+                            width: parent.width;
+                            text: hub-detail.description;
+                            font-size: 13px;
+                            color: Palette.dim;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Rectangle { height: 12px; }
+                    Rectangle {
+                        height: 1px;
+                        background: Palette.line;
+                    }
+                    Rectangle { height: 8px; }
+                    Text {
+                        text: hub-detail.heading;
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: Palette.dim;
+                    }
+                    for c[k] in hub-detail.channels : HorizontalLayout {
+                        height: 38px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            LogoTile {
+                                size: 28px;
+                                initials: c.initials;
+                                tile: c.tile;
+                                logo: c.logo;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: c.name;
+                            font-size: 13px;
+                            color: k == 0 ? Palette.text : Palette.dim;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if k == 0 : Text {
+                            text: "Enter plays";
+                            font-size: 11px;
+                            color: Palette.accent;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if hub-detail.more != "" : Text {
+                        text: hub-detail.more;
+                        font-size: 12px;
+                        color: Palette.dim;
                     }
                 }
             }

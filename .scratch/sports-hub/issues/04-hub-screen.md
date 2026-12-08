@@ -1,6 +1,6 @@
 # 04: The sports hub screen
 
-Status: open. Blocked by: 03.
+Status: done. Blocked by: 03 (done).
 
 ## Goal
 
@@ -58,9 +58,15 @@ storage. `ui/app.slint`, `src/ui.rs`.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked visually against the demo with `--screenshot`.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean. The
+  `--keys` run was by hand: `b jj<Enter>` with `--play` loaded the third
+  row's channel.
+- [x] Checked visually against the demo with `--screenshot`. After
+  that check the user asked for a redesign: three layouts were mocked up
+  in the app, and the user chose a list with a detail panel, plus the
+  description, a countdown and length, and real logos.
+- [x] `code-review` of the ticket's diff; findings fixed (run again
+  after the redesign).
 
 ## Out of scope
 

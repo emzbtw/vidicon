@@ -61,7 +61,8 @@ impl FpsProbe {
     }
 }
 
-/// After the first frame, feeds `keys` to `press` one per [`KEY_GAP`]; then,
+/// After the first frame, feeds `keys` to `press` one per [`KEY_GAP`],
+/// logging at debug level how long each took to its next frame; then,
 /// with `--screenshot`, saves the window once it settles and exits. With
 /// `step` (`VIDICON_FPS=1`), calls it once per frame from then on, to scroll
 /// as fast as frames are drawn, and prints frame stats every second.
@@ -77,6 +78,9 @@ pub fn install(
     let mut first = Some((screenshot, keys, press));
     let mut probe = FpsProbe::default();
     let scrolling = Rc::new(Cell::new(false));
+    // The last key replayed and when, until a frame is drawn after it.
+    let pressed: Rc<Cell<Option<(usize, Instant)>>> = Rc::default();
+    let shown = pressed.clone();
     let res = window.window().set_rendering_notifier(move |state, _| {
         match state {
             slint::RenderingState::BeforeRendering if scrolling.get() => {
@@ -85,6 +89,12 @@ pub fn install(
             }
             slint::RenderingState::AfterRendering => {}
             _ => return,
+        }
+        if let Some((n, at)) = shown.take() {
+            log::debug!(
+                "key {n}: frame {} ms after it was pressed",
+                at.elapsed().as_millis()
+            );
         }
         if let (true, Some(step)) = (scrolling.get(), &step) {
             probe.frame(Instant::now());
@@ -100,6 +110,13 @@ pub fn install(
         );
         let weak = weak.clone();
         let (scrolling, step) = (scrolling.clone(), step.clone());
+        let (pressed, count) = (pressed.clone(), Cell::new(0));
+        let press = move |text: &str, ctrl| {
+            let at = Instant::now();
+            count.set(count.get() + 1);
+            press(text, ctrl);
+            pressed.set(Some((count.get(), at)));
+        };
         replay(keys.into_iter(), std::rc::Rc::new(press), move || {
             if let Some(step) = step {
                 scrolling.set(true);

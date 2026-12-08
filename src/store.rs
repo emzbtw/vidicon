@@ -2232,25 +2232,35 @@ pub fn programmes(
     .collect()
 }
 
-/// [`fixtures`]' query, public to the benchmark that prints its plan.
-pub(crate) const FIXTURES: &str =
-    "SELECT p.start, max(p.stop), p.fixture, min(p.title), p.competition,
-         count(DISTINCT c.rowid)
-     FROM programme p
-     JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
-     WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL AND p.stop > ?2 AND p.start < ?3
-       AND (p.start, p.fixture) > (?4, ?5)
-     GROUP BY p.start, p.fixture
-     ORDER BY p.start, p.fixture
-     LIMIT ?6";
+/// The sports hub's fixture programmes (SPEC 8.2): the window's, on the
+/// provider's shown channels, read through each channel's `guide_id` so
+/// each source's order and pins apply. `?1` provider, `?2` now, `?3` until.
+fn hub_from() -> String {
+    format!(
+        "FROM programme p
+         JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL AND p.stop > ?2 AND p.start < ?3
+           AND {NOT_HIDDEN} AND {NOT_RULED}"
+    )
+}
 
-/// One fixture in the sports hub's window, across the channels showing
-/// it (sports hub ticket 03).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the hub screen reads it, sports hub ticket 04")
-)]
-#[derive(Debug, PartialEq)]
+/// [`fixtures`]' query, public to the benchmark that prints its plan.
+pub(crate) fn fixtures_query() -> String {
+    format!(
+        "SELECT p.start, max(p.stop), p.fixture, min(p.title), p.competition,
+             count(DISTINCT c.rowid)
+         {HUB_FROM}
+           AND (p.start, p.fixture) > (?4, ?5)
+         GROUP BY p.start, p.fixture
+         ORDER BY p.start, p.fixture
+         LIMIT ?6",
+        HUB_FROM = hub_from()
+    )
+}
+
+/// One fixture in the sports hub's window, across the shown channels
+/// carrying it (sports hub tickets 03 and 04).
+#[derive(Clone, Debug, PartialEq)]
 pub struct FixtureRow {
     pub start: i64,
     pub stop: i64,
@@ -2259,27 +2269,61 @@ pub struct FixtureRow {
     /// One channel's title, as the guide gives it.
     pub title: String,
     pub competition: Option<String>,
+    /// How many shown channels carry it, at least 1.
     pub channels: i64,
+    /// The best of them, a favourite first, then the provider's order.
+    pub best: FixtureChannel,
+}
+
+/// A shown channel carrying a fixture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixtureChannel {
+    /// Its row key.
+    pub key: i64,
+    pub name: String,
+    pub icon_url: Option<String>,
+    /// Where its guide, and so the fixture's description, is kept.
+    pub guide_id: String,
 }
 
 /// Up to `limit` fixtures airing at `now` or starting before `until`, in
-/// start and key order, after `(start, key)` `after` when given: the
-/// fixtures marked on the programmes each channel's guide is read from
-/// (`channel.guide_id`), so each source's order and pins apply.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the hub screen reads it, sports hub ticket 04")
-)]
+/// start and key order, after `(start, key)` `after` when given and then
+/// `skip` more. Fixtures only on hidden channels are left out (SPEC 8.2).
 pub fn fixtures(
     conn: &Connection,
     provider_id: &str,
     now: i64,
     until: i64,
     after: Option<(i64, &str)>,
+    skip: usize,
     limit: usize,
 ) -> rusqlite::Result<Vec<FixtureRow>> {
-    let (after_start, after_key) = after.unwrap_or((i64::MIN, ""));
-    conn.prepare_cached(FIXTURES)?
+    let mut after = after.map(|(start, key)| (start, key.to_owned()));
+    if skip > 0 {
+        // Keys only up to the page: counting each skipped row's channels
+        // took 290 ms to the end of 37k rows, this 70 ms.
+        let (start, key) = after.unwrap_or((i64::MIN, String::new()));
+        after = conn
+            .prepare_cached(&format!(
+                "SELECT p.start, p.fixture {HUB_FROM}
+                   AND (p.start, p.fixture) > (?4, ?5)
+                 GROUP BY p.start, p.fixture
+                 ORDER BY p.start, p.fixture
+                 LIMIT 1 OFFSET ?6",
+                HUB_FROM = hub_from()
+            ))?
+            .query_row(
+                params![provider_id, now, until, start, key, skip as i64 - 1],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if after.is_none() {
+            return Ok(Vec::new());
+        }
+    }
+    let (after_start, after_key) = after.unwrap_or((i64::MIN, String::new()));
+    let rows: Vec<(i64, i64, String, String, Option<String>, i64)> = conn
+        .prepare_cached(&fixtures_query())?
         .query_map(
             params![
                 provider_id,
@@ -2290,17 +2334,91 @@ pub fn fixtures(
                 limit as i64
             ],
             |r| {
-                Ok(FixtureRow {
-                    start: r.get(0)?,
-                    stop: r.get(1)?,
-                    key: r.get(2)?,
-                    title: r.get(3)?,
-                    competition: r.get(4)?,
-                    channels: r.get(5)?,
-                })
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             },
         )?
+        .collect::<rusqlite::Result<_>>()?;
+    rows.into_iter()
+        .map(|(start, stop, key, title, competition, channels)| {
+            let best = fixture_channels(conn, provider_id, now, until, (start, &key), 1)?
+                .pop()
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            Ok(FixtureRow {
+                start,
+                stop,
+                key,
+                title,
+                competition,
+                channels,
+                best,
+            })
+        })
         .collect()
+}
+
+/// Up to `limit` of the shown channels carrying the fixture `(start,
+/// key)` in the window, best first: favourites in their order, then the
+/// provider's.
+pub fn fixture_channels(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+    (start, key): (i64, &str),
+    limit: usize,
+) -> rusqlite::Result<Vec<FixtureChannel>> {
+    conn.prepare_cached(&format!(
+        "SELECT c.rowid, c.name, c.icon_url, c.guide_id {HUB_FROM}
+           AND p.start = ?4 AND p.fixture = ?5
+         ORDER BY (SELECT position FROM favourite f
+                   WHERE f.provider_id = ?1 AND f.kind = 'live' AND f.stream_id = c.stream_id)
+                  NULLS LAST,
+                  c.num, c.category_id, c.rowid
+         LIMIT ?6",
+        HUB_FROM = hub_from()
+    ))?
+    .query_map(
+        params![provider_id, now, until, start, key, limit as i64],
+        |r| {
+            Ok(FixtureChannel {
+                key: r.get(0)?,
+                name: r.get(1)?,
+                icon_url: r.get(2)?,
+                guide_id: r.get(3)?,
+            })
+        },
+    )?
+    .collect()
+}
+
+/// How many fixtures [`fixtures`] reads for the window, or with `before`,
+/// how many come before that `(start, key)`: a row's place after a re-read.
+pub fn fixture_count(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+    before: Option<(i64, &str)>,
+) -> rusqlite::Result<usize> {
+    let (before_start, before_key) = before.unwrap_or((i64::MAX, ""));
+    conn.prepare_cached(&format!(
+        "SELECT count(*) FROM (SELECT 1 {HUB_FROM}
+           AND (p.start, p.fixture) < (?4, ?5)
+         GROUP BY p.start, p.fixture)",
+        HUB_FROM = hub_from()
+    ))?
+    .query_row(
+        params![provider_id, now, until, before_start, before_key],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n as usize)
 }
 
 /// The description of a channel's programme starting at `start`, if the

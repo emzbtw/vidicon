@@ -27,6 +27,7 @@ Glossary for Vidicon, an IPTV player. Terms only; decisions go in `docs/adr/`.
 - **Catch-up**: playing a programme that has already aired, or the one airing now from its start, from the channel's archive. Not live, so going live returns to the live stream.
 - **Fixture**: a scheduled match or event, found as a programme in the guide (`A v B`). One fixture can air on several channels.
 - **Sports hub**: the screen listing fixtures that are live or start soon, in start order, where choosing one plays it.
+- **Best channel**: of the shown channels carrying a fixture, the one the sports hub plays: a favourite first, then the provider's order.
 - **Palette**: the set of colours the app draws with, one for each role (background, text, accent, warnings and so on).
 - **Theme**: a named palette the user picks: the default, Noctalia's (taken from Noctalia's scheme or wallpaper), a built-in theme or a user theme. Not "colour scheme", which is Noctalia's word for its own.
 - **Built-in theme**: a theme that ships with the app, the dark variant of a published palette such as Nord or Gruvbox.

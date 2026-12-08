@@ -1314,7 +1314,7 @@ mod tests {
         ]);
         write_source(&mut conn, "p", a, body.as_bytes(), 0, NOW).unwrap();
         let hub = |conn: &Connection| -> Vec<(i64, String, i64)> {
-            store::fixtures(conn, "p", NOW, NOW + 48 * H, None, 10)
+            store::fixtures(conn, "p", NOW, NOW + 48 * H, None, 0, 10)
                 .unwrap()
                 .into_iter()
                 .map(|r| (r.start, r.key, r.channels))

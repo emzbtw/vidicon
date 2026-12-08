@@ -210,6 +210,33 @@ for ci, c in enumerate(CATS, 1):
                 guide.append((epg, t, t + d, more.choice(titles)))
                 t += d
 
+# Invented teams, and the title shapes of `/epg/fixtures.xml`.
+TEAMS = ["Harbour", "Summit", "Redwood", "Bluefin", "Cascade", "Willow", "Quarry",
+         "Lodestar", "Pinnacle", "Vantage", "Halcyon", "Mariner"]
+SHAPES = ["Coast League: {a} v {b}", "{a} vs {b}", "Northern Cup | {a} vs. {b} 19:45",
+          "{a} @ {b}", "{a} v {b} (Live)"]
+
+# Fixtures in the provider's own guide (sports hub ticket 04), so the hub
+# has rows: every `Football Tonight` becomes a match chosen by its start,
+# so channels airing one at the same time carry the same match, every
+# other channel writing `v` as `vs`. On the generated channels four sport
+# titles become matches chosen by start and channel pair, so the hub has
+# about 40k rows at 50,000 channels, as on the real provider.
+GENERATED = {s["epg_channel_id"] for s in streams if s["epg_channel_id"]
+             and categories[int(s["category_id"]) - 1]["category_name"].startswith("GEN|")}
+GENERATED_FIXTURES = {"Football Tonight", "Rugby Weekly", "Boxing Night", "Racing Replay"}
+
+def fixture_title(epg, start):
+    gen = random.Random(f"{start} {int(epg[2:-5]) // 2}" if epg in GENERATED else start)
+    a, b = gen.sample(TEAMS, 2)
+    title = gen.choice(SHAPES).format(a=a, b=b)
+    return title.replace(" v ", " vs ") if zlib.crc32(epg.encode()) % 2 else title
+
+def is_fixture(epg, title):
+    return title == "Football Tonight" or epg in GENERATED and title in GENERATED_FIXTURES
+
+guide = [(e, a, b, fixture_title(e, a) if is_fixture(e, t) else t) for e, a, b, t in guide]
+
 # Invented descriptions, one per title.
 DESCS = [
     "Highlights, interviews and analysis from a busy week, with the stories behind the results.",
@@ -530,15 +557,11 @@ def fixtures_feed():
     fmt = lambda t: time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(t))
     ids = [s["epg_channel_id"] for s in streams if s["epg_channel_id"]
            and "SPORT" in categories[int(s["category_id"]) - 1]["category_name"]]
-    teams = ["Harbour", "Summit", "Redwood", "Bluefin", "Cascade", "Willow", "Quarry",
-             "Lodestar", "Pinnacle", "Vantage", "Halcyon", "Mariner"]
-    shapes = ["Coast League: {a} v {b}", "{a} vs {b}", "Northern Cup | {a} vs. {b} 19:45",
-              "{a} @ {b}", "{a} v {b} (Live)"]
     out = [f'<?xml version="1.0" encoding="UTF-8"?><tv date="{time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(now))}">']
     t = now - now % 1800 - 3 * 3600
     while t < now + 3 * 86400:
-        a, b = gen.sample(teams, 2)
-        title = gen.choice(shapes).format(a=a, b=b)
+        a, b = gen.sample(TEAMS, 2)
+        title = gen.choice(SHAPES).format(a=a, b=b)
         cat = "<category>Sport</category><category>Football</category>" if gen.random() < 0.5 else ""
         chans = gen.sample(ids, 2 if gen.random() < 0.3 else 1)
         for i, cid in enumerate(chans):

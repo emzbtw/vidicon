@@ -1682,6 +1682,50 @@ branch).
   bar's hints start `t list` instead of `/ search  t guide`, and while
   something plays it shows the playing channel compactly, as in search
   mode.
+- **Sports hub** (sports hub ticket 04, `docs/milestones/sports-hub.md`):
+  `b` replaces the three panes with it and `b` again returns to the list
+  as it was; from the guide grid `b` leaves the grid first. Of the free
+  letters (`b`, `u`, `x`, `y`, `z`), `u` sits beside Ctrl-u's half page,
+  `x` cancels in the Recordings view and `y` and `z` suggest yank and
+  undo; `b` suggests ball. The active provider only. The header reads
+  `Sports` and `Live now and the next 48 h`, with `82 fixtures` on the
+  right. Rows are the fixtures (5, "Fixtures") airing now
+  or starting in the next 48 h, in start order, one row per
+  `(start, fixture)` across channels. The fixtures fill the left, the
+  selected one's detail panel (420 px) the right, as the main screen's
+  list and detail do. A row is the start (`20:30`, with `Today`,
+  `Tomorrow` or the weekday under it in accent on the first row of each
+  day), or `LIVE` in accent with a progress bar under it (the guide gives the
+  programme's start, not the match clock); the best
+  channel's logo; the match, then a line with the competition when the
+  import found one, the best channel's name, and `+2` when two more
+  carry it. The match is the title less the competition prefix, a
+  trailing `(Live)` or kick-off time (`19:45`), with `vs` and `vs.`
+  written `v`. The panel reads top to bottom: `LIVE` in accent while it
+  airs and the competition; the two teams large, either side of their
+  `v` or `@` (the whole match when it has neither); the day unless
+  today, times and length (`Tomorrow · 20:00 – 22:00 · 2 h`); `1 h 5 min
+  played · 55 min left` in accent with a progress bar, or `Starts in
+  2 h 15 min`; the best channel's description of it, up to six lines;
+  then `ON 3 CHANNELS` and those channels with their logos, best first
+  and marked `Enter plays`, up to eight, then `and 4 more`. The best
+  channel is a favourite first (by its place in Favourites), then the
+  provider's order. Channels hidden by category rules, overrides, channel rules or
+  kept tags are left out, and a fixture with none left is not shown.
+  The rows are paged (ADR 0003): a count, then pages of 100 read as
+  Slint asks for them, each after the last row of the nearest page held,
+  so a jump (`G`) reads keys only up to its page. The minute tick reads
+  them again: a row leaves when its programme ends and `LIVE` progress bars
+  move on, the selection staying on its fixture (or the next, once it
+  has ended); a guide import does the same, a provider switch starts at
+  the top. Enter plays the best channel live. `j`/`k`, arrows, page keys
+  and `g`/`G` move; `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the
+  Player keys work as in the list; Esc and other keys do nothing there.
+  With no fixtures: "No fixtures in the guide, live or in the next
+  48 h." The status bar's hints read `j k move  Enter play  b list  r refresh
+  p provider  ? keys  q quit`,
+  and while something plays `b list` and the Player's, the playing
+  channel compactly. Mouse: 8.4.
 - **Account dashboard** (ticket 21): `i`, or a click on the status bar's
   dot or account, opens a 480 px card over everything, closed by Esc, `i`, `q`,
   the × button or a click outside. Top to bottom: the provider's name, with
@@ -1924,7 +1968,7 @@ branch).
   `space resume` while paused, `L live` after it while behind live, and
   `R stop rec` while recording; catch-up shows `L live` too;
   otherwise
-  `/ search  t guide  f favourite  r refresh  p provider  ? keys  q quit`.
+  `/ search  t guide  b sports  f favourite  r refresh  p provider  ? keys  q quit`.
   With Movies or Series chosen, `Tab kind  f favourite  a order  e
   categories  r refresh  p provider  ? keys  q quit`, and while playing `Tab kind` in
   place of `/ search  t guide`. In search mode,
@@ -2027,6 +2071,7 @@ configurable later.
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |
@@ -2106,6 +2151,10 @@ header with it. Time moves by
 the second, not by half hours, and stops at the kept window's ends; the
 selection stays where it was until a key moves it. The ‹ and › beside
 the category name in the header switch category, as `[` and `]` do.
+
+In the sports hub (sports hub ticket 04): a click selects a fixture and
+shows it in the panel, a double click plays its best channel, and the
+wheel and a drag scroll the list.
 
 ### 8.5 Search
 

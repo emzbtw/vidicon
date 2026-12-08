@@ -90,6 +90,15 @@ that sends it back with a 304 (EPG sources ticket 03);
 `/epg/other.xml.xz` is the second feed again, xz-compressed and on time,
 for the playlist below (M3U ticket 05).
 
+The provider's own guide has fixtures too (sports hub ticket 04), so
+the sports hub (`b`) has rows: every `Football Tonight` is a match in
+`/epg/fixtures.xml`'s title shapes, chosen by its start, so channels
+airing one at the same time carry the same match (`+2` in the hub),
+every other channel writing `v` as `vs`. With a channel count, the
+generated channels' `Football Tonight`, `Rugby Weekly`, `Boxing
+Night` and `Racing Replay` are matches too, chosen by start and
+channel pair: about 38k hub rows at 50,000 channels.
+
 `/epg/fixtures.xml` is an invented feed of fixtures on the sport
 channels' guide ids (sports hub ticket 01), in the title shapes
 `--probe-fixtures` counts, some with `<category>`, about one in five

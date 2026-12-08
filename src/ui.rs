@@ -99,6 +99,8 @@ enum Action {
     Settings,
     /// `t`: the guide grid, or back to the list.
     Guide,
+    /// `b`: the sports hub, or back to the list (sports hub ticket 04).
+    Hub,
     /// `n`, `<`, `>`, `P`: through time, in the guide grid.
     Jump(Jump),
     /// `[` / `]`: previous / next category, in the guide grid.
@@ -163,6 +165,7 @@ fn action(text: &str, ctrl: bool) -> Option<Action> {
         'v' => Recordings,
         ',' => Settings,
         't' => Guide,
+        'b' => Hub,
         'n' => Jump(self::Jump::Now),
         '<' => Jump(self::Jump::Day(-1)),
         '>' => Jump(self::Jump::Day(1)),
@@ -293,6 +296,7 @@ const KEY_PANEL: [&[(&str, KeyRows)]; 4] = [
             &[
                 (&["/"], "Search"),
                 (&["t"], "Guide grid, or back to the list"),
+                (&["b"], "Sports hub, or back to the list"),
                 (&["Esc"], "Clear the search filter"),
                 (&["a"], "Provider or A–Z order"),
                 (&["Tab", "⇧Tab"], "Next / previous kind"),
@@ -1754,6 +1758,275 @@ impl Model for Guide {
     fn model_tracker(&self) -> &dyn ModelTracker {
         &self.notify
     }
+}
+
+/// How far ahead the sports hub lists fixtures (SPEC 8.2).
+const HUB_AHEAD: i64 = 48 * 3600;
+
+/// Rows the sports hub reads at a time.
+const HUB_PAGE: usize = 100;
+
+/// Channels the hub's detail panel lists for a fixture; the rest are
+/// counted.
+const HUB_DETAIL_CHANNELS: usize = 8;
+
+/// The sports hub's rows (sports hub ticket 04): the active provider's
+/// fixtures, read a page at a time (ADR 0003) for the window fixed at the
+/// last [`Hub::load`].
+struct Hub {
+    conn: Rc<Connection>,
+    provider_id: RefCell<String>,
+    /// Now and until when the rows were counted.
+    window: Cell<(i64, i64)>,
+    count: Cell<usize>,
+    /// Pages read since the last load, by page number. Each one's last row
+    /// is where the next starts reading.
+    pages: RefCell<HashMap<usize, Rc<Vec<store::FixtureRow>>>>,
+    notify: ModelNotify,
+    logos: Rc<Logos>,
+    /// Rows drawn without their logo, by logo URL, to redraw when it comes.
+    waiting: RefCell<HashMap<String, Vec<usize>>>,
+}
+
+impl Hub {
+    /// Counts the provider's fixtures live at `now` or starting in the
+    /// next 48 h, and drops the pages read before.
+    fn load(&self, provider_id: &str, now: i64) -> rusqlite::Result<()> {
+        provider_id.clone_into(&mut self.provider_id.borrow_mut());
+        let until = now + HUB_AHEAD;
+        self.window.set((now, until));
+        self.pages.borrow_mut().clear();
+        let count = store::fixture_count(&self.conn, provider_id, now, until, None);
+        self.count.set(*count.as_ref().unwrap_or(&0));
+        self.notify.reset();
+        count.map(|_| ())
+    }
+
+    /// Whether its rows are `provider_id`'s.
+    fn is_for(&self, provider_id: &str) -> bool {
+        *self.provider_id.borrow() == provider_id
+    }
+
+    /// Empties it when the hub closes.
+    fn close(&self) {
+        self.count.set(0);
+        self.pages.borrow_mut().clear();
+        self.waiting.borrow_mut().clear();
+        self.notify.reset();
+    }
+
+    /// Where the row keyed `(start, key)` is now, or the row after it if it
+    /// has gone.
+    fn position(&self, start: i64, key: &str) -> usize {
+        let (now, until) = self.window.get();
+        store::fixture_count(
+            &self.conn,
+            &self.provider_id.borrow(),
+            now,
+            until,
+            Some((start, key)),
+        )
+        .unwrap_or_else(|e| {
+            log::error!("reading fixtures: {e}");
+            0
+        })
+    }
+
+    /// Page `n`, read after the nearest page before it that is held, or
+    /// from the top.
+    fn page(&self, n: usize) -> Option<Rc<Vec<store::FixtureRow>>> {
+        if let Some(page) = self.pages.borrow().get(&n) {
+            return Some(page.clone());
+        }
+        let pages = self.pages.borrow();
+        let before = pages.keys().filter(|&&k| k < n).max().copied();
+        let after = before.and_then(|k| pages[&k].last().map(|r| (r.start, r.key.clone())));
+        let skip = match (before, &after) {
+            (Some(k), Some(_)) => (n - k - 1) * HUB_PAGE,
+            _ => n * HUB_PAGE,
+        };
+        drop(pages);
+        let (now, until) = self.window.get();
+        let rows = store::fixtures(
+            &self.conn,
+            &self.provider_id.borrow(),
+            now,
+            until,
+            after.as_ref().map(|(s, k)| (*s, k.as_str())),
+            skip,
+            HUB_PAGE,
+        )
+        .inspect_err(|e| log::error!("reading fixtures: {e}"))
+        .ok()?;
+        let page = Rc::new(rows);
+        let mut pages = self.pages.borrow_mut();
+        // Held for the pages scrolled through; a full cache starts over.
+        if pages.len() >= 64 {
+            pages.clear();
+        }
+        pages.insert(n, page.clone());
+        Some(page)
+    }
+
+    fn row(&self, i: usize) -> Option<store::FixtureRow> {
+        self.page(i / HUB_PAGE)?.get(i % HUB_PAGE).cloned()
+    }
+
+    /// Up to `limit` of the shown channels carrying `r`, best first.
+    fn channels(&self, r: &store::FixtureRow, limit: usize) -> Vec<store::FixtureChannel> {
+        let (now, until) = self.window.get();
+        store::fixture_channels(
+            &self.conn,
+            &self.provider_id.borrow(),
+            now,
+            until,
+            (r.start, &r.key),
+            limit,
+        )
+        .unwrap_or_else(|e| {
+            log::error!("reading fixture channels: {e}");
+            Vec::new()
+        })
+    }
+
+    fn logo_ready(&self, url: &str) {
+        let rows = self.waiting.borrow_mut().remove(url);
+        for i in rows.into_iter().flatten() {
+            if i < self.row_count() {
+                self.notify.row_changed(i);
+            }
+        }
+    }
+}
+
+impl Model for Hub {
+    type Data = HubItem;
+
+    fn row_count(&self) -> usize {
+        self.count.get()
+    }
+
+    fn row_data(&self, i: usize) -> Option<HubItem> {
+        let now = import::unix_now();
+        let r = self.row(i)?;
+        // The first row of its day says the day; live rows say minutes
+        // played instead, so the first row after them says `Today`.
+        let first = i
+            .checked_sub(1)
+            .and_then(|p| self.row(p))
+            .is_none_or(|p| p.start <= now || hub_day(p.start, now) != hub_day(r.start, now));
+        let icon = r.best.icon_url.as_deref();
+        let logo = self.logos.get(icon, ROW_LOGO);
+        if let Some(url) = icon.filter(|_| logo.size().width == 0) {
+            self.waiting
+                .borrow_mut()
+                .entry(url.to_owned())
+                .or_default()
+                .push(i);
+        }
+        Some(HubItem {
+            logo,
+            ..hub_item(&r, first, now)
+        })
+    }
+
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+}
+
+/// A sports hub row (SPEC 8.2): the start, or `LIVE` with a progress bar
+/// under it; under the start its day, on the first row of each day (`first`); the match; the competition, the best channel and `+2` when two
+/// more carry it.
+fn hub_item(r: &store::FixtureRow, first: bool, now: i64) -> HubItem {
+    let live = r.start <= now;
+    let day = if live {
+        String::new()
+    } else if first {
+        hub_day(r.start, now)
+    } else {
+        String::new()
+    };
+    let (home, sep, away) = hub_match(&r.title, r.competition.as_deref());
+    HubItem {
+        when: if live {
+            "LIVE".into()
+        } else {
+            clock(r.start).into()
+        },
+        day: day.into(),
+        live,
+        progress: if live {
+            (now - r.start) as f32 / (r.stop - r.start).max(1) as f32
+        } else {
+            0.0
+        },
+        title: if away.is_empty() {
+            home.into()
+        } else {
+            format!("{home} {sep} {away}").into()
+        },
+        competition: r.competition.as_deref().unwrap_or_default().into(),
+        channel: r.best.name.as_str().into(),
+        more: if r.channels > 1 {
+            format!("+{}", r.channels - 1).into()
+        } else {
+            Default::default()
+        },
+        initials: initials(&r.best.name).into(),
+        tile: tile(&r.best.name),
+        logo: Default::default(),
+    }
+}
+
+/// The day a hub row starts on: `Today`, `Tomorrow` or the weekday.
+fn hub_day(start: i64, now: i64) -> String {
+    match days_between(start, now) {
+        0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        _ => WEEKDAYS[local_tm(start).tm_wday.clamp(0, 6) as usize].into(),
+    }
+}
+
+/// A fixture's teams and what stands between them, `v` or `@`, from its
+/// title without the `competition` prefix, a trailing `(Live)` or kick-off
+/// time; `v` stands for `vs` and `vs.` too. A title with neither is all
+/// `home`.
+fn hub_match<'a>(title: &'a str, competition: Option<&str>) -> (&'a str, &'static str, &'a str) {
+    let mut title = hub_title(title, competition).trim();
+    if let Some(head) = title
+        .len()
+        .checked_sub(6)
+        .filter(|&i| title.is_char_boundary(i) && title[i..].eq_ignore_ascii_case("(live)"))
+        .map(|i| title[..i].trim_end())
+    {
+        title = head;
+    }
+    if let Some((head, tail)) = title.rsplit_once(' ')
+        && tail.len() == 5
+        && tail.as_bytes()[2] == b':'
+        && tail.bytes().filter(u8::is_ascii_digit).count() == 4
+    {
+        title = head.trim_end();
+    }
+    let lower = title.to_ascii_lowercase();
+    [(" vs. ", "v"), (" vs ", "v"), (" v ", "v"), (" @ ", "@")]
+        .iter()
+        .filter_map(|&(p, sep)| lower.find(p).map(|i| (i, p.len(), sep)))
+        .min_by_key(|&(i, ..)| i)
+        .map_or((title, "", ""), |(i, n, sep)| {
+            (title[..i].trim(), sep, title[i + n..].trim())
+        })
+}
+
+/// `title` after its `competition` prefix and the `:` or `|` that ends it.
+fn hub_title<'a>(title: &'a str, competition: Option<&str>) -> &'a str {
+    let rest = competition.and_then(|c| {
+        let (head, rest) = title.split_once([':', '|'])?;
+        let head: Vec<&str> = head.split_whitespace().collect();
+        (head.join(" ") == c).then(|| rest.trim())
+    });
+    rest.filter(|r| !r.is_empty()).unwrap_or(title)
 }
 
 /// The logo fallback (SPEC 8.2): the initials of the first two words that
@@ -4699,6 +4972,12 @@ struct Screen {
     selected: usize,
     /// `t`: the guide grid is open in place of the three panes.
     guide_open: bool,
+    /// `b`: the sports hub is open in place of the three panes.
+    hub_open: bool,
+    hub: Rc<Hub>,
+    hub_selected: usize,
+    /// Logo URLs the hub's detail panel is waiting for.
+    hub_logos: HashSet<String>,
     guide: Rc<Guide>,
     guide_selected: usize,
     /// The time `j`/`k` keep to in the grid; `None` is now, following the
@@ -4868,6 +5147,15 @@ impl Screen {
                 self.drop_guide_filter();
             }
             self.load_guide(kept.is_none());
+        }
+        // A provider still on its first refresh has nothing to list yet.
+        if self.hub_open && self.sources[self.active].first_run {
+            self.toggle_hub();
+        }
+        if self.hub_open {
+            // Another provider's hub starts at its top.
+            let same = self.hub.is_for(&self.provider().id);
+            self.load_hub(!same);
         }
         // Row keys change with an import.
         self.show_recent();
@@ -5573,6 +5861,185 @@ impl Screen {
         if self.guide_open && !self.guide_query.is_empty() {
             self.show_guide_keys(true);
         }
+    }
+
+    /// `b`: opens the sports hub at its top, or goes back to the list as it
+    /// was (SPEC 8.2).
+    fn toggle_hub(&mut self) {
+        self.hub_open = !self.hub_open;
+        self.window().set_hub_open(self.hub_open);
+        if self.hub_open {
+            self.load_hub(true);
+            return;
+        }
+        self.hub.close();
+        self.window().invoke_show_selected();
+    }
+
+    /// Reads the sports hub's rows for now. `reset` returns it to the top;
+    /// otherwise the selection stays on its fixture, or the one after it
+    /// if that has ended.
+    fn load_hub(&mut self, reset: bool) {
+        let t = Instant::now();
+        let kept = if reset {
+            None
+        } else {
+            self.hub.row(self.hub_selected)
+        };
+        let id = self.provider().id.clone();
+        if let Err(e) = self.hub.load(&id, import::unix_now()) {
+            log::error!("reading fixtures: {e}");
+            self.set_error(&format!("reading fixtures: {e}"));
+        }
+        let n = self.hub.row_count();
+        let w = self.window();
+        w.set_hub_count(count(n as i64, "fixture").into());
+        if reset {
+            w.invoke_hub_to_top();
+            self.hub_select(0);
+        } else {
+            // Not scrolled to: the minute tick leaves a view the wheel moved.
+            let at = kept.map_or(0, |r| self.hub.position(r.start, &r.key));
+            self.hub_selected = at.min(n.saturating_sub(1));
+            w.set_hub_selected(self.hub_selected as i32);
+            self.hub_detail();
+        }
+        log::debug!("sports hub: {n} fixtures in {} µs", t.elapsed().as_micros());
+    }
+
+    fn hub_select(&mut self, i: usize) {
+        self.hub_selected = i.min(self.hub.row_count().saturating_sub(1));
+        let w = self.window();
+        w.set_hub_selected(self.hub_selected as i32);
+        w.invoke_show_hub_selected();
+        self.hub_detail();
+    }
+
+    /// The detail panel beside the hub's list (SPEC 8.2): the selected
+    /// fixture, its times and description, and the channels carrying it,
+    /// best first.
+    fn hub_detail(&mut self) {
+        let now = import::unix_now();
+        let provider_id = self.hub.provider_id.borrow().clone();
+        let Some(r) = self.hub.row(self.hub_selected) else {
+            self.window().set_hub_detail(HubDetail::default());
+            return;
+        };
+        let channels = self.hub.channels(&r, HUB_DETAIL_CHANNELS);
+        let description = store::description(&self.conn, &provider_id, &r.best.guide_id, r.start)
+            .unwrap_or_else(|e| {
+                log::error!("reading description: {e}");
+                None
+            });
+        self.hub_logos.clear();
+        let rows: Vec<HubChannel> = channels
+            .iter()
+            .map(|c| {
+                let icon = c.icon_url.as_deref();
+                let logo = self.logos.get(icon, ROW_LOGO);
+                if let Some(url) = icon.filter(|_| logo.size().width == 0) {
+                    self.hub_logos.insert(url.to_owned());
+                }
+                HubChannel {
+                    name: c.name.as_str().into(),
+                    initials: initials(&c.name).into(),
+                    tile: tile(&c.name),
+                    logo,
+                }
+            })
+            .collect();
+        let (home, sep, away) = hub_match(&r.title, r.competition.as_deref());
+        let live = r.start <= now;
+        let shown = channels.len() as i64;
+        self.window().set_hub_detail(HubDetail {
+            live,
+            competition: r.competition.as_deref().unwrap_or_default().into(),
+            home: home.into(),
+            sep: sep.into(),
+            away: away.into(),
+            times: format!(
+                "{}{} – {} · {}",
+                day_prefix(r.start, now),
+                clock(r.start),
+                clock(r.stop),
+                duration(r.stop - r.start)
+            )
+            .into(),
+            status: if live {
+                // Whole minutes played, as the row says, so the two add
+                // up to the length.
+                format!(
+                    "{} played · {} left",
+                    duration((now - r.start) / 60 * 60),
+                    duration(r.stop - now)
+                )
+            } else {
+                format!("Starts in {}", duration(r.start - now))
+            }
+            .into(),
+            progress: if live {
+                (now - r.start) as f32 / (r.stop - r.start).max(1) as f32
+            } else {
+                0.0
+            },
+            description: description.unwrap_or_default().into(),
+            heading: match r.channels {
+                1 => "ON 1 CHANNEL".into(),
+                n => format!("ON {n} CHANNELS").into(),
+            },
+            channels: Rc::new(VecModel::from(rows)).into(),
+            more: if r.channels > shown {
+                format!("and {} more", r.channels - shown).into()
+            } else {
+                Default::default()
+            },
+        });
+    }
+
+    /// Enter on a hub row: its best channel, live.
+    fn hub_play(&mut self, i: usize) {
+        self.hub_select(i);
+        if let Some(r) = self.hub.row(self.hub_selected) {
+            self.play_key(r.best.key);
+        }
+    }
+
+    /// A key in the sports hub (SPEC 8.3): moves, Enter, `b` back, and the
+    /// keys that work anywhere; the Player's as in the list. Others do
+    /// nothing there.
+    fn hub_key(&mut self, action: Action) -> bool {
+        let page = self.window().get_page_rows().max(1) as isize;
+        let at = |d: isize| self.hub_selected.saturating_add_signed(d);
+        match action {
+            Action::Move(d) => self.hub_select(at(d)),
+            Action::HalfPage(d) => self.hub_select(at(d * (page / 2).max(1))),
+            Action::Page(d) => self.hub_select(at(d * page)),
+            Action::Top => self.hub_select(0),
+            Action::Bottom => self.hub_select(usize::MAX),
+            Action::Play => self.hub_play(self.hub_selected),
+            Action::Hub => self.toggle_hub(),
+            Action::Control(Control::Live) => self.go_live(),
+            Action::Control(c) => self.control(c),
+            Action::Record => self.record(),
+            Action::StartOver => self.start_over_playing(),
+            Action::LastChannel => self.last_channel(),
+            Action::Refresh => {
+                let _ = self.sources[self.active].refresh_tx.send(Request::Refresh);
+                self.refresh_panel(PanelEvent::Asked, true);
+            }
+            Action::Providers => self.open_picker(),
+            Action::Account => self.open_dashboard(),
+            Action::Keys => self.show_keys_panel(true),
+            Action::Recordings => self.open_recordings(),
+            Action::Settings => self.open_settings(),
+            Action::Quit => {
+                let _ = slint::quit_event_loop();
+            }
+            #[cfg(feature = "devtools")]
+            Action::Snapshot => crate::devtools::snapshot(&self.window()),
+            _ => {}
+        }
+        true
     }
 
     /// `t`: opens the guide grid on the main view's category and channel,
@@ -6704,6 +7171,10 @@ impl Screen {
         if self.guide_open {
             self.guide_tick();
         }
+        // Ended rows leave and LIVE rows move on.
+        if self.hub_open {
+            self.load_hub(false);
+        }
         self.show_playing();
         // The expiry turns relative, and its colour, within 7 days.
         self.show_source_status();
@@ -6896,6 +7367,10 @@ impl Screen {
         }
         self.channels.logo_ready(&url);
         self.guide.logo_ready(&url);
+        self.hub.logo_ready(&url);
+        if self.hub_open && self.hub_logos.remove(&url) {
+            self.hub_detail();
+        }
         if let Some((_, poster)) = self.detail_logo.take_if(|(u, _)| *u == url) {
             let image = match poster {
                 true => self.logos.poster(Some(&url), DETAIL_POSTER),
@@ -11301,6 +11776,9 @@ impl Screen {
         if lacking(action, self.caps(), self.guide_open) {
             return true;
         }
+        if self.hub_open {
+            return self.hub_key(action);
+        }
         if self.series.focused && self.episodes_key(&action) {
             return true;
         }
@@ -11371,6 +11849,14 @@ impl Screen {
                 self.set_status("The guide grid is for live channels")
             }
             Action::Guide => self.toggle_guide(),
+            // Nothing to list until the first refresh has landed.
+            Action::Hub if self.sources[self.active].first_run => {}
+            Action::Hub => {
+                if self.guide_open {
+                    self.toggle_guide();
+                }
+                self.toggle_hub();
+            }
             Action::Search if self.guide_open => {
                 self.guide_searching = true;
                 self.window().set_guide_searching(true);
@@ -11857,6 +12343,17 @@ pub fn run(
     window.set_guide_rows(ModelRc::from(
         guide.clone() as Rc<dyn Model<Data = GuideItem>>
     ));
+    let hub = Rc::new(Hub {
+        conn: conn.clone(),
+        provider_id: RefCell::default(),
+        window: Cell::new((0, 0)),
+        count: Cell::new(0),
+        pages: RefCell::default(),
+        notify: ModelNotify::default(),
+        logos: logos.clone(),
+        waiting: RefCell::default(),
+    });
+    window.set_hub_rows(ModelRc::from(hub.clone() as Rc<dyn Model<Data = HubItem>>));
     let (index_tx, mut index_rx) = mpsc::unbounded_channel();
     let rebuild_index = {
         let (rt, db_path) = (rt.clone(), db_path.clone());
@@ -11929,6 +12426,10 @@ pub fn run(
             selected: 0,
             guide_open: false,
             guide,
+            hub_open: false,
+            hub,
+            hub_selected: 0,
+            hub_logos: HashSet::new(),
             guide_selected: 0,
             guide_anchor: None,
             guide_on_now: true,
@@ -12470,6 +12971,14 @@ pub fn run(
     }
     {
         let screen = screen.clone();
+        window.on_hub_select(move |i| screen.borrow_mut().hub_select(i.max(0) as usize));
+    }
+    {
+        let screen = screen.clone();
+        window.on_hub_play(move |i| screen.borrow_mut().hub_play(i.max(0) as usize));
+    }
+    {
+        let screen = screen.clone();
         window.on_select_category(move |i| {
             let mut s = screen.borrow_mut();
             if let Err(e) = s.set_category(i as usize) {
@@ -12506,6 +13015,9 @@ pub fn run(
                 } else if s.guide_open {
                     let next = (s.guide_selected + 1) % s.guide.row_count().max(1);
                     s.guide_select(next);
+                } else if s.hub_open {
+                    let next = (s.hub_selected + 1) % s.hub.row_count().max(1);
+                    s.hub_select(next);
                 } else {
                     let next = (s.selected + 1) % s.channels.row_count().max(1);
                     s.select(next);
@@ -12554,6 +13066,122 @@ mod tests {
 
     fn key(k: Key) -> String {
         char::from(k).to_string()
+    }
+
+    /// A sports hub row (sports hub ticket 04): `LIVE` and how far in,
+    /// or the start, with its day on the first row of each day; the match
+    /// without the competition, which has a place of its own, or the
+    /// guide's noise; `+N` for the other channels.
+    #[test]
+    fn hub_row_text() {
+        // Local noon, so an hour either way is the same day.
+        let mut tm = super::local_tm(1_800_000_000);
+        (tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_isdst) = (12, 0, 0, -1);
+        let now = unsafe { libc::mktime(&mut tm) as i64 };
+        let row = |start: i64, title: &str, competition: Option<&str>, channels, first| {
+            super::hub_item(
+                &crate::store::FixtureRow {
+                    start,
+                    stop: start + 7200,
+                    key: String::new(),
+                    title: title.into(),
+                    competition: competition.map(Into::into),
+                    channels,
+                    best: crate::store::FixtureChannel {
+                        key: 1,
+                        name: "Northwind Sport".into(),
+                        icon_url: None,
+                        guide_id: "nw".into(),
+                    },
+                },
+                first,
+                now,
+            )
+        };
+        let live = row(
+            now - 34 * 60 - 20,
+            "Coast League: Harbour vs. Summit (Live)",
+            Some("Coast League"),
+            3,
+            true,
+        );
+        assert_eq!(
+            (live.when.as_str(), live.day.as_str(), live.live),
+            ("LIVE", "", true)
+        );
+        // 34 min 20 s of 2 h.
+        assert!((live.progress - 2060.0 / 7200.0).abs() < 1e-6);
+        assert_eq!(
+            (live.title.as_str(), live.competition.as_str()),
+            ("Harbour v Summit", "Coast League")
+        );
+        assert_eq!(
+            (live.channel.as_str(), live.more.as_str()),
+            ("Northwind Sport", "+2")
+        );
+        assert_eq!(live.initials.as_str(), "NS");
+
+        let later = row(now + 3600, "Harbour @ Summit", None, 1, true);
+        assert_eq!(
+            (later.when.as_str(), later.day.as_str(), later.live),
+            (super::clock(now + 3600).as_str(), "Today", false)
+        );
+        assert_eq!(
+            (later.title.as_str(), later.competition.as_str()),
+            ("Harbour @ Summit", "")
+        );
+        assert_eq!(later.more.as_str(), "");
+        assert_eq!(row(now + 3600, "A v B", None, 1, false).day.as_str(), "");
+        assert_eq!(
+            row(now + 86_400, "A v B", None, 2, true).day.as_str(),
+            "Tomorrow"
+        );
+        let wday = super::WEEKDAYS[super::local_tm(now + 2 * 86_400).tm_wday as usize];
+        assert_eq!(
+            row(now + 2 * 86_400 - 3600, "A v B", None, 2, true)
+                .day
+                .as_str(),
+            wday
+        );
+
+        // The prefix as the import found it, `|` and extra spaces too; a
+        // title that does not start with it stays whole.
+        assert_eq!(
+            super::hub_title(
+                "Northern  Cup | Harbour vs. Summit 19:45",
+                Some("Northern Cup")
+            ),
+            "Harbour vs. Summit 19:45"
+        );
+        assert_eq!(
+            super::hub_title("Cup: Harbour v Summit", Some("Shield")),
+            "Cup: Harbour v Summit"
+        );
+        assert_eq!(
+            super::hub_title("Harbour v Summit", None),
+            "Harbour v Summit"
+        );
+    }
+
+    /// The teams either side of `v` or `@`, whatever the guide wrote
+    /// between and after them.
+    #[test]
+    fn hub_match_splits_the_teams() {
+        let m = |title| super::hub_match(title, Some("Northern Cup"));
+        assert_eq!(
+            m("Northern Cup | Harbour VS. Summit 19:45"),
+            ("Harbour", "v", "Summit")
+        );
+        assert_eq!(m("Harbour  v  Summit (LIVE)"), ("Harbour", "v", "Summit"));
+        assert_eq!(m("Harbour @ Summit"), ("Harbour", "@", "Summit"));
+        // The first pattern splits; a later one stays in the away side.
+        assert_eq!(
+            m("Harbour v Summit @ Quarry"),
+            ("Harbour", "v", "Summit @ Quarry")
+        );
+        // No pattern: all of it is `home`. A time alone is kept.
+        assert_eq!(m("Highlights"), ("Highlights", "", ""));
+        assert_eq!(m("19:45"), ("19:45", "", ""));
     }
 
     /// The next episode follows into the next season, and there is none
@@ -14534,6 +15162,7 @@ mod tests {
                 Recordings => "v",
                 Settings => ",",
                 Guide => "t",
+                Hub => "b",
                 Jump(super::Jump::Now) => "n",
                 Jump(super::Jump::Day(-1)) => "<",
                 Jump(super::Jump::Day(_)) => ">",
@@ -14580,6 +15209,7 @@ mod tests {
             Recordings,
             Settings,
             Guide,
+            Hub,
             Jump(super::Jump::Now),
             Jump(super::Jump::Day(-1)),
             Jump(super::Jump::Day(1)),
