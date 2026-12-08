@@ -97,11 +97,12 @@ export struct HubItem {
     when: string, day: string, live: bool, progress: float, title: string, competition: string,
     channel: string, more: string, initials: string, tile: color, logo: image,
 }
-// A channel carrying the hub's selected fixture.
-export struct HubChannel { name: string, initials: string, tile: color, logo: image }
-// The hub's detail panel: the selected fixture's teams and `v` or `@`
+// A channel airing the hub's selected match, and its airing's start when
+// that is not the row's.
+export struct HubChannel { name: string, time: string, initials: string, tile: color, logo: image }
+// The hub's detail panel: the selected match's teams and `v` or `@`
 // (all in `home` when the title has neither), times, how far in or how
-// long until, description, and the channels carrying it, best first.
+// long until, description, and the channels airing it, best first.
 export struct HubDetail {
     live: bool, competition: string, home: string, sep: string, away: string,
     times: string, status: string, progress: float, description: string,
@@ -3196,6 +3197,12 @@ export component AppWindow inherits Window {
                             color: k == 0 ? Palette.text : Palette.dim;
                             vertical-alignment: center;
                             overflow: elide;
+                        }
+                        if c.time != "" : Text {
+                            text: c.time;
+                            font-size: 12px;
+                            color: Palette.dim;
+                            vertical-alignment: center;
                         }
                         if k == 0 : Text {
                             text: "Enter plays";

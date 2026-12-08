@@ -135,8 +135,13 @@ ticket 01).
 `--probe-runs` counts, from the database alone, every provider's event
 channel runs (one fixture back to back on one channel): their length,
 the date and time shapes in their titles, where the kick-off falls
-against the slots and now, and the hub's rows. Counts and title shapes
-(letters as `a`, digits as `9`) only (sports hub ticket 07).
+against the slots and now, and the hub's rows; then the matches by
+teams: replays among the stored fixtures, keys that still split, title
+kick-offs that disagree, and the later airings one row per match leaves
+out (reruns, airings beside it, series); then the upcoming rows by
+what could mark a rerun (channel kind, guide reach, spellings, the
+channel's reruns, hour). Counts and title shapes
+(letters as `a`, digits as `9`) only (sports hub tickets 07 and 09).
 
 `VIDICON_FPS=1` scrolls one row per frame (after any `--keys`) and prints
 frame stats every second; `VIDICON_FPS=time` in the guide grid moves the

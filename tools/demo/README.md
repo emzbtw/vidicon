@@ -97,7 +97,9 @@ airing one at the same time carry the same match (`+2` in the hub),
 every other channel writing `v` as `vs`. With a channel count, the
 generated channels' `Football Tonight`, `Rugby Weekly`, `Boxing
 Night` and `Racing Replay` are matches too, chosen by start and
-channel pair: about 38k hub rows at 50,000 channels.
+channel pair: about 38k hub rows at 50,000 channels before sports hub
+ticket 09, fewer now, as the same pair of teams within 48 h reads as a
+rerun. The teams are 12 places with club words (`Harbour Rovers`).
 
 `/epg/fixtures.xml` is an invented feed of fixtures on the sport
 channels' guide ids (sports hub ticket 01), in the title shapes

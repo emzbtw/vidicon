@@ -429,11 +429,22 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
 `epg_source` also has `reimport INTEGER` (EPG sources ticket 05, below).
 
 - **Fixtures** (sports hub ticket 03, 6.1): a programme whose title names
-  a match has `fixture`, its title lowercased with spaces collapsed and
-  ` vs ` and ` vs. ` as ` v `, and `competition`, the title's prefix
+  a match has `fixture`, the match's teams (ticket 09): the words either
+  side of the first ` v `, ` vs `, ` vs. ` or ` @ `, lowercased, up to a
+  `:`, `|`, ` - `, `,`, `•`, a bracket or a word starting with a digit,
+  less clock, zone, day, month and label words (`live`, `ET`, `HD`, `Sat`,
+  `Dec`) at the outer ends and ranks (`#5`), written `home v away`. A day
+  or month word of 5 letters or fewer, `at` or `on` is left out only when
+  a date or time follows it, past separators and labels, as it may be a
+  team's (`Juniper Wed`). So
+  `Coastal Cup - Final: Northwind vs. Juniper (2026-12-08 19:45:00)` and
+  `Northwind @ Juniper 7:30 PM ET` are both `northwind v juniper`. When a
+  side is left empty it is the title lowercased with spaces collapsed and
+  ` vs ` and ` vs. ` as ` v `, as before ticket 09. It also has
+  `competition`, the title's prefix
   before its first `:` or `|` when that comes before the pattern (a `:`
   between digits is a clock time, not one); both
-  NULL otherwise. The import sets them as it writes each programme (7.1).
+  NULL otherwise. A replay is not a fixture (7.1, 6.1). The import sets them as it writes each programme (7.1).
   `kickoff` (ticket 07) is when the match starts: the title's day and
   time read in US Eastern time (6.1, "Event channels' runs"), else the
   programme's start; `kickoff_from_title` says which, as a title's
@@ -447,7 +458,10 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   on `start` before), holds only fixtures, so the hub reads its window in
   kick-off order without a sort, never scanning the guide. A row is one
   `(kickoff, fixture)` across the channels whose `guide_id` holds it, so
-  each source's order and pins apply;
+  each source's order and pins apply: a match's earliest airing (8.2,
+  ticket 09), which `programme_teams (provider_id, fixture, kickoff, stop,
+  epg_channel_id, start, kickoff_from_title) WHERE fixture IS NOT NULL`
+  finds by teams and kick-off;
   `channel_by_guide (provider_id, guide_id) WHERE guide_id IS NOT NULL`
   finds them (without it a page took 337 ms). The index costs the import
   SQLite's fast `INSERT OR REPLACE` path: about 8 to 10 % of an import in
@@ -1064,6 +1078,41 @@ fixture; figures are the Xtream provider's, then the M3U provider's.
   live or within 48 h (about 450 and 370) and runs without one (about
   140 and 200), less a few that two channels share.
 
+**Matches across airings, counted 2026-12-08 (sports hub ticket 09)**
+with `vidicon --probe-runs`, from the database read-only, counts only.
+Figures are the Xtream provider's, then the M3U provider's, over ticket
+07's rows in the hub's window: about 1.75k and 2.7k.
+
+- **Replays:** by word, each counted alone (whole words, any case):
+  `Highlights` about 150 and 150, `Replay` 40 and 30 (16 and 1 of them
+  `Full match replay`), `Classic` or `Classics` 20 and 50, `HL` 7 and 3,
+  `Rewind` 4 and 9, `Reloaded` 2 and 7, `Mini match` 1 and 5, `Preview`
+  4 and 5, and `Recap`, `Review`, `Condensed`, `Best of` and `Post-game`
+  3 or fewer each. `Rerun`, `repeat`, `encore` and `delayed` are on none.
+  None of these rows has a title kick-off and only a few are event
+  channels' runs. A year before the teams: an earlier year on about 65
+  and 150 rows (most 4 or more years back), this year on 75 and 95, a
+  season on 35 and 80 (this season on 29 and 64). By those words, an
+  earlier year or a season ended, about 255 and 350 rows are replays.
+- **The teams key** (5): about 1.1k and 1.4k matches. At one start, keys
+  with the sides swapped twice in all, and keys sharing one side but
+  spelled otherwise (an abbreviation, a word more) about 25 and 70
+  times: left split. About 55 and 40 rows have a side left empty and keep
+  the folded title.
+- **Title kick-offs within a match:** one on about 400 and 310 matches,
+  none on 670 and 1,070; under 6 h apart on 16 and 17 (a zone or a typo),
+  a day or more apart on 3 and 3.
+- **Later airings:** of the airings left, about 375 and 1,000 start after
+  an earlier airing of the same teams ended, within 48 h (about 110 and
+  300 under 6 h after the first, 190 and 490 6 to 24 h, 80 and 210 24 to
+  48 h), with no replay word: reruns. About 45 and 65 start beside an earlier one, before it ends.
+  Only 4 and 4 have title kick-offs 6 h or more from the earlier one's, a
+  series. So a later airing is a rerun unless the titles say otherwise
+  (8.2, decided with the user 2026-12-08).
+- **Hub rows:** one per match at its earliest airing, about 1.02k and
+  1.36k; the hub reads about 990 and 1,340, as it also counts an earlier
+  airing on a hidden channel.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.
@@ -1237,8 +1286,18 @@ build.
 - **Fixtures** (sports hub ticket 03, 5): every programme written, from
   any guide source, a catch-up table or a pin's copy, has its title
   checked for ` v `, ` vs `, ` vs. ` and ` @ ` (not ` @ ` before a digit),
-  in any case and spacing, and is marked when it has one. Migration 32
-  marks the programmes stored before it. A fixture's `kickoff` (ticket
+  in any case and spacing, and is marked when it has one, keyed by its
+  teams (5). Not when it is a replay (ticket 09, 6.1): the word `replay`,
+  `highlights`, `HL`, `HLs`, `90 in 30`, `classic`, `classics`, `condensed`, `mini match`,
+  `reloaded`, `rewind`, `recap`, `review`, `best of`, `preview` or
+  `post-game` (whole words, any case), or a year before the teams that is
+  before the year the programme airs (`2022: A v B`), or a season before
+  the one under way when it airs, which starts in July (`2025/26`,
+  `2025-26` or `25/26` from July 2026; two digits only with `/`, as
+  `16-17` may be a score); this year, the season under way and a date
+  (`2026-12-08`) are not. Migration 32
+  marks the programmes stored before it; migration 35 keys them by teams
+  again and unmarks replays. A fixture's `kickoff` (ticket
   07, 5) is read from its title as it is written: a
   `(2026-12-08 19:45:00)` stamp, or a `2026-12-08`, `Dec 8` or `8/12`
   (day first) date beside `7:45 PM` or `19:45`, in US Eastern time with
@@ -1249,7 +1308,9 @@ build.
   title's match ended (2 h after the kick-off) with no slot of it back
   to back on its channel is a replay: it is at its start too, set after
   each import writes its programmes. Migrations 33 and 34 fill it and
-  `kickoff_from_title` for the fixtures stored before them.
+  `kickoff_from_title` for the fixtures stored before them, and 35 again.
+  Migration 35 took 12.5 s on a copy of the user's database (with a
+  344 MB write-ahead log), once, at launch.
 - **Guide sources** (EPG sources ticket 02, 4.1): each enabled source is
   streamed, gunzipped or unpacked from xz when its first bytes say so
   (M3U ticket 05; a pure-Rust decoder, so packages gain no library), with
@@ -1766,12 +1827,20 @@ branch).
   undo; `b` suggests ball. The active provider only. The header reads
   `Sports` and `Live now and the next 48 h`, with `82 fixtures` on the
   right. Rows are the matches (5, "Fixtures") on now or starting in the
-  next 48 h, in kick-off order, one row per `(kickoff, fixture)` across
-  channels (ticket 07): an event channel's back-to-back run of one
-  fixture is one row at its title's kick-off, 2 h long, `LIVE` only from
+  next 48 h, in kick-off order, one row per match, keyed by its teams
+  (ticket 09), at its earliest airing. An airing (ticket 07): an event
+  channel's back-to-back run of one
+  fixture is one airing at its title's kick-off, 2 h long, `LIVE` only from
   it and gone when it ends, though slots still air; a run whose title
-  gives no day and time is one row at its last slot; a fixture on an
-  ordinary channel is its programme. The fixtures fill the left, the
+  gives no day and time is one airing at its last slot; a fixture on an
+  ordinary channel is its programme. The row is the airings of the
+  earliest start, across channels; one with an airing of the same teams
+  starting in the 48 h before it, on any listed channel, is no row of its
+  own: beside the earlier one when it starts before that ends (listed in
+  the panel), else a rerun, not shown or counted. So a match leaves the
+  hub when its earliest airing ends. Two airings whose titles give
+  kick-offs 6 h or more apart are two matches (a series). Replays and
+  highlights are not fixtures (7.1). The fixtures fill the left, the
   selected one's detail panel (420 px) the right, as the main screen's
   list and detail do. A row is the start (`20:30`, with `Today`,
   `Tomorrow` or the weekday under it in accent on the first row of each
@@ -1789,10 +1858,12 @@ branch).
   played · 55 min left` in accent with a progress bar, or `Starts in
   2 h 15 min`, all of the match, not a slot; the best channel's
   description of it (of a run, its last slot's), up to six lines;
-  then `ON 3 CHANNELS` and those channels with their logos, best first
-  and marked `Enter plays`, up to eight, then `and 4 more`. The best
-  channel is a favourite first (by its place in Favourites), then the
-  provider's order. Channels hidden by category rules, overrides, channel rules or
+  then `ON 3 CHANNELS` and the channels airing it with their logos, best
+  first and marked `Enter plays`, up to eight, then `and 4 more`, each
+  with its airing's start (`20:15`) when that is not the row's. The best
+  channel is one airing it live, else the next to start; at one start a
+  favourite first (by its place in Favourites), then the provider's
+  order. `+2` and the heading count these channels. Channels hidden by category rules, overrides, channel rules or
   kept tags are left out, and a fixture with none left is not shown.
   The rows are paged (ADR 0003): a count, then pages of 100 read as
   Slint asks for them, each after the last row of the nearest page held,

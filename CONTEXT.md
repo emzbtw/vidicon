@@ -29,7 +29,10 @@ Glossary for Vidicon, an IPTV player. Terms only; decisions go in `docs/adr/`.
 - **Sports hub**: the screen listing fixtures that are live or start soon, in start order, where choosing one plays it.
 - **Event channel**: a channel that shows one event at a time and fills its guide with the coming fixture in every slot until it is played. Its back-to-back slots of one fixture are a **run**.
 - **Kick-off**: when a fixture's match starts. For an event channel's run it comes from the title's date and time, not the slots.
-- **Best channel**: of the shown channels carrying a fixture, the one the sports hub plays: a favourite first, then the provider's order.
+- **Airing**: one showing of a match on one channel: a run with its kick-off, a run's last slot, or a single programme. A match can have several, at one time or later.
+- **Rerun**: an airing of a match that starts after an earlier airing of it ended. The sports hub lists the earliest airing only.
+- **Replay**: a programme about a match rather than the match being played: a recording shown again, highlights, a preview, or a match from a past season. It is not a fixture.
+- **Best channel**: of the shown channels airing a match, the one the sports hub plays: one airing it live, else the next to start; at one start a favourite first, then the provider's order.
 - **Palette**: the set of colours the app draws with, one for each role (background, text, accent, warnings and so on).
 - **Theme**: a named palette the user picks: the default, Noctalia's (taken from Noctalia's scheme or wallpaper), a built-in theme or a user theme. Not "colour scheme", which is Noctalia's word for its own.
 - **Built-in theme**: a theme that ships with the app, the dark variant of a published palette such as Nord or Gruvbox.

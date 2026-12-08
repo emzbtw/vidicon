@@ -1872,17 +1872,17 @@ impl Hub {
         self.page(i / HUB_PAGE)?.get(i % HUB_PAGE).cloned()
     }
 
-    /// Up to `limit` of the shown channels carrying `r`, best first.
+    /// Up to `limit` of the shown channels airing `r`, best first.
     fn channels(&self, r: &store::FixtureRow, limit: usize) -> Vec<store::FixtureChannel> {
-        let (now, until) = self.window.get();
+        let (now, _) = self.window.get();
         store::fixture_channels(
             &self.conn,
             &self.provider_id.borrow(),
             now,
-            until,
-            (r.start, &r.key),
+            (r.start, r.stop, &r.key),
             limit,
         )
+        .map(|(channels, _)| channels)
         .unwrap_or_else(|e| {
             log::error!("reading fixture channels: {e}");
             Vec::new()
@@ -5951,6 +5951,12 @@ impl Screen {
                 }
                 HubChannel {
                     name: c.name.as_str().into(),
+                    // An airing at another time than the row's (ticket 09).
+                    time: if c.start == r.start {
+                        Default::default()
+                    } else {
+                        clock(c.start).into()
+                    },
                     initials: initials(&c.name).into(),
                     tile: tile(&c.name),
                     logo,
@@ -13102,6 +13108,7 @@ mod tests {
                         icon_url: None,
                         guide_id: "nw".into(),
                         slot: start,
+                        start,
                     },
                 },
                 first,

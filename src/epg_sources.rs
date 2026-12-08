@@ -1324,22 +1324,17 @@ mod tests {
         assert_eq!(
             hub(&conn),
             [
-                (NOW + H, "cup: summit v juniper".into(), 1),
                 (NOW + H, "northwind v juniper".into(), 1),
+                (NOW + H, "summit v juniper".into(), 1),
             ]
         );
-        // Harbour One pinned to A, 30 min later: its copy is marked too.
+        // Harbour One pinned to A, 30 min later: its copy is marked too,
+        // an airing of the same match beside the first (ticket 09).
         store::set_pin(&mut conn, "p", 1, Some((a, 30))).unwrap();
-        assert_eq!(
-            hub(&conn),
-            [
-                (NOW + H, "cup: summit v juniper".into(), 1),
-                (NOW + H + 1800, "cup: summit v juniper".into(), 1),
-            ]
-        );
+        assert_eq!(hub(&conn), [(NOW + H, "summit v juniper".into(), 2)]);
         // Unshifted, both channels show the one fixture.
         store::set_pin(&mut conn, "p", 1, Some((a, 0))).unwrap();
-        assert_eq!(hub(&conn), [(NOW + H, "cup: summit v juniper".into(), 2)]);
+        assert_eq!(hub(&conn), [(NOW + H, "summit v juniper".into(), 2)]);
     }
 
     /// A title's kick-off on a run's slot start is still the title's: a

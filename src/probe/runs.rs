@@ -1,8 +1,9 @@
 //! `--probe-runs` (`devtools` only, sports hub ticket 07): from the
 //! database alone, how event channels repeat a fixture in back-to-back
 //! slots, which titles say when the match is, and where that falls
-//! against the slots. Counts and title shapes only (letters as `a`,
-//! digits as `9`): no titles, channel or provider names.
+//! against the slots; then one row per match across its airings (ticket
+//! 09). Counts and title shapes only (letters as `a`, digits as `9`): no
+//! titles, channel or provider names.
 
 use crate::config::{Provider, Source};
 use crate::fixture::{self, clock, stamp, twelve_hour};
@@ -18,8 +19,12 @@ const AHEAD: i64 = 48 * 3600;
 
 /// One run: one channel, one fixture, slots back to back.
 struct Run {
+    guide: String,
+    fixture: String,
     slots: Vec<(i64, i64)>,
     title: String,
+    /// The stored kick-off when it is the title's (ticket 07).
+    kickoff: Option<i64>,
 }
 
 impl Run {
@@ -46,7 +51,10 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
         if slots.is_empty() {
             continue;
         }
-        report(&runs(slots), now);
+        let runs = runs(slots);
+        report(&runs, now);
+        let reach = store::guide_reach(&db, &p.id).map_err(|e| e.to_string())?;
+        airings(&runs, now, &reach);
         let t = std::time::Instant::now();
         let n =
             store::fixture_count(&db, &p.id, now, now + AHEAD, None).map_err(|e| e.to_string())?;
@@ -92,18 +100,25 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
     Ok(())
 }
 
-/// Splits `(guide_id, fixture, start, stop, title)` rows, ordered by the
-/// first three, into runs.
+/// Splits [`store::HubSlot`]s, ordered by guide, fixture and start, into
+/// runs.
 fn runs(slots: Vec<store::HubSlot>) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     let mut last: Option<(String, String)> = None;
-    for (guide, fixture, start, stop, title) in slots {
+    for (guide, fixture, start, stop, title, kickoff, from_title) in slots {
         let same = last.as_ref() == Some(&(guide.clone(), fixture.clone()));
+        let kickoff = from_title.then_some(kickoff);
         match out.last_mut() {
-            Some(r) if same && r.last().1 == start => r.slots.push((start, stop)),
+            Some(r) if same && r.last().1 == start => {
+                r.slots.push((start, stop));
+                r.kickoff = kickoff;
+            }
             _ => out.push(Run {
+                guide: guide.clone(),
+                fixture: fixture.clone(),
                 slots: vec![(start, stop)],
                 title,
+                kickoff,
             }),
         }
         last = Some((guide, fixture));
@@ -268,6 +283,311 @@ fn report(runs: &[Run], now: i64) {
         }
     }
     println!("ticket 07 (runs, ended, after 48 h, in the hub): {kinds:?}");
+}
+
+/// One airing of a match: a run, at its kick-off when its title gives one.
+struct Airing<'a> {
+    run: &'a Run,
+    start: i64,
+    stop: i64,
+    /// None for a replay.
+    key: Option<String>,
+}
+
+/// Ticket 09: ticket 07's rows (one per run) against one row per match:
+/// a match is a [`fixture::detect`] key, the teams, and its row is its
+/// earliest airing, as `store::hub_from` reads it. Counts replays among
+/// the stored fixtures (none once migration 35 has run), what still
+/// splits a match, and the airings the row leaves out.
+fn airings(runs: &[Run], now: i64, reach: &std::collections::HashMap<String, i64>) {
+    use std::collections::{BTreeSet, HashMap, HashSet};
+    let all: Vec<Airing> = runs
+        .iter()
+        .map(|r| {
+            let (start, stop) = r.kickoff.map_or(r.last(), |k| (k, k + 7200));
+            let key = fixture::detect(&r.title, r.last().0).map(|f| f.key);
+            Airing {
+                run: r,
+                start,
+                stop,
+                key,
+            }
+        })
+        .collect();
+    let window: Vec<&Airing> = all
+        .iter()
+        .filter(|a| a.stop > now && a.start < now + AHEAD)
+        .collect();
+    let rows = |of: &[&Airing]| {
+        of.iter()
+            .map(|a| (a.start, a.run.fixture.as_str()))
+            .collect::<HashSet<_>>()
+            .len()
+    };
+    let kept: Vec<&Airing> = window.iter().copied().filter(|a| a.key.is_some()).collect();
+    let key = |a: &Airing| a.key.clone().unwrap_or_default();
+    let mut groups: HashMap<String, Vec<&Airing>> = HashMap::new();
+    for a in &kept {
+        groups.entry(key(a)).or_default().push(a);
+    }
+    println!(
+        "\nticket 09: {} rows as stored keys them, {} of them replays; {} matches by teams",
+        rows(&window),
+        rows(&window) - rows(&kept),
+        groups.len()
+    );
+
+    // Still split: two keys at one start with the sides swapped, or
+    // sharing one side.
+    let sides = |k: &str| {
+        k.split_once(" v ")
+            .map(|(h, a)| (h.to_owned(), a.to_owned()))
+    };
+    let mut at: HashMap<i64, BTreeSet<String>> = HashMap::new();
+    for a in &kept {
+        at.entry(a.start).or_default().insert(key(a));
+    }
+    let (mut swapped, mut one_side) = (0, 0);
+    for keys in at.values() {
+        let keys: Vec<_> = keys.iter().filter_map(|k| sides(k)).collect();
+        for (i, x) in keys.iter().enumerate() {
+            for y in &keys[i + 1..] {
+                if x.0 == y.1 && x.1 == y.0 {
+                    swapped += 1;
+                } else if x.0 == y.0 || x.1 == y.1 {
+                    one_side += 1;
+                }
+            }
+        }
+    }
+    println!("split at one start: {swapped} swapped sides, {one_side} sharing one side");
+
+    // Within a match, title kick-offs: agreeing, close (a zone or a
+    // typo), or far apart (a series).
+    let mut kickoffs = BTreeMap::new();
+    for g in groups.values() {
+        let ks: BTreeSet<i64> = g.iter().filter_map(|a| a.run.kickoff).collect();
+        let span = ks.last().zip(ks.first()).map_or(0, |(l, f)| l - f);
+        let kind = match (ks.len(), g.iter().any(|a| a.run.kickoff.is_none())) {
+            (0, _) => "none",
+            (1, false) => "one",
+            (1, true) => "one, and rows without",
+            _ if span < 6 * 3600 => "under 6 h apart",
+            _ if span < 24 * 3600 => "6 to 24 h apart",
+            _ => "24 h+ apart",
+        };
+        *kickoffs.entry(kind).or_insert(0) += 1;
+    }
+    println!("matches by title kick-offs: {kickoffs:?}");
+
+    // The row: an airing with no airing of its teams starting in the 48 h
+    // before it, unless the two titles' kick-offs are 6 h+ apart (a
+    // series). Those it leaves out either overlap the earlier one or
+    // start after it ended, reruns, by how long after the first.
+    let mut by_key: HashMap<String, Vec<&Airing>> = HashMap::new();
+    for a in all.iter().filter(|a| a.key.is_some()) {
+        by_key.entry(key(a)).or_default().push(a);
+    }
+    let mut first: HashSet<(i64, String)> = HashSet::new();
+    let mut row_airings: Vec<&Airing> = Vec::new();
+    // Per channel: its airings, and those the rule calls reruns.
+    let mut per_channel: HashMap<&str, (usize, usize)> = HashMap::new();
+    let (mut overlapping, mut reruns, mut series) = (0, BTreeMap::new(), 0);
+    for a in &kept {
+        let k = key(a);
+        let earlier: Vec<&&Airing> = by_key[&k]
+            .iter()
+            .filter(|e| e.start < a.start && e.start >= a.start - AHEAD)
+            .collect();
+        let same: Vec<&&&Airing> = earlier
+            .iter()
+            .filter(|e| {
+                !e.run
+                    .kickoff
+                    .zip(a.run.kickoff)
+                    .is_some_and(|(x, y)| (x - y).abs() >= 6 * 3600)
+            })
+            .collect();
+        per_channel.entry(a.run.guide.as_str()).or_default().0 += 1;
+        if same.is_empty() {
+            series += usize::from(!earlier.is_empty());
+            first.insert((a.start, k));
+            row_airings.push(a);
+        } else if same.iter().all(|e| e.stop > a.start) {
+            overlapping += 1;
+        } else {
+            per_channel.entry(a.run.guide.as_str()).or_default().1 += 1;
+            let since = a.start - same.iter().map(|e| e.start).min().unwrap_or(a.start);
+            let bucket = match since {
+                s if s < 6 * 3600 => "under 6 h",
+                s if s < 24 * 3600 => "6 to 24 h",
+                _ => "24 to 48 h",
+            };
+            *reruns.entry(bucket).or_insert(0) += 1;
+        }
+    }
+    println!(
+        "one row per match: {} rows; airings left out: {overlapping} overlapping an earlier one, reruns {reruns:?}; {series} rows a series",
+        first.len()
+    );
+
+    upcoming(&row_airings, &all, now, reach, &per_channel);
+
+    // Keys' shapes, to see what the key leaves in.
+    let mut masks = BTreeMap::new();
+    for k in groups.keys() {
+        *masks.entry(mask(k)).or_insert(0) += 1;
+    }
+    let mut masks: Vec<_> = masks.into_iter().collect();
+    masks.sort_by_key(|(m, c)| (-c, m.clone()));
+    println!("key shapes, top: {:?}", &masks[..masks.len().min(8)]);
+    let digits = groups
+        .keys()
+        .filter(|k| k.contains(|c: char| c.is_ascii_digit()))
+        .count();
+    let long = groups.keys().filter(|k| k.split(' ').count() > 9).count();
+    println!("keys with a digit: {digits}; with 10+ words: {long}");
+}
+
+/// The rows the hub shows as starting later (not live), the ones a user
+/// may see as reruns (ticket 09 hand-off): counted by what the guide could
+/// tell a rerun by. `rows` are the airings that make a row, `all` every
+/// airing read, `reach` each channel's earliest stored programme, and
+/// `per_channel` each channel's airings and reruns by the rule.
+fn upcoming(
+    rows: &[&Airing],
+    all: &[Airing],
+    now: i64,
+    reach: &std::collections::HashMap<String, i64>,
+    per_channel: &std::collections::HashMap<&str, (usize, usize)>,
+) {
+    // One per row: the first channel of each (start, teams).
+    let mut seen = std::collections::HashSet::new();
+    let up: Vec<&&Airing> = rows
+        .iter()
+        .filter(|a| a.start > now && seen.insert((a.start, a.key.clone())))
+        .collect();
+    let mut signals = BTreeMap::new();
+    let mut kinds = BTreeMap::new();
+    let mut ahead = BTreeMap::new();
+    let mut later = BTreeMap::new();
+    let mut short_reach = BTreeMap::new();
+    let mut near = BTreeMap::new();
+    let mut share = BTreeMap::new();
+    let mut hours: BTreeMap<&str, [usize; 8]> = BTreeMap::new();
+    for a in &up {
+        let r = a.run;
+        let event = r.slots.len() > 1 || r.kickoff.is_some();
+        let kind = match (event, r.kickoff.is_some()) {
+            (true, true) => "event, title kick-off",
+            (true, false) => "event, none",
+            (false, true) => "ordinary, title kick-off",
+            (false, false) => "ordinary, none",
+        };
+        *kinds.entry(kind).or_insert(0) += 1;
+        let h = a.start - now;
+        *ahead
+            .entry(match h {
+                h if h < 6 * 3600 => "under 6 h",
+                h if h < 24 * 3600 => "6 to 24 h",
+                _ => "24 to 48 h",
+            })
+            .or_insert(0) += 1;
+        let key = a.key.clone().unwrap_or_default();
+        let n = all
+            .iter()
+            .filter(|b| {
+                b.key.as_deref() == Some(key.as_str()) && b.start > a.start && b.start < now + AHEAD
+            })
+            .count();
+        *later
+            .entry(match n {
+                0 => "none",
+                1 => "1",
+                _ => "2+",
+            })
+            .or_insert(0) += 1;
+        // The channel's guide starts less than 48 h before the airing,
+        // so an earlier airing there could be out of reach.
+        let gap = reach.get(&r.guide).map_or(0, |e| a.start - e);
+        *short_reach
+            .entry((
+                kind,
+                match gap {
+                    g if g < 12 * 3600 => "under 12 h",
+                    g if g < AHEAD => "12 to 48 h",
+                    _ => "48 h+",
+                },
+            ))
+            .or_insert(0) += 1;
+        // An earlier airing, ended, within 48 h, of teams sharing a side
+        // or one side's words inside the other's: a spelling apart.
+        let sides = |k: &str| {
+            k.split_once(" v ")
+                .map(|(h, w)| (h.to_owned(), w.to_owned()))
+        };
+        let close = |x: &str, y: &str| x == y || x.contains(y) || y.contains(x);
+        let found = sides(&key).is_some_and(|(h, w)| {
+            all.iter().any(|b| {
+                b.stop <= a.start
+                    && b.start >= a.start - AHEAD
+                    && b.key.as_deref() != Some(key.as_str())
+                    && b.key.as_deref().and_then(sides).is_some_and(|(bh, bw)| {
+                        (close(&h, &bh) && close(&w, &bw)) || (close(&h, &bw) && close(&w, &bh))
+                    })
+            })
+        });
+        *near.entry((kind, found)).or_insert(0) += 1;
+        let (n, re) = per_channel.get(r.guide.as_str()).copied().unwrap_or((1, 0));
+        let pct = re * 100 / n.max(1);
+        *share
+            .entry((
+                kind,
+                match pct {
+                    0 => "0 %",
+                    p if p < 25 => "under 25 %",
+                    p if p < 50 => "25 to 50 %",
+                    _ => "50 %+",
+                },
+            ))
+            .or_insert(0) += 1;
+        let hour = (a.start.rem_euclid(86_400) / 3600 / 3) as usize;
+        hours.entry(kind).or_insert([0; 8])[hour] += 1;
+        // Ordinary channels with no title kick-off: which signals each has.
+        if kind == "ordinary, none" {
+            let mut on = Vec::new();
+            if gap < 12 * 3600 {
+                on.push("reach");
+            }
+            if found {
+                on.push("spelling");
+            }
+            if pct >= 25 {
+                on.push("channel");
+            }
+            if (2..5).contains(&hour) {
+                on.push("06-15 UTC");
+            }
+            *signals.entry(on.len()).or_insert(0) += 1;
+        }
+    }
+    println!("\nupcoming rows (not live): {}", up.len());
+    println!(
+        "ordinary, none, by rerun signals (reach under 12 h, spelling, channel 25 %+, 06-15 UTC): {signals:?}"
+    );
+    println!("by kind: {kinds:?}");
+    println!("starting in: {ahead:?}");
+    println!("later airings of the same teams in the window: {later:?}");
+    println!("channel's guide reach before the airing: {short_reach:?}");
+    println!("an ended airing within 48 h spelled otherwise: {near:?}");
+    println!("channel's airings the rule calls reruns: {share:?}");
+    println!("start hour, UTC, 3 h buckets from 00: {hours:?}");
+    // The same for title kick-offs anywhere, the hours matches are played.
+    let mut played = [0usize; 8];
+    for a in all.iter().filter(|a| a.run.kickoff.is_some()) {
+        played[(a.start.rem_euclid(86_400) / 3600 / 3) as usize] += 1;
+    }
+    println!("title kick-offs read, by the same hours: {played:?}");
 }
 
 /// Where `t` falls against a run's slots.

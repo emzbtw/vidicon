@@ -1,6 +1,6 @@
 # 09: One row per match across airings, no replays
 
-Status: open. Blocked by: 07.
+Status: open, in progress (hand-off below). Blocked by: 07 (done).
 
 ## Goal
 
@@ -79,14 +79,76 @@ counted. They stay in the guide and search.
 
 ## Acceptance
 
-- [ ] Measured on both providers; numbers in SPEC 6.1.
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Budgets re-measured in `docs/perf/sports-hub.md`.
+- [x] Measured on both providers; numbers in SPEC 6.1 (`--probe-runs`).
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean. Test 2
+  follows the user's decision (2026-12-08): a later airing is a rerun,
+  so the row leaves when the earliest airing ends.
+- [x] Budgets re-measured in `docs/perf/sports-hub.md`: hub reads met
+  (one page a run near 17 ms); the import is +6.5 % over ticket 07's,
+  about 17 % over the pre-fixture figure, for the user to accept or not.
 - [ ] Checked on both providers by the user: one row per match, no
   replays.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed (2026-12-08): a
+  season ends when the next starts in July; a short day or month word,
+  `at` or `on` at a side's end is the team's unless a date or time
+  follows; the panel takes a channel's slot from its earliest airing;
+  Enter's channel is at most a minute old (the minute tick re-reads
+  pages). Left: the pattern list written out in four places, the probe's
+  copies of the series gap and window, and `HubSlot`'s tuple.
 
 ## Out of scope
 
 Grouping by sport: counted on this ticket's rows, then a ticket of its
 own if the numbers support it (milestone, "Grouping by sport").
+
+## Hand-off (2026-12-08, end of first session)
+
+The work above is uncommitted on `main`, since `07657e7`. The user's check on
+the real providers: **reruns still show** as matches starting in some
+hours. The rule only catches a rerun when an earlier airing of the same
+teams is in the stored guide, within 48 h before it. Cases it cannot
+see, still to be counted:
+
+- The live airing was before the guide's reach, or on a channel or
+  source the provider does not list, so the earliest airing in the
+  window is itself a rerun.
+- Team names spelled otherwise on the live airing (about 25 and 70
+  pairs at one start split on spelling, SPEC 6.1).
+- A rerun with no marker and no earlier airing at all: the guide alone
+  cannot tell it from a live match.
+
+The user's view: telling live from rerun may not be possible from the
+provider's guide alone, without an outside source of fixtures. Next
+session: count the rows the user sees as reruns (by channel kind, title
+shape, title kick-off or none, time of day against the competition's
+usual hours) before choosing between more guide rules and an outside
+source (the milestone's "Later", and research first, as for live scores).
+
+Also open: the import is +6.5 % over ticket 07 (about 17 % over the
+pre-fixture figure), not accepted yet (`docs/perf/sports-hub.md`).
+
+## Rerun counts (2026-12-08, second session)
+
+`--probe-runs` now counts the upcoming (not live) hub rows by what the
+guide could tell a rerun by. Xtream, then M3U: about 950 and 1,300 rows.
+
+- By kind: event channel with a title kick-off 400 and 310, event
+  channel without 120 and 220, ordinary channel with no title kick-off
+  440 and 760. Every unknown is in the last class.
+- Of those ordinary rows, signals of a rerun: the channel's guide starts
+  under 12 h before the airing 180 and 230; an ended airing within 48 h
+  spelled otherwise 40 and 180; the channel's airings are 25 %+ reruns
+  by the rule 120 and 320; start 06:00 to 15:00 UTC, when about 9 % of
+  title kick-offs fall, about 120 and 140. Rows with none of these: 90 and
+  140; one: 250 and 410; two or more: 100 and 200.
+- No signal has a measured hit rate: there is no ground truth in the
+  guide. Any rule on them hides some live matches on ordinary channels,
+  where real titles rarely carry a kick-off.
+
+The user marked a sample of 40 such rows (2026-12-08): 3 reruns, 10 not
+a match, 27 unknowable. Decisions: no rerun rule beyond the earlier
+airing one (the guide cannot tell, and neither could the user); the
+replay words gain `HLs` and `90 in 30`, and a past season in two-digit
+form (`16/17`) is a replay, both done; shows that are not matches are
+ticket 10 (sport categories). What is left here: the user's check and
+the code review.

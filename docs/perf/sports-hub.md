@@ -205,3 +205,67 @@ What was tried on the way:
 `fixture_import_time` gave 12.25, 12.84 and 13.05 s while the demo ran
 beside it, against ticket 03's 11.9 s median; not re-run alone. Reading
 the kick-off touches only fixture titles (about 11 %).
+
+## Ticket 09: one row per match across airings
+
+Measured 2026-12-08. A row is still `(kickoff, fixture)`, but `fixture`
+is now the teams, replays are not fixtures, and a row is a match's
+earliest airing: per row, after grouping, `programme_teams (provider_id,
+fixture, kickoff, …)` is searched for an airing of the same teams in the
+48 h before it (SPEC 5, 8.2). Each row's best channel and channel count
+come from one lookup of the match's airings, which also lists those
+beside the earliest.
+
+### On the user's data
+
+`vidicon --probe-runs` on a copy of the database, migrated, release
+build, three runs; Xtream provider (about 990 rows), then M3U (about
+1,340):
+
+| Metric | Budget | Xtream | M3U | |
+|---|---|---|---|---|
+| A page of 100 hub rows | < 16 ms | 6.5 to 13 ms, one page a run 17 to 18 ms | 5 to 10 ms, one page 13 to 17 ms | met but for one page a run |
+| Counting the window's rows | | 33 to 39 ms | 25 to 26 ms | |
+| The last page, from the top (`G`) | < 150 ms | 38 to 49 ms | 28 to 29 ms | met |
+
+Before this ticket the Xtream provider's pages took 35 to 55 ms (over
+its 1.7k rows), over budget unnoticed: ticket 07 timed the M3U provider
+only. Nearly all of it was the 100 best-channel lookups, each
+building `NOT_HIDDEN`'s set of hidden categories (about 725 of 920 on
+that provider). The lookup now checks each channel's own row and
+category instead: 100 lookups took 58 ms that way and 13 ms this way
+(Python's `sqlite3`, same queries).
+
+The earliest-airing lookup first ran per programme, in `WHERE`, so once
+for each of an event channel's 13 to 24 slots: page queries took a
+median 8.9 ms and up to 14.6 ms on the Xtream provider. Per row, in
+`HAVING`, 8.0 and 9.2 ms; without it at all, 4.4 and 7.3 ms.
+
+### Stress case
+
+The generated guide of tickets 03 to 07 (`cargo test --release
+fixture_read_time -- --ignored --nocapture`): 37,135 rows now, as a few
+generated pairs of teams meet twice within 48 h and read as reruns.
+
+| Metric | Ticket 07 | Ticket 09 |
+|---|---|---|
+| A page of 100 hub rows | median 3.1 ms, max 5.2 ms | median 2.7 ms, max 3.5 ms |
+| Counting the rows | 103 to 118 ms | 139 to 143 ms |
+| The last page, from the top | 106 to 109 ms | 139 ms |
+
+Still over the on-screen budget at this size, as after ticket 07; the
+user's providers have about 1k and 1.3k rows.
+
+### Import
+
+`fixture_import_time`, this build and the commit before the ticket in
+turn, four runs each (12 imports): medians 12.13 s before and 12.92 s
+after, +0.79 s (+6.5 %), from the second partial index,
+`programme_teams`. Both indexes are needed: the hub reads its window in
+`(kickoff, fixture)` order from `programme_fixture`, and looks up a
+match's other airings by `(fixture, kickoff)` in `programme_teams`.
+Ticket 03's budget was under 10 % over the import before fixtures
+(11.05 s then); against that figure the import is now about 17 % over,
+though the same build drifts by about 0.8 s from day to day (the
+"before" runs here took 11.56 to 12.38 s). Not accepted yet: for the
+user to decide.

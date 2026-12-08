@@ -213,6 +213,13 @@ for ci, c in enumerate(CATS, 1):
 # Invented teams, and the title shapes of `/epg/fixtures.xml`.
 TEAMS = ["Harbour", "Summit", "Redwood", "Bluefin", "Cascade", "Willow", "Quarry",
          "Lodestar", "Pinnacle", "Vantage", "Halcyon", "Mariner"]
+CLUBS = ["", " Rovers", " City", " United", " Athletic", " Town", " Wanderers", " Albion"]
+
+def teams(gen):
+    """Two places, each with a club word: about 8k pairs, so few meet
+    twice within 48 h, which the hub takes as a rerun (sports hub ticket 09)."""
+    a, b = gen.sample(TEAMS, 2)
+    return a + gen.choice(CLUBS), b + gen.choice(CLUBS)
 SHAPES = ["Coast League: {a} v {b}", "{a} vs {b}", "Northern Cup | {a} vs. {b} 19:45",
           "{a} @ {b}", "{a} v {b} (Live)"]
 
@@ -228,7 +235,7 @@ GENERATED_FIXTURES = {"Football Tonight", "Rugby Weekly", "Boxing Night", "Racin
 
 def fixture_title(epg, start):
     gen = random.Random(f"{start} {int(epg[2:-5]) // 2}" if epg in GENERATED else start)
-    a, b = gen.sample(TEAMS, 2)
+    a, b = teams(gen)
     title = gen.choice(SHAPES).format(a=a, b=b)
     return title.replace(" v ", " vs ") if zlib.crc32(epg.encode()) % 2 else title
 
@@ -560,7 +567,7 @@ def fixtures_feed():
     out = [f'<?xml version="1.0" encoding="UTF-8"?><tv date="{time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(now))}">']
     t = now - now % 1800 - 3 * 3600
     while t < now + 3 * 86400:
-        a, b = gen.sample(TEAMS, 2)
+        a, b = teams(gen)
         title = gen.choice(SHAPES).format(a=a, b=b)
         cat = "<category>Sport</category><category>Football</category>" if gen.random() < 0.5 else ""
         chans = gen.sample(ids, 2 if gen.random() < 0.3 else 1)

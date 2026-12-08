@@ -6,8 +6,8 @@
 /// What a fixture's title gives.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Fixture {
-    /// The title lowercased, spaces collapsed, ` vs ` and ` vs. ` as
-    /// ` v `: with the start, one row per fixture across channels.
+    /// The match: its [`teams`] (ticket 09), or when a side is empty the
+    /// title lowercased, spaces collapsed, ` vs ` and ` vs. ` as ` v `.
     pub key: String,
     /// The prefix before the first `:` or `|`, when that comes before the
     /// pattern, trimmed.
@@ -16,8 +16,9 @@ pub struct Fixture {
 
 /// The fixture `title` names, if it has ` v `, ` vs `, ` vs. ` or ` @ `
 /// in any case and spacing. ` @ ` before a digit is a time (`@ 19:45`),
-/// not a fixture.
-pub fn detect(title: &str) -> Option<Fixture> {
+/// not a fixture. Nor is a [`replay`] of one, judged by the year of
+/// `start`, when the programme airs.
+pub fn detect(title: &str, start: i64) -> Option<Fixture> {
     // Every pattern starts with a space before `v` or `@`: most titles
     // have none, and are passed over before the allocations below.
     let maybe = title
@@ -29,7 +30,7 @@ pub fn detect(title: &str) -> Option<Fixture> {
     }
     let spaced = title.split_whitespace().collect::<Vec<_>>().join(" ");
     let plain = spaced.to_lowercase();
-    if !has_pattern(&plain) {
+    if !has_pattern(&plain) || replay(&plain, start) {
         return None;
     }
     // A `:` between digits is a clock time (`19:45`), not a separator.
@@ -46,9 +47,243 @@ pub fn detect(title: &str) -> Option<Fixture> {
         .filter(|head| !head.is_empty() && !has_pattern(&head.to_lowercase()))
         .map(str::to_owned);
     Some(Fixture {
-        key: plain.replace(" vs. ", " v ").replace(" vs ", " v "),
+        key: teams(&plain).unwrap_or_else(|| plain.replace(" vs. ", " v ").replace(" vs ", " v ")),
         competition,
     })
+}
+
+/// Whether a fixture's title, lowercased, is a replay, highlights or
+/// another show about the match rather than the match (ticket 09, SPEC
+/// 6.1): it has one of the words the counts found, or a year before the
+/// teams that is before the year of `start`, when it airs, or a season
+/// (`2024/25`, `2024-25`, `16/17`) before the one under way then, which
+/// starts in July.
+pub(crate) fn replay(lower: &str, start: i64) -> bool {
+    const WORDS: [&str; 16] = [
+        "replay",
+        "highlights",
+        "hl",
+        "hls",
+        "90 in 30",
+        "classic",
+        "classics",
+        "condensed",
+        "mini match",
+        "reloaded",
+        "rewind",
+        "recap",
+        "review",
+        "best of",
+        "preview",
+        "post-game",
+    ];
+    let (year, month) = civil(start.div_euclid(86_400));
+    let season = if month >= 7 { year } else { year - 1 };
+    WORDS.iter().any(|w| has_word(lower, w))
+        || year_before_teams(lower).is_some_and(
+            |(y, is_season)| {
+                if is_season { y < season } else { y < year }
+            },
+        )
+        || short_season_before_teams(lower).is_some_and(|y| y < season)
+}
+
+/// The first season in two-digit form (`16/17`, the second the first plus
+/// one) before a fixture's ` v `, ` vs ` or ` @ ` in `lower`, as the year
+/// it starts (2016). Only with `/`: `16-17` may be a score. A day and
+/// month such as `11/12` reads as one too; it would have to be a past
+/// season to count.
+fn short_season_before_teams(lower: &str) -> Option<i64> {
+    let end = [" v ", " vs ", " vs. ", " @ "]
+        .iter()
+        .filter_map(|p| lower.find(p))
+        .min()?;
+    let b = &lower.as_bytes()[..end];
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    (0..b.len()).find_map(|i| {
+        let shape = digit(i)
+            && digit(i + 1)
+            && b.get(i + 2) == Some(&b'/')
+            && digit(i + 3)
+            && digit(i + 4)
+            && !digit(i + 5)
+            && !(i > 0 && (digit(i - 1) || b[i - 1] == b'/'))
+            && b.get(i + 5) != Some(&b'/');
+        if !shape {
+            return None;
+        }
+        let first: i64 = lower[i..i + 2].parse().ok()?;
+        let second: i64 = lower[i + 3..i + 5].parse().ok()?;
+        (second == (first + 1) % 100).then_some(2000 + first)
+    })
+}
+
+/// `lower` has `w` with no letter or digit either side.
+pub(crate) fn has_word(lower: &str, w: &str) -> bool {
+    lower.match_indices(w).any(|(i, _)| {
+        let before = lower[..i].chars().next_back();
+        let after = lower[i + w.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// The first year (1950 to 2100) before a fixture's ` v `, ` vs ` or
+/// ` @ ` in `lower`, and whether it starts a season (`2024/25`,
+/// `2024-25`). A date (`2024-12-08`) is not one.
+pub(crate) fn year_before_teams(lower: &str) -> Option<(i64, bool)> {
+    let end = [" v ", " vs ", " vs. ", " @ "]
+        .iter()
+        .filter_map(|p| lower.find(p))
+        .min()?;
+    let b = lower.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    (0..end).find_map(|i| {
+        if !(digit(i) && digit(i + 1) && digit(i + 2) && digit(i + 3))
+            || digit(i + 4)
+            || (i > 0 && digit(i - 1))
+        {
+            return None;
+        }
+        let y: i64 = lower[i..i + 4].parse().ok()?;
+        if !(1950..=2100).contains(&y) {
+            return None;
+        }
+        if matches!(b.get(i + 4), Some(b'/' | b'-')) && digit(i + 5) && digit(i + 6) {
+            return (b.get(i + 7) != Some(&b'-')).then_some((y, true));
+        }
+        Some((y, false))
+    })
+}
+
+/// The teams a fixture's title names, lowercased and folded, as `home v
+/// away` (sports hub ticket 09): the words either side of the first
+/// ` v `, ` vs `, ` vs. ` or ` @ `, up to a separator (`:`, `|`, ` - `,
+/// `,`, a bracket) or a word starting with a digit, less clock, zone,
+/// day and label words at the outer ends. So the competition prefix,
+/// stamps, dates, times and labels such as ` - MD 6` or `(HD)` are out.
+/// None when a side is left empty.
+pub fn teams(title: &str) -> Option<String> {
+    let lower = title.to_lowercase();
+    let b = lower.as_bytes();
+    let mut spaced = String::with_capacity(lower.len() + 8);
+    let mut depth = 0u32;
+    for (i, c) in lower.char_indices() {
+        match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                spaced.push_str(" | ");
+            }
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ if depth > 0 => {}
+            '|' | ',' | '–' | '—' | '•' | '·' => spaced.push_str(" | "),
+            ':' if !(i > 0
+                && b[i - 1].is_ascii_digit()
+                && b.get(i + 1).is_some_and(u8::is_ascii_digit)) =>
+            {
+                spaced.push_str(" | ")
+            }
+            _ => spaced.push(c),
+        }
+    }
+    // A rank, `#5`, is not part of the team's name.
+    let words: Vec<&str> = spaced
+        .split_whitespace()
+        .filter(|w| {
+            !(w.len() > 1 && w.starts_with('#') && w[1..].bytes().all(|c| c.is_ascii_digit()))
+        })
+        .collect();
+    let stop =
+        |w: &str| matches!(w, "|" | "-" | "@") || w.starts_with(|c: char| c.is_ascii_digit());
+    let pattern = |i: usize| match words[i] {
+        "v" | "vs" | "vs." => true,
+        "@" => !words
+            .get(i + 1)
+            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit())),
+        _ => false,
+    };
+    let at = (1..words.len().saturating_sub(1)).find(|&i| pattern(i))?;
+    let mut home: &[&str] = &words[words[..at]
+        .iter()
+        .rposition(|w| stop(w))
+        .map_or(0, |i| i + 1)..at];
+    let rest = &words[at + 1..];
+    let mut away: &[&str] = &rest[..rest
+        .iter()
+        .enumerate()
+        .position(|(k, w)| stop(w) || pattern(at + 1 + k))
+        .unwrap_or(rest.len())];
+    // Beyond a side's outer end, past separators and labels: whether a
+    // date or time comes next, so a short day or month word, `at` or `on`
+    // at that end is not the team's.
+    let skip = |w: &&str| matches!(*w, "|" | "-") || label(w);
+    let dated = |w: Option<&&str>| {
+        w.is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()) || day_or_month(w))
+    };
+    let start = |home: &[&str]| words.len() - rest.len() - 1 - home.len();
+    while let [first, tail @ ..] = home
+        && (label(first)
+            || dated_word(first) && dated(words[..start(home)].iter().rev().find(|w| !skip(w))))
+    {
+        home = tail;
+    }
+    while let [head @ .., last] = away
+        && (label(last) || dated_word(last) && dated(rest[away.len()..].iter().find(|w| !skip(w))))
+    {
+        away = head;
+    }
+    if home.is_empty() || away.is_empty() {
+        return None;
+    }
+    Some(format!("{} v {}", home.join(" "), away.join(" ")))
+}
+
+/// A word that is a clock, zone, day or label word, not a team's: left
+/// off either end of [`teams`].
+fn label(w: &str) -> bool {
+    const WORDS: [&str; 28] = [
+        "live", "et", "est", "edt", "ct", "cst", "cdt", "pt", "pst", "pdt", "gmt", "bst", "uk",
+        "utc", "cet", "cest", "hd", "fhd", "uhd", "sd", "4k", "am", "pm", "a.m", "p.m", "today",
+        "tonight", "tomorrow",
+    ];
+    let w = w.trim_end_matches('.');
+    WORDS.contains(&w) || w.len() > 5 && day_or_month(w)
+}
+
+/// A word that is a label at a side's outer end only when a date or time
+/// follows (ticket 09 review): a day or month name of 5 letters or fewer
+/// (`Wed`, `Mar`, `June`) or `at` or `on`, which may be a team's.
+fn dated_word(w: &str) -> bool {
+    let w = w.trim_end_matches('.');
+    matches!(w, "at" | "on") || day_or_month(w)
+}
+
+/// A day or month name, or the start of one of 3 letters or more.
+fn day_or_month(w: &str) -> bool {
+    const DAYS: [&str; 7] = [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let w = w.trim_end_matches('.');
+    w.len() >= 3 && DAYS.iter().chain(&MONTHS).any(|d| d.starts_with(w))
 }
 
 /// When the match a fixture's title names starts, as Unix time, when the
@@ -276,13 +511,19 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 
 /// The year of a day counted as [`days_from_civil`] does.
 fn civil_year(days: i64) -> i64 {
+    civil(days).0
+}
+
+/// The year and month (1 to 12) of a day counted from 1970-01-01.
+fn civil(days: i64) -> (i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    yoe + era * 400 + i64::from(mp >= 10)
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(mp >= 10), month)
 }
 
 /// `plain`, lowercased with spaces collapsed, has a fixture pattern.
@@ -297,12 +538,15 @@ fn has_pattern(plain: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// 2026-12-01 00:00 UTC.
+    const DEC_2026: i64 = 1_796_083_200;
+
     fn key(title: &str) -> Option<String> {
-        detect(title).map(|f| f.key)
+        detect(title, DEC_2026).map(|f| f.key)
     }
 
     fn competition(title: &str) -> Option<String> {
-        detect(title).unwrap().competition
+        detect(title, DEC_2026).unwrap().competition
     }
 
     #[test]
@@ -318,10 +562,10 @@ mod tests {
                 "{title}"
             );
         }
-        // ` @ ` is not folded: the ticket folds only `vs` and `vs.`.
+        // The key is the teams (ticket 09), so ` @ ` reads as ` v ` too.
         assert_eq!(
             key("Northwind @ Harbour Town").as_deref(),
-            Some("northwind @ harbour town")
+            Some("northwind v harbour town")
         );
     }
 
@@ -337,35 +581,145 @@ mod tests {
             "email@example",
             "Quiz Night @",
         ] {
-            assert_eq!(detect(title), None, "{title}");
+            assert_eq!(detect(title, DEC_2026), None, "{title}");
         }
     }
 
     #[test]
     fn at_before_a_digit_is_a_time() {
-        assert_eq!(detect("Cup Highlights @ 19:45"), None);
-        assert_eq!(detect("Cup Highlights @ 7pm"), None);
-        // Another pattern, or another ` @ `, still makes it one.
+        assert_eq!(detect("Cup Show @ 19:45", DEC_2026), None);
+        assert_eq!(detect("Cup Show @ 7pm", DEC_2026), None);
+        // Another pattern, or another ` @ `, still makes it one, and the
+        // time is not a team's.
         assert_eq!(
             key("Northwind v Juniper @ 19:45").as_deref(),
-            Some("northwind v juniper @ 19:45")
+            Some("northwind v juniper")
         );
         assert_eq!(
             key("Northwind @ Juniper @ 19:45").as_deref(),
-            Some("northwind @ juniper @ 19:45")
+            Some("northwind v juniper")
         );
     }
 
     #[test]
     fn spacing_and_case_fold() {
         let k = key("  NORTHWIND\t VS.  harbour\u{a0}Town  (HD) ");
-        assert_eq!(k.as_deref(), Some("northwind v harbour town (hd)"));
+        assert_eq!(k.as_deref(), Some("northwind v harbour town"));
         assert_eq!(key("Northwind VS Juniper"), key("northwind v juniper"));
-        // The clock time and the bracketed tag stay in the key.
-        assert_ne!(
-            key("Northwind v Juniper 19:45"),
-            key("Northwind v Juniper 20:00")
+    }
+
+    /// The key is the teams alone (ticket 09): one match whatever the
+    /// competition, time, date or label around them.
+    #[test]
+    fn the_key_is_the_teams() {
+        for title in [
+            "Northwind v Juniper",
+            "Cup Final: Northwind v Juniper",
+            "Coastal Cup - Cup Final: Northwind v Juniper",
+            "(Event 1) | Coastal: Northwind vs. Juniper (2026-12-08 19:45:00)",
+            "Coastal League | Northwind @ Juniper Dec 8 7:30 PM ET",
+            "Cup: Northwind v Juniper, 8th December 19:45",
+            "19:45 Northwind v Juniper",
+            "Live: Northwind v Juniper Sat, Dec 12 1pm",
+            "Coastal League: Northwind v Juniper - MD 6",
+            "Northwind v Juniper (HD)",
+            "Northwind v Juniper [Live]",
+            "Cup • #5 Northwind v #12 Juniper • Coastal Sport",
+            "Northwind v Juniper at 7 p.m. EST",
+            "Northwind v Juniper Tonight",
+            "Cup (FR) Round 9 Northwind v Juniper - 24/10 20:00",
+        ] {
+            assert_eq!(
+                key(title).as_deref(),
+                Some("northwind v juniper"),
+                "{title}"
+            );
+        }
+        // Words inside a team's name stay, and so does its order.
+        assert_eq!(
+            key("Harbour Town FC v St. Juniper Rovers").as_deref(),
+            Some("harbour town fc v st. juniper rovers")
         );
+        assert_ne!(key("Northwind v Juniper"), key("Juniper v Northwind"));
+        // A short day or month word, `at` or `on`, at an outer end is a
+        // team's word unless a date or time follows it.
+        for (title, teams) in [
+            ("Northwind v Juniper Wed", "northwind v juniper wed"),
+            ("Northwind v Juniper Wed (HD)", "northwind v juniper wed"),
+            ("Sun Valley v Juniper", "sun valley v juniper"),
+            ("Northwind v Juniper Mar", "northwind v juniper mar"),
+            ("Northwind v Juniper On", "northwind v juniper on"),
+            ("Northwind v Juniper Wed 19:45", "northwind v juniper"),
+            ("Northwind v Juniper Wednesday", "northwind v juniper"),
+            ("Northwind v Juniper on Sat, Dec 12", "northwind v juniper"),
+        ] {
+            assert_eq!(key(title).as_deref(), Some(teams), "{title}");
+        }
+        // A side left empty: the folded title, as before ticket 09.
+        assert_eq!(
+            key("Cup: v Juniper 19:45 x").as_deref(),
+            Some("cup: v juniper 19:45 x")
+        );
+        assert_eq!(teams("Northwind v 19:45"), None);
+    }
+
+    /// Replays, highlights and other shows about a match are not fixtures
+    /// (ticket 09): the words the counts found, and a past year or season
+    /// before the teams, judged by when the programme airs.
+    #[test]
+    fn replays_are_not_fixtures() {
+        for title in [
+            "Replay: Northwind v Juniper",
+            "Full Match Replay - Northwind v Juniper",
+            "Northwind v Juniper (Highlights)",
+            "Cup HL: Northwind v Juniper",
+            "Classic Matches: Northwind v Juniper",
+            "Northwind v Juniper Rewind",
+            "Northwind v Juniper Condensed",
+            "Preview: Northwind v Juniper",
+            "Northwind v Juniper Post-Game",
+            "2022: Northwind v Juniper",
+            "Cup Final 2019 Northwind v Juniper",
+            "2023/24 Cup: Northwind v Juniper",
+            "2024-25: Northwind v Juniper",
+            // Ticket 09's sample: short highlights, a condensed show and
+            // a past season in two-digit form.
+            "Cup - Northwind v Juniper Hls",
+            "Cup - Northwind v Juniper Ext. Hls",
+            "90 in 30 : Cup 2026-27: Northwind vs. Juniper",
+            "Cup 16/17: Northwind v Juniper",
+            // The season ended in the summer: by December 2026 it is
+            // 2026/27's turn.
+            "2025/26 Cup: Northwind v Juniper",
+            "Cup 25/26: Northwind v Juniper",
+        ] {
+            assert_eq!(detect(title, DEC_2026), None, "{title}");
+        }
+        for title in [
+            // This year, the season under way, and a date are not.
+            "2026 Cup: Northwind v Juniper",
+            "2026/27 Cup: Northwind v Juniper",
+            "2026-12-08 Northwind v Juniper",
+            // Nor a year after the teams, or a word inside another.
+            "Northwind v Juniper 2022",
+            "Northwind v Juniper Highlands",
+            "Dahlia Cup: Northwind v Juniper",
+            // The season under way in two-digit form, a score, a date.
+            "Cup 26/27: Northwind v Juniper",
+            "Cup 16-17: Northwind v Juniper",
+            "8/12 Northwind v Juniper",
+        ] {
+            assert!(detect(title, DEC_2026).is_some(), "{title}");
+        }
+        // A past year by when it airs: in 2023 a 2023 match is live.
+        let jan_2023 = 1_672_531_200;
+        assert!(detect("2023: Northwind v Juniper", jan_2023).is_some());
+        assert_eq!(detect("2022: Northwind v Juniper", jan_2023), None);
+        // Until July the season that started last year is under way.
+        let june_2026 = 1_780_272_000;
+        assert!(detect("2025/26 Cup: Northwind v Juniper", june_2026).is_some());
+        assert!(detect("Cup 25/26: Northwind v Juniper", june_2026).is_some());
+        assert_eq!(detect("2024/25 Cup: Northwind v Juniper", june_2026), None);
     }
 
     #[test]
@@ -484,7 +838,7 @@ mod tests {
     #[test]
     fn any_text_is_safe() {
         for title in ["@", " @ ", "v", ":", "|", " vs. ", "ß v İ: x", "\u{0}"] {
-            let _ = detect(title);
+            let _ = detect(title, DEC_2026);
         }
         assert_eq!(
             competition("İstanbul Kupası: A v B").as_deref(),
