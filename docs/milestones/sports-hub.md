@@ -90,7 +90,11 @@ matching: a guide programme already belongs to its channel.
   (2026-12-08, SPEC 6.1): words tell the sport for about 60 % of rows
   on both providers, below the 80 % proposed for a sport icon in place
   of the row's channel logo, so the logo stays; the ticket stays open
-  to be revisited.
+  to be revisited. Built 2026-12-09 at that coverage, the user's call:
+  the row shows its sport's icon, a neutral one when none is told
+  (told on 48 and 65 % of rows that day). Grouping stays out: the
+  untold rows would be the largest group on Xtream, and groups break
+  the hub's kick-off order. Filtering by sport is parked under Later.
 
 - **No outside fixtures source (ticket 11, 2026-12-08):** the free
   sources with no sign-up (ESPN, fixturedownload.com, openfootball)
@@ -131,3 +135,9 @@ matching: a guide programme already belongs to its channel.
 - Followed teams: fixtures of starred teams first.
 - Reminders when a fixture starts. The app has no notifications yet.
 - A setting to open the hub on a chosen provider.
+- Filtering by sport (parked 2026-12-09, after ticket 13): the sport's
+  name, and perhaps its league words, in the `/` filter's text, so
+  `/hockey` matches the rows told ice hockey; a picker (a key cycling
+  the sports shown, or header pills) only if `/` proves hard to find.
+  Keeps the kick-off order, unlike grouping. A filter leaves out the
+  rows whose sport is not told, about half on Xtream (SPEC 6.1).
