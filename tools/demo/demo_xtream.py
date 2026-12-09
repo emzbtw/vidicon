@@ -210,7 +210,9 @@ for ci, c in enumerate(CATS, 1):
                 guide.append((epg, t, t + d, more.choice(titles)))
                 t += d
 
-# Invented teams, and the title shapes of `/epg/fixtures.xml`.
+# Invented teams, and the title shapes of `/epg/fixtures.xml`. The
+# competitions name a sport, so the hub's rows show sport icons (sports
+# hub ticket 13).
 TEAMS = ["Harbour", "Summit", "Redwood", "Bluefin", "Cascade", "Willow", "Quarry",
          "Lodestar", "Pinnacle", "Vantage", "Halcyon", "Mariner"]
 CLUBS = ["", " Rovers", " City", " United", " Athletic", " Town", " Wanderers", " Albion"]
@@ -220,7 +222,7 @@ def teams(gen):
     twice within 48 h, which the hub takes as a rerun (sports hub ticket 09)."""
     a, b = gen.sample(TEAMS, 2)
     return a + gen.choice(CLUBS), b + gen.choice(CLUBS)
-SHAPES = ["Coast League: {a} v {b}", "{a} vs {b}", "Northern Cup | {a} vs. {b} 19:45",
+SHAPES = ["Coast Rugby League: {a} v {b}", "{a} vs {b}", "Northern Hockey Cup | {a} vs. {b} 19:45",
           "{a} @ {b}", "{a} v {b} (Live)"]
 
 # Fixtures in the provider's own guide (sports hub ticket 04), so the hub

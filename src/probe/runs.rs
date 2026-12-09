@@ -6,7 +6,7 @@
 //! titles, channel or provider names.
 
 use crate::config::{Provider, Source};
-use crate::fixture::{self, clock, stamp, twelve_hour};
+use crate::fixture::{self, Told, clock, stamp, tell, twelve_hour};
 use crate::import::unix_now;
 use crate::store;
 use std::collections::BTreeMap;
@@ -131,206 +131,10 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
             texts.rows.len(),
             matched.join(", ")
         );
-        let cats = store::channel_categories(&db, &p.id).map_err(|e| e.to_string())?;
-        sports(&hub, &cats);
+        sports(&hub);
         slot_recordings(&hub, &runs);
     }
     Ok(())
-}
-
-/// Sports and their words, lowercased, matched as whole words (ticket
-/// 13). Sport and league words only, no provider data.
-const SPORTS: [(&str, &[&str]); 21] = [
-    (
-        "american football",
-        &[
-            "american football",
-            "nfl",
-            "ncaaf",
-            "cfb",
-            "college football",
-            "high school football",
-            "hs football",
-            "ncaa football",
-            "xfl",
-            "ufl",
-            "cfl",
-            "super bowl",
-        ],
-    ),
-    (
-        "football",
-        &[
-            "football",
-            "soccer",
-            "futbol",
-            "premier league",
-            "epl",
-            "la liga",
-            "laliga",
-            "serie a",
-            "serie b",
-            "bundesliga",
-            "ligue 1",
-            "ligue 2",
-            "champions league",
-            "europa league",
-            "conference league",
-            "fa cup",
-            "national league",
-            "efl",
-            "carabao",
-            "eredivisie",
-            "primeira",
-            "uefa",
-            "fifa",
-            "mls",
-            "liga mx",
-            "spl",
-            "spfl",
-            "a league",
-            "j league",
-            "ucl",
-            "copa",
-        ],
-    ),
-    (
-        "basketball",
-        &[
-            "basketball",
-            "hoops",
-            "nba",
-            "wnba",
-            "ncaab",
-            "cbb",
-            "euroleague",
-            "eurocup",
-            "g league",
-            "nbl",
-            "acb",
-        ],
-    ),
-    (
-        "ice hockey",
-        &["hockey", "nhl", "ahl", "khl", "shl", "ohl", "whl", "echl"],
-    ),
-    ("baseball", &["baseball", "mlb", "npb", "kbo", "milb"]),
-    (
-        "tennis",
-        &[
-            "tennis",
-            "atp",
-            "wta",
-            "wimbledon",
-            "roland garros",
-            "davis cup",
-        ],
-    ),
-    (
-        "cricket",
-        &[
-            "cricket",
-            "t20",
-            "t20i",
-            "odi",
-            "ipl",
-            "bbl",
-            "big bash",
-            "test match",
-            "sa20",
-            "ilt20",
-            "psl",
-            "cpl",
-            "ashes",
-        ],
-    ),
-    (
-        "rugby",
-        &[
-            "rugby",
-            "nrl",
-            "six nations",
-            "top 14",
-            "urc",
-            "super rugby",
-            "state of origin",
-        ],
-    ),
-    (
-        "motorsport",
-        &[
-            "f1",
-            "formula 1",
-            "formula one",
-            "motogp",
-            "nascar",
-            "indycar",
-            "wrc",
-            "wec",
-            "supercars",
-            "motorsport",
-            "motorsports",
-        ],
-    ),
-    (
-        "combat",
-        &[
-            "ufc",
-            "boxing",
-            "mma",
-            "bellator",
-            "pfl",
-            "wwe",
-            "aew",
-            "kickboxing",
-            "wrestling",
-        ],
-    ),
-    ("golf", &["golf", "pga", "lpga", "ryder cup"]),
-    ("darts", &["darts", "pdc"]),
-    ("snooker", &["snooker"]),
-    ("volleyball", &["volleyball"]),
-    ("handball", &["handball"]),
-    ("cycling", &["cycling", "tour de france", "giro"]),
-    ("aussie rules", &["afl", "aussie rules"]),
-    ("gaelic", &["gaa", "hurling", "gaelic"]),
-    ("lacrosse", &["lacrosse", "pll", "nll"]),
-    ("horse racing", &["horse racing"]),
-    ("softball", &["softball"]),
-];
-
-/// What a source's words tell of a row's sport.
-#[derive(Clone, Copy)]
-enum Told {
-    One(&'static str),
-    Several,
-}
-
-/// What `text` tells, `None` with no sport word. American football's
-/// words win over football's, so `college football` is the first.
-fn tell(text: &str) -> Option<Told> {
-    let words: String = text
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect();
-    let words = format!(
-        " {} ",
-        words.split_whitespace().collect::<Vec<_>>().join(" ")
-    );
-    let mut found: Vec<&str> = SPORTS
-        .iter()
-        .filter(|(_, ws)| ws.iter().any(|w| words.contains(&format!(" {w} "))))
-        .map(|(s, _)| *s)
-        .collect();
-    if found.contains(&"american football") {
-        found.retain(|s| *s != "football");
-    }
-    match found.as_slice() {
-        [] => None,
-        [one] => Some(Told::One(one)),
-        _ => Some(Told::Several),
-    }
 }
 
 /// Ticket 13: the hub's rows (as `store::fixtures` pages them, so sport
@@ -338,7 +142,7 @@ fn tell(text: &str) -> Option<Told> {
 /// the competition, the best channel's name, the title, each alone and
 /// in that order; rows by sport, sources that disagree, rows told by
 /// none.
-fn sports(rows: &[store::FixtureRow], cats: &std::collections::HashMap<i64, Option<String>>) {
+fn sports(rows: &[store::FixtureRow]) {
     const SOURCES: [&str; 4] = ["category", "competition", "channel", "title"];
     // Per source alone: rows it tells one sport, rows it names several.
     let (mut one_alone, mut several_alone) = ([0; 4], [0; 4]);
@@ -348,7 +152,7 @@ fn sports(rows: &[store::FixtureRow], cats: &std::collections::HashMap<i64, Opti
     let mut pairs: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for r in rows {
         let texts = [
-            cats.get(&r.best.key).cloned().flatten().unwrap_or_default(),
+            r.best.category.clone().unwrap_or_default(),
             r.competition.clone().unwrap_or_default(),
             r.best.name.clone(),
             r.title.clone(),

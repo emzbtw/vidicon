@@ -725,6 +725,238 @@ fn has_pattern(plain: &str) -> bool {
             .any(|(i, _)| !plain[i + 3..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// Sports and their words, lowercased, matched as whole words (sports
+/// hub ticket 13). Sport and league words only, no provider data.
+pub(crate) const SPORTS: [(&str, &[&str]); 21] = [
+    (
+        "american football",
+        &[
+            "american football",
+            "nfl",
+            "ncaaf",
+            "cfb",
+            "college football",
+            "high school football",
+            "hs football",
+            "ncaa football",
+            "xfl",
+            "ufl",
+            "cfl",
+            "super bowl",
+        ],
+    ),
+    (
+        "football",
+        &[
+            "football",
+            "soccer",
+            "futbol",
+            "premier league",
+            "epl",
+            "la liga",
+            "laliga",
+            "serie a",
+            "serie b",
+            "bundesliga",
+            "ligue 1",
+            "ligue 2",
+            "champions league",
+            "europa league",
+            "conference league",
+            "fa cup",
+            "national league",
+            "efl",
+            "carabao",
+            "eredivisie",
+            "primeira",
+            "uefa",
+            "fifa",
+            "mls",
+            "liga mx",
+            "spl",
+            "spfl",
+            "a league",
+            "j league",
+            "ucl",
+            "copa",
+        ],
+    ),
+    (
+        "basketball",
+        &[
+            "basketball",
+            "hoops",
+            "nba",
+            "wnba",
+            "ncaab",
+            "cbb",
+            "euroleague",
+            "eurocup",
+            "g league",
+            "nbl",
+            "acb",
+        ],
+    ),
+    (
+        "ice hockey",
+        &["hockey", "nhl", "ahl", "khl", "shl", "ohl", "whl", "echl"],
+    ),
+    ("baseball", &["baseball", "mlb", "npb", "kbo", "milb"]),
+    (
+        "tennis",
+        &[
+            "tennis",
+            "atp",
+            "wta",
+            "wimbledon",
+            "roland garros",
+            "davis cup",
+        ],
+    ),
+    (
+        "cricket",
+        &[
+            "cricket",
+            "t20",
+            "t20i",
+            "odi",
+            "ipl",
+            "bbl",
+            "big bash",
+            "test match",
+            "sa20",
+            "ilt20",
+            "psl",
+            "cpl",
+            "ashes",
+        ],
+    ),
+    (
+        "rugby",
+        &[
+            "rugby",
+            "nrl",
+            "six nations",
+            "top 14",
+            "urc",
+            "super rugby",
+            "state of origin",
+        ],
+    ),
+    (
+        "motorsport",
+        &[
+            "f1",
+            "formula 1",
+            "formula one",
+            "motogp",
+            "nascar",
+            "indycar",
+            "wrc",
+            "wec",
+            "supercars",
+            "motorsport",
+            "motorsports",
+        ],
+    ),
+    (
+        "combat",
+        &[
+            "ufc",
+            "boxing",
+            "mma",
+            "bellator",
+            "pfl",
+            "wwe",
+            "aew",
+            "kickboxing",
+            "wrestling",
+        ],
+    ),
+    ("golf", &["golf", "pga", "lpga", "ryder cup"]),
+    ("darts", &["darts", "pdc"]),
+    ("snooker", &["snooker"]),
+    ("volleyball", &["volleyball"]),
+    ("handball", &["handball"]),
+    ("cycling", &["cycling", "tour de france", "giro"]),
+    ("aussie rules", &["afl", "aussie rules"]),
+    ("gaelic", &["gaa", "hurling", "gaelic"]),
+    ("lacrosse", &["lacrosse", "pll", "nll"]),
+    ("horse racing", &["horse racing"]),
+    ("softball", &["softball"]),
+];
+
+/// What a source's words tell of a row's sport.
+#[derive(Clone, Copy)]
+pub(crate) enum Told {
+    One(&'static str),
+    Several,
+}
+
+/// [`SPORTS`]' words by their first word, each with its sport: a text's
+/// words are looked up rather than every sport word searched for, which
+/// took 1.9 ms for 100 rows (ticket 13).
+static BY_FIRST_WORD: std::sync::LazyLock<std::collections::HashMap<&str, Vec<(&str, &str)>>> =
+    std::sync::LazyLock::new(|| {
+        let mut map: std::collections::HashMap<&str, Vec<(&str, &str)>> = Default::default();
+        for (sport, ws) in SPORTS {
+            for w in ws {
+                let first = w.split(' ').next().unwrap_or(w);
+                map.entry(first).or_default().push((w, sport));
+            }
+        }
+        map
+    });
+
+/// What `text` tells, `None` with no sport word. American football's
+/// words win over football's, so `college football` is the first.
+pub(crate) fn tell(text: &str) -> Option<Told> {
+    // Lowercased, words split by anything not a letter or digit, joined
+    // by single spaces and ending in one.
+    let mut words = String::with_capacity(text.len() + 1);
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() {
+            words.push(c);
+        } else if !words.is_empty() && !words.ends_with(' ') {
+            words.push(' ');
+        }
+    }
+    if !words.ends_with(' ') {
+        words.push(' ');
+    }
+    let mut found: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let rest = &words[at..];
+        let end = rest.find(' ').unwrap_or(rest.len());
+        for &(w, sport) in BY_FIRST_WORD.get(&rest[..end]).into_iter().flatten() {
+            if rest.starts_with(w) && rest[w.len()..].starts_with(' ') && !found.contains(&sport) {
+                found.push(sport);
+            }
+        }
+        at += end + 1;
+    }
+    if found.contains(&"american football") {
+        found.retain(|s| *s != "football");
+    }
+    match found.as_slice() {
+        [] => None,
+        [one] => Some(Told::One(one)),
+        _ => Some(Told::Several),
+    }
+}
+
+/// A hub row's sport (ticket 13): the first of its sources that
+/// [`tell`]s exactly one, in the order the counts favoured: the best
+/// channel's category, the competition, the best channel's name, the
+/// title. `None` when none does.
+pub fn sport(sources: [&str; 4]) -> Option<&'static str> {
+    sources.iter().find_map(|s| match tell(s) {
+        Some(Told::One(sport)) => Some(sport),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,6 +970,42 @@ mod tests {
 
     fn competition(title: &str) -> Option<String> {
         detect(title, DEC_2026).unwrap().competition
+    }
+
+    /// Each source alone tells its sport; the first that tells one
+    /// wins, a source naming two is passed over, and none tells nothing
+    /// (sports hub ticket 13).
+    #[test]
+    fn sport_from_its_sources_in_order() {
+        let none = "Harbour v Summit";
+        assert_eq!(sport(["Ice Hockey", "", "", none]), Some("ice hockey"));
+        assert_eq!(sport(["", "NBA", "", none]), Some("basketball"));
+        assert_eq!(
+            sport(["", "", "UK: Northwind Cricket ᴴᴰ", none]),
+            Some("cricket")
+        );
+        assert_eq!(
+            sport(["", "", "", "Coast Rugby: Harbour v Summit"]),
+            Some("rugby")
+        );
+        // The category before the title.
+        assert_eq!(
+            sport(["Ice Hockey", "", "", "NBA: Harbour v Summit"]),
+            Some("ice hockey")
+        );
+        // Two sports in one source tell none; the next source decides.
+        assert_eq!(
+            sport(["Football & Rugby", "", "", "Tennis: A v B"]),
+            Some("tennis")
+        );
+        // American football's words win over football's.
+        assert_eq!(
+            sport(["", "College Football", "", none]),
+            Some("american football")
+        );
+        // Whole words only: `nbatv` is not `nba`, `golfer` not `golf`.
+        assert_eq!(sport(["NBATV", "", "Golfer Weekly", none]), None);
+        assert_eq!(sport(["Events", "Coast League", "Northwind 1", none]), None);
     }
 
     #[test]

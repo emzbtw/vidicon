@@ -2588,23 +2588,6 @@ pub(crate) fn guide_categories(
     Ok(out)
 }
 
-/// Each channel's live category name by row key, `None` for a category
-/// the provider does not list: `--probe-runs` (sports hub ticket 13).
-#[cfg(feature = "devtools")]
-pub(crate) fn channel_categories(
-    conn: &Connection,
-    provider_id: &str,
-) -> rusqlite::Result<std::collections::HashMap<i64, Option<String>>> {
-    conn.prepare(
-        "SELECT c.rowid, k.name FROM channel c
-         LEFT JOIN category k ON k.provider_id = c.provider_id AND k.kind = 'live'
-             AND k.category_id = c.category_id
-         WHERE c.provider_id = ?1",
-    )?
-    .query_map([provider_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-    .collect()
-}
-
 /// Each guide channel's earliest stored programme: `--probe-runs`
 /// (sports hub ticket 09), to see whether an earlier airing could be out
 /// of reach.
@@ -2667,6 +2650,9 @@ pub struct FixtureChannel {
     /// When its airing starts: the title's kick-off, or the programme's
     /// start.
     pub start: i64,
+    /// Its live category's name, one of the sources of the row's sport
+    /// (ticket 13).
+    pub category: Option<String>,
 }
 
 /// Up to `limit` matches airing at `now` or starting before `until`, in
@@ -2755,7 +2741,9 @@ pub fn fixture_channels(
     let channels = conn
         .prepare_cached(&format!(
             "SELECT c.rowid, c.name, c.icon_url, c.guide_id, a.slot, min(a.kickoff),
-                 count(*) OVER ()
+                 count(*) OVER (),
+                 (SELECT k.name FROM category k
+                  WHERE k.provider_id = ?1 AND k.kind = 'live' AND k.category_id = c.category_id)
              FROM (SELECT c.rowid AS channel, p.kickoff, max(p.start) AS slot
                    FROM programme p INDEXED BY programme_teams
                    JOIN channel c ON c.provider_id = p.provider_id
@@ -2790,6 +2778,7 @@ pub fn fixture_channels(
                 guide_id: r.get(3)?,
                 slot: r.get(4)?,
                 start: r.get(5)?,
+                category: r.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

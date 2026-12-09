@@ -95,8 +95,11 @@ the sports hub (`b`) has rows: every `Football Tonight` is a match in
 `/epg/fixtures.xml`'s title shapes, chosen by its start, so channels
 airing one at the same time carry the same match (`+2` in the hub),
 every other channel writing `v` as `vs`, and one match in five all in
-capitals (sports hub ticket 12). With a channel count, the
-generated channels' `Football Tonight`, `Rugby Weekly`, `Boxing
+capitals (sports hub ticket 12). Its competitions, `Coast Rugby
+League` and `Northern Hockey Cup`, and the sport channels' names
+(`NORTHWIND SPORT CRICKET`) tell the rows' sports, so the hub shows
+sport icons, and the neutral icon on the rest (ticket 13). With a
+channel count, the generated channels' `Football Tonight`, `Rugby Weekly`, `Boxing
 Night` and `Racing Replay` are matches too, chosen by start and
 channel pair: about 38k hub rows at 50,000 channels before sports hub
 ticket 09, fewer now, as the same pair of teams within 48 h reads as a

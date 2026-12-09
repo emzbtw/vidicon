@@ -386,3 +386,36 @@ the UI thread.
 With a filter kept, the minute tick reads the texts again and matches
 again, as the window moves: about 100 ms more on the user's data, on
 top of the tick's own count. Not measured on screen.
+
+## Ticket 13: sport icons
+
+Measured 2026-12-09. Each row's sport (`fixture::sport`) is told when
+the row is built, not stored, from four texts; the best channel's
+category name is read in its lookup, a subquery by the category's
+primary key.
+
+### Stress case
+
+`fixture_read_time`, the generated guide (37,135 rows, no sport words,
+so every row reads all four texts), three runs each, release:
+
+| Metric | Budget | Before | After | |
+|---|---|---|---|---|
+| A page of 100 hub rows | < 16 ms | median 3.14 to 3.22 ms, max 4.9 to 5.1 ms | median 3.06 to 3.07 ms, max 3.5 to 4.1 ms | met |
+| A page's sports | | | median 0.115 ms, max 0.16 to 0.26 ms | |
+| The last page, from the top | < 150 ms | 150 to 167 ms | 141 ms | |
+
+The category lookup is within the runs' spread. The first word list
+searched every sport word in each text: 1.9 ms a page, max 2.7 ms.
+Looking up the text's words by each sport word's first word instead
+gives the 0.115 ms above, with the same answer on every row of both
+user providers.
+
+### On the user's data
+
+`vidicon --probe-runs`, release, four runs: pages of 100 hub rows 0.6
+to 17.6 ms on Xtream (about 800 rows), one page in one run 19.4 ms, and 0.2
+to 15.2 ms on M3U (about 1.3k rows); the last page from the top 33 and 28
+to 40 ms. The same spread as ticket 10's (8 to 16 ms, the first page
+17.4 to 17.7 ms every run), which the user accepted; the sports add
+about 0.1 ms a page on top, outside these times.

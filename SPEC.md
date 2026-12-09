@@ -1199,6 +1199,12 @@ league and competition words, 21 sports) name exactly one.
   American football 5 and 35, every other sport 10 or fewer.
 - **Disagreeing sources:** none and about 70 rows, nearly all the
   channel's name against the title.
+- **Recounted 2026-12-09, as built** (the same words, the category now
+  read with the row's best channel): about 800 and 1.3k rows, told 48
+  and 65 %, first by the category about 90 and 220, the competition 120
+  and 200, the channel 140 and 160, the title 50 and 280. The Xtream
+  share fell with the day's guide, not the code: the old and new word
+  matching agree on every row's four sources.
 
 **Recording a run's last slot, counted 2026-12-09 (sports hub ticket
 14)** with `vidicon --probe-runs`, counts only, over the hub's rows
@@ -1952,8 +1958,8 @@ branch).
   list and detail do. A row is the start (`20:30`, with `Today`,
   `Tomorrow` or the weekday under it in accent on the first row of each
   day), or `LIVE` in accent with a progress bar under it (the guide gives the
-  match's start, not its clock); the best
-  channel's logo; the match, then a line with the competition when the
+  match's start, not its clock); the match's sport icon (ticket 13); the
+  match, then a line with the competition when the
   import found one, the best channel's name, and `+2` when two more
   carry it. The match is its two teams (ticket 12): the sides the key
   finds, as the title spells them and in its order, joined by `v`
@@ -1988,6 +1994,17 @@ branch).
   category counts, and the header adds `· every category: mark sport
   ones in the list with e, then Ctrl+S` after `Live now and the next
   48 h`.
+  The sport icon (ticket 13), 30 px: the sport of the first of the best
+  channel's category name, the competition, the best channel's name and
+  the title whose words name exactly one sport (`fixture::sport`, 21
+  sports' sport, league and competition words, whole words, American
+  football's before football's), told as the row is drawn. Football,
+  basketball, American football, ice hockey, baseball, tennis, cricket,
+  rugby, motorsport, combat sports and golf have an icon (Material
+  Symbols, Apache 2.0, `ui/icons/LICENSE-material-symbols`); any other
+  sport, or none told, shows a dimmer neutral one (a trophy), never the
+  channel's logo, so the column does not mix the two. About 55 and 35 %
+  of rows show it, counting the sports without an icon (6.1). The panel keeps the channels' logos.
   The rows are paged (ADR 0003): a count, then pages of 100 read as
   Slint asks for them, each after the last row of the nearest page held,
   so a jump (`G`) reads keys only up to its page. The minute tick reads

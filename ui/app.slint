@@ -92,10 +92,11 @@ export struct GuideTick { label: string, x: float }
 // A sports hub row (sports hub ticket 04): `when` the start, or LIVE
 // with `progress` under it; `day` the day on the first row of each day;
 // `title` the match; the competition, the best channel and `+2` when two
-// more carry it, with that channel's logo or initials.
+// more carry it; `sport` the match's sport icon, a place in
+// `SportTile`'s icons, 0 the neutral one (sports hub ticket 13).
 export struct HubItem {
     when: string, day: string, live: bool, progress: float, title: string, competition: string,
-    channel: string, more: string, initials: string, tile: color, logo: image,
+    channel: string, more: string, sport: int,
 }
 // A channel airing the hub's selected match, and its airing's start when
 // that is not the row's.
@@ -243,6 +244,38 @@ component LogoTile inherits Rectangle {
         font-size: poster ? size * 0.26 : size * 0.36;
         font-weight: 700;
         color: Palette.initials;
+    }
+}
+
+// A hub row's sport icon (sports hub ticket 13), `sport` a place in
+// `icons` as `SPORT_ICONS` in `ui.rs` orders them after the neutral one,
+// drawn dimmer.
+component SportTile inherits Rectangle {
+    in property <int> sport;
+    in property <length> size: 30px;
+    property <[image]> icons: [
+        @image-url("icons/sport-neutral.svg"),
+        @image-url("icons/sport-football.svg"),
+        @image-url("icons/sport-basketball.svg"),
+        @image-url("icons/sport-american-football.svg"),
+        @image-url("icons/sport-ice-hockey.svg"),
+        @image-url("icons/sport-baseball.svg"),
+        @image-url("icons/sport-tennis.svg"),
+        @image-url("icons/sport-cricket.svg"),
+        @image-url("icons/sport-rugby.svg"),
+        @image-url("icons/sport-motorsport.svg"),
+        @image-url("icons/sport-combat.svg"),
+        @image-url("icons/sport-golf.svg"),
+    ];
+    width: size;
+    height: size;
+    border-radius: size * 0.22;
+    background: Palette.surface-2;
+    Image {
+        width: size * 0.6;
+        height: size * 0.6;
+        source: icons[sport];
+        colorize: sport == 0 ? Palette.dim : Palette.icon;
     }
 }
 
@@ -3160,11 +3193,9 @@ export component AppWindow inherits Window {
                             }
                             VerticalLayout {
                                 alignment: center;
-                                LogoTile {
+                                SportTile {
                                     size: 30px;
-                                    initials: r.initials;
-                                    tile: r.tile;
-                                    logo: r.logo;
+                                    sport: r.sport;
                                 }
                             }
                             VerticalLayout {

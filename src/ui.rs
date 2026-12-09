@@ -1921,9 +1921,6 @@ struct Hub {
     /// is where the next starts reading.
     pages: RefCell<HashMap<usize, Rc<Vec<store::FixtureRow>>>>,
     notify: ModelNotify,
-    logos: Rc<Logos>,
-    /// Rows drawn without their logo, by logo URL, to redraw when it comes.
-    waiting: RefCell<HashMap<String, Vec<usize>>>,
     /// The filter's text for every row of the window (ticket 06), read
     /// when `/` opens it.
     texts: RefCell<Option<search::Fixtures>>,
@@ -1958,7 +1955,6 @@ impl Hub {
     fn close(&self) {
         self.count.set(0);
         self.pages.borrow_mut().clear();
-        self.waiting.borrow_mut().clear();
         self.unfilter();
         self.notify.reset();
     }
@@ -1984,7 +1980,6 @@ impl Hub {
         };
         self.shown.replace(shown);
         self.found.borrow_mut().clear();
-        self.waiting.borrow_mut().clear();
         self.notify.reset();
     }
 
@@ -1993,7 +1988,6 @@ impl Hub {
         self.texts.replace(None);
         self.shown.replace(None);
         self.found.borrow_mut().clear();
-        self.waiting.borrow_mut().clear();
         self.notify.reset();
     }
 
@@ -2120,15 +2114,6 @@ impl Hub {
             Vec::new()
         })
     }
-
-    fn logo_ready(&self, url: &str) {
-        let rows = self.waiting.borrow_mut().remove(url);
-        for i in rows.into_iter().flatten() {
-            if i < self.row_count() {
-                self.notify.row_changed(i);
-            }
-        }
-    }
 }
 
 impl Model for Hub {
@@ -2148,19 +2133,7 @@ impl Model for Hub {
             || i.checked_sub(1)
                 .and_then(|p| self.row(p))
                 .is_none_or(|p| p.start <= now || hub_day(p.start, now) != hub_day(r.start, now));
-        let icon = r.best.icon_url.as_deref();
-        let logo = self.logos.get(icon, ROW_LOGO);
-        if let Some(url) = icon.filter(|_| logo.size().width == 0) {
-            self.waiting
-                .borrow_mut()
-                .entry(url.to_owned())
-                .or_default()
-                .push(i);
-        }
-        Some(HubItem {
-            logo,
-            ..hub_item(&r, first, now)
-        })
+        Some(hub_item(&r, first, now))
     }
 
     fn model_tracker(&self) -> &dyn ModelTracker {
@@ -2169,7 +2142,7 @@ impl Model for Hub {
 }
 
 /// A sports hub row (SPEC 8.2): the start, or `LIVE` with a progress bar
-/// under it; under the start its day, on the first row of each day (`first`); the match; the competition, the best channel and `+2` when two
+/// under it; under the start its day, on the first row of each day (`first`); its sport's icon; the match; the competition, the best channel and `+2` when two
 /// more carry it.
 fn hub_item(r: &store::FixtureRow, first: bool, now: i64) -> HubItem {
     let live = r.start <= now;
@@ -2206,10 +2179,40 @@ fn hub_item(r: &store::FixtureRow, first: bool, now: i64) -> HubItem {
         } else {
             Default::default()
         },
-        initials: initials(&r.best.name).into(),
-        tile: tile(&r.best.name),
-        logo: Default::default(),
+        sport: sport_icon(r),
     }
+}
+
+/// The sports with an icon in the hub's rows (ticket 13), as
+/// [`crate::fixture::SPORTS`] names them, in the order of the row's
+/// `sport-icons` in `app.slint`, after the neutral one.
+const SPORT_ICONS: [&str; 11] = [
+    "football",
+    "basketball",
+    "american football",
+    "ice hockey",
+    "baseball",
+    "tennis",
+    "cricket",
+    "rugby",
+    "motorsport",
+    "combat",
+    "golf",
+];
+
+/// A hub row's icon: its [`crate::fixture::sport`]'s place in
+/// [`SPORT_ICONS`] after 1, or 0, the neutral icon, for a sport not told
+/// or without one of its own.
+fn sport_icon(r: &store::FixtureRow) -> i32 {
+    let sport = crate::fixture::sport([
+        r.best.category.as_deref().unwrap_or_default(),
+        r.competition.as_deref().unwrap_or_default(),
+        &r.best.name,
+        &r.title,
+    ]);
+    sport
+        .and_then(|s| SPORT_ICONS.iter().position(|&i| i == s))
+        .map_or(0, |i| i as i32 + 1)
 }
 
 /// The day a hub row starts on: `Today`, `Tomorrow` or the weekday.
@@ -7890,7 +7893,6 @@ impl Screen {
         }
         self.channels.logo_ready(&url);
         self.guide.logo_ready(&url);
-        self.hub.logo_ready(&url);
         if self.hub_open && self.hub_logos.remove(&url) {
             self.hub_detail();
         }
@@ -12894,8 +12896,6 @@ pub fn run(
         count: Cell::new(0),
         pages: RefCell::default(),
         notify: ModelNotify::default(),
-        logos: logos.clone(),
-        waiting: RefCell::default(),
         texts: RefCell::default(),
         shown: RefCell::default(),
         found: RefCell::default(),
@@ -13705,6 +13705,31 @@ mod tests {
         assert_eq!(names, ["Kestrel Sport"]);
     }
 
+    /// Sports hub ticket 13: a page's row reads its best channel's
+    /// category from the database and shows that sport's icon; the
+    /// channels the panel lists keep their own names and logos.
+    #[test]
+    fn hub_row_icon_from_its_category() {
+        use super::*;
+        let (_dir, conn, now) = crate::search::hub_db();
+        let hub = test_hub(conn);
+        hub.load("p", now).unwrap();
+        assert_eq!(hub.row_data(0).unwrap().sport, 0);
+        hub.conn
+            .execute(
+                "UPDATE category SET name = 'Ice Hockey' WHERE category_id = 'a'",
+                [],
+            )
+            .unwrap();
+        hub.load("p", now).unwrap();
+        let ice_hockey = SPORT_ICONS.iter().position(|&s| s == "ice hockey").unwrap() as i32 + 1;
+        assert_eq!(hub.row_data(0).unwrap().sport, ice_hockey);
+        let row = hub.row(0).unwrap();
+        assert_eq!(row.best.category.as_deref(), Some("Ice Hockey"));
+        let panel: Vec<String> = hub.channels(&row, 8).into_iter().map(|c| c.name).collect();
+        assert_eq!(panel, ["Kestrel Sport", "Driftwood TV"]);
+    }
+
     /// Sports hub ticket 05: `R` on a row schedules its programme on the
     /// best channel; again, with it scheduled, cancels it. An ended one
     /// says so.
@@ -13850,7 +13875,6 @@ mod tests {
     /// A hub over `conn`, for its model's tests.
     fn test_hub(conn: rusqlite::Connection) -> super::Hub {
         use super::*;
-        let (tx, _rx) = mpsc::unbounded_channel();
         Hub {
             conn: Rc::new(conn),
             provider_id: RefCell::default(),
@@ -13858,14 +13882,6 @@ mod tests {
             count: Cell::new(0),
             pages: RefCell::default(),
             notify: ModelNotify::default(),
-            logos: Rc::new(Logos {
-                window: slint::Weak::default(),
-                tx,
-                images: RefCell::default(),
-                failed: RefCell::default(),
-                clock: Cell::new(0),
-            }),
-            waiting: RefCell::default(),
             texts: RefCell::default(),
             shown: RefCell::default(),
             found: RefCell::default(),
@@ -13898,6 +13914,7 @@ mod tests {
                         guide_id: "nw".into(),
                         slot: start,
                         start,
+                        category: None,
                     },
                 },
                 first,
@@ -13925,7 +13942,8 @@ mod tests {
             (live.channel.as_str(), live.more.as_str()),
             ("Northwind Sport", "+2")
         );
-        assert_eq!(live.initials.as_str(), "NS");
+        // No sport word in any source: the neutral icon.
+        assert_eq!(live.sport, 0);
 
         let later = row(now + 3600, "Harbour @ Summit", None, 1, true);
         assert_eq!(
@@ -13967,6 +13985,52 @@ mod tests {
             super::hub_title("Harbour v Summit", None),
             "Harbour v Summit"
         );
+    }
+
+    /// A hub row's icon is its sport's (ticket 13): the best channel's
+    /// category first; a sport with no icon of its own, or none told,
+    /// gets the neutral one.
+    #[test]
+    fn hub_row_sport_icon() {
+        let icon = |category: Option<&str>, competition: Option<&str>, title: &str| {
+            super::sport_icon(&crate::store::FixtureRow {
+                start: 0,
+                stop: 7200,
+                key: String::new(),
+                title: title.into(),
+                competition: competition.map(Into::into),
+                channels: 1,
+                best: crate::store::FixtureChannel {
+                    key: 1,
+                    name: "Northwind Sport".into(),
+                    icon_url: Some("http://logo.invalid/nw.png".into()),
+                    guide_id: "nw".into(),
+                    slot: 0,
+                    start: 0,
+                    category: category.map(Into::into),
+                },
+            })
+        };
+        let at =
+            |sport: &str| super::SPORT_ICONS.iter().position(|&s| s == sport).unwrap() as i32 + 1;
+        assert_eq!(
+            icon(Some("Ice Hockey"), None, "NBA: Harbour v Summit"),
+            at("ice hockey")
+        );
+        assert_eq!(
+            icon(None, Some("NBA"), "Harbour v Summit"),
+            at("basketball")
+        );
+        assert_eq!(icon(None, None, "Harbour v Summit Rugby"), at("rugby"));
+        assert_eq!(icon(Some("Darts"), None, "Harbour v Summit"), 0);
+        assert_eq!(icon(Some("Events"), None, "Harbour v Summit"), 0);
+        // Every icon's sport is one the word list tells.
+        for sport in super::SPORT_ICONS {
+            assert!(
+                crate::fixture::SPORTS.iter().any(|(s, _)| *s == sport),
+                "{sport}"
+            );
+        }
     }
 
     /// The teams either side of `v`, whatever the guide wrote between

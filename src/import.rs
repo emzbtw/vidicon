@@ -2923,6 +2923,8 @@ mod tests {
         eprintln!("plan: {plan:?}");
         for _ in 0..3 {
             let (mut rows, mut pages, mut slowest) = (0, Vec::new(), 0.0f64);
+            // Each page's sport icons (ticket 13), told as the rows are built.
+            let mut sports = Vec::new();
             let mut after: Option<(i64, String)> = None;
             let t = std::time::Instant::now();
             loop {
@@ -2940,16 +2942,30 @@ mod tests {
                 let ms = p.elapsed().as_secs_f64() * 1000.0;
                 slowest = slowest.max(ms);
                 pages.push(ms);
+                let p = std::time::Instant::now();
+                for r in &page {
+                    std::hint::black_box(crate::fixture::sport([
+                        r.best.category.as_deref().unwrap_or_default(),
+                        r.competition.as_deref().unwrap_or_default(),
+                        &r.best.name,
+                        &r.title,
+                    ]));
+                }
+                sports.push(p.elapsed().as_secs_f64() * 1000.0);
                 let Some(last) = page.last() else { break };
                 after = Some((last.start, last.key.clone()));
                 rows += page.len();
             }
             pages.sort_by(f64::total_cmp);
+            sports.sort_by(f64::total_cmp);
             eprintln!(
-                "{rows} rows in {} pages, {} ms in all; page median {:.2} ms, max {slowest:.2} ms",
+                "{rows} rows in {} pages, {} ms in all; page median {:.2} ms, max {slowest:.2} ms; \
+                 a page's sports median {:.3} ms, max {:.3} ms",
                 pages.len(),
                 t.elapsed().as_millis(),
                 pages[pages.len() / 2],
+                sports[sports.len() / 2],
+                sports[sports.len() - 1],
             );
             // What opening the hub reads (ticket 04): the count, the first
             // page, and the last page by offset from the top, as `G` does.

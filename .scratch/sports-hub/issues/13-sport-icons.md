@@ -1,6 +1,6 @@
 # 13: Sport icons in the hub's rows
 
-Status: open. Blocked by: 10.
+Status: done. Blocked by: 10 (done).
 
 ## Goal
 
@@ -69,6 +69,14 @@ then.
 Revisited 2026-12-09: the user wants the icons at the measured 60 %;
 build it. About 40 % of rows show the neutral icon.
 
+Built 2026-12-09: `fixture::sport` (the word list moved from the
+probe, looked up by first word), the best channel's category read in
+`store::fixture_channels`, `SportTile` in the row with Material Symbols
+icons (Apache 2.0) for the eleven sports above and a neutral trophy.
+Recounted as built: told 48 % (Xtream, about 800 rows today) and 65 %
+(M3U); the old and new matching agree on every row. The demo's
+competitions now name rugby and ice hockey.
+
 ## Tests
 
 - The word list: a category, a competition, a channel name and a title
@@ -80,10 +88,18 @@ build it. About 40 % of rows show the neutral icon.
 
 - [x] Measured on both providers; numbers in SPEC 6.1; the user's
   decision recorded here.
-- [ ] If built: tests above pass; `cargo test` and `cargo clippy`
+- [x] If built: tests above pass; `cargo test` and `cargo clippy`
   clean; the page budget met in `docs/perf/sports-hub.md`.
-- [ ] If built: screenshot against `tools/demo/` checked by the user.
-- [ ] If built: checked on both providers by the user.
+- [x] `code-review` of the build (2026-12-09); findings fixed: the
+  `HubItem` comment still named the row's logo, user-data row counts
+  rounded in the perf file, SPEC 8.2's neutral share counts the sports
+  without an icon (about 55 and 35 %), `Told`'s unused derives dropped,
+  a model test for the row's category and the panel's channels. Left:
+  the four sources are built in three places (row, bench, probe, which
+  needs them one by one); the icon order lives in `SPORT_ICONS` and in
+  `SportTile`, which a test cannot compare; `hockey` tells ice hockey.
+- [x] If built: screenshot against `tools/demo/` checked by the user.
+- [x] If built: checked on both providers by the user.
 - [x] `code-review` of the ticket's measure (2026-12-08); findings
   fixed: two broadcaster names out of the word list, numbers rounded,
   per-sport counts and the row naming two sports in SPEC 6.1,

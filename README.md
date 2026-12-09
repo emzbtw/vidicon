@@ -404,6 +404,10 @@ Vidicon is built on:
   the async runtime and HTTP.
 - [Noctalia](https://noctalia.dev): the palettes behind
   `theme = "noctalia"`, rendered from Vidicon's template.
+- [Material Symbols](https://github.com/google/material-design-icons)
+  by Google (Apache-2.0,
+  [`ui/icons/LICENSE-material-symbols`](ui/icons/LICENSE-material-symbols)):
+  the sports hub's sport icons, `ui/icons/sport-*.svg`.
 
 [`Cargo.lock`](Cargo.lock) has the full list of dependencies.
 
