@@ -1430,6 +1430,7 @@ exit 1
             title: Some("Football Tonight".into()),
             start,
             stop,
+            fixture: None,
         }
     }
 

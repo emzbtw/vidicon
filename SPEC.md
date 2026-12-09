@@ -1200,6 +1200,20 @@ league and competition words, 21 sports) name exactly one.
 - **Disagreeing sources:** none and about 70 rows, nearly all the
   channel's name against the title.
 
+**Recording a run's last slot, counted 2026-12-09 (sports hub ticket
+14)** with `vidicon --probe-runs`, counts only, over the hub's rows
+(about 560 on Xtream and 920 on M3U). The best channel is an event
+channel's run with a title kick-off for about 390 and 310 rows. `R` records
+its last slot, padded 2 min before and 5 after; the match is the
+kick-off and 2 h after.
+
+- **Kick-off against the run:** in the last slot about 50 and 130, in a middle
+  slot 18 and 39, after the run within a day about 190 and 140, a day or more
+  after about 130 and none. Not the slot's start: about 380 and 300.
+- **What the slot recording misses of the match:** all of it about 280 and
+  140 rows (the slot ends before the kick-off), 1 to 2 h 63 and 17, 16
+  to 60 min 34 and 20, up to 15 min 1 and none, nothing 8 and 130.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.
@@ -1370,6 +1384,9 @@ build.
   times of the programme on its `guide_id` with its title starting nearest
   its old start, if one starts within 3 hours of it; its padding moves with
   it. Further off is more likely another showing, so no match leaves it.
+  A schedule of a match's kick-off (9.5) instead moves to the nearest
+  title kick-off of the same teams on its `guide_id` within 3 hours,
+  and 2 h after; none leaves it.
 - **Fixtures** (sports hub ticket 03, 5): every programme written, from
   any guide source, a catch-up table or a pin's copy, has its title
   checked for ` v `, ` vs `, ` vs. ` and ` @ ` (not ` @ ` before a digit),
@@ -1883,7 +1900,9 @@ branch).
   ticket 03). A scheduled programme's block has a red ring at its top
   right, a recording one a filled red dot, and the detail strip adds
   `○ Scheduled to record 19:58 – 21:05` or `● Recording 19:58 – 21:05`
-  in red after the times, the padded times. The minute tick moves the line and the tint, a span
+  in red after the times, the padded times. A match the hub records from
+  its kick-off (sports hub ticket 14) marks each block it overlaps; the
+  grid's own `R` and detail strip still go by the programme. The minute tick moves the line and the tint, a span
   on the current half hour moves on with it, and a selection on now
   follows the programme airing. **Catch-up** (catch-up ticket 03): a
   programme that has ended, on a channel with an archive, within its
@@ -1985,10 +2004,14 @@ branch).
   and Esc or `o` closes it; any other key closes it first, then acts. On a match
   one channel airs, the status bar says no other channels carry it.
   `R` records the best channel's programme for the match (of a run, its
-  last slot), or cancels it, with the grid's rules (9.5); the panel shows
+  last slot), or cancels it, with the grid's rules (9.5). Where that
+  programme's title gives the kick-off and the programme does not cover
+  it and 2 h after, as a run's slots before the match do (6.1), `R`
+  records the kick-off to 2 h after instead, titled as the slot (sports
+  hub ticket 14); the panel shows
   `○ Scheduled to record 22:58 – 00:05` or `● Recording` under the
-  status line. `S` plays the programme `R` records from its start, as
-  catch-up (catch-up ticket 04), once it has started; before then, or on
+  status line. `S` plays the best channel's programme (the slot, not
+  the kick-off) from its start, as catch-up (catch-up ticket 04), once it has started; before then, or on
   a channel without an archive, the status bar says why. `START OVER` in accent
   beside the status line shows where it does; on a provider without
   catch-up (M3U) `S` does nothing and the hint never shows.
@@ -2884,6 +2907,12 @@ user timer, so they run with the app closed, may come later.
 - **Scheduling:** a programme scheduled or recording already is not
   scheduled again; the grid's `R` cancels it instead. A cancelled, missed
   or failed one can be scheduled again.
+- **A match's kick-off** (sports hub ticket 14): the hub's `R` on a run
+  schedules the title's kick-off to 2 h after (8.2), with the match's
+  teams key in `recording.fixture` (NULL for a programme's). An event
+  channel's slots and titles change across feed updates while the teams
+  and kick-off stay (6.1), so a re-import moves it with the kick-off,
+  not by title (7.1).
 
 ### 9.6 Downloads (VOD ticket 10)
 

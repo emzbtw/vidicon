@@ -1207,14 +1207,13 @@ fn guide_start(now: i64) -> i64 {
 /// another page changes only the blocks that differ ([`sync_blocks`]). A
 /// programme the next one overlaps (SPEC 6.1) is cut where that one
 /// starts, so the later one is the one on now, as in the list. `marks` are
-/// the channel's scheduled and running recordings by guide start
-/// ([`Guide::read_marks`]). A past programme the channel's archive keeps
-/// has the archive mark; one it does not is dimmed ([`replayable`]).
+/// the channel's scheduled and running recordings ([`Guide::read_marks`]).
+/// A past programme the channel's archive keeps has the archive mark; one it does not is dimmed ([`replayable`]).
 fn guide_blocks(
     progs: &[Programme],
     origin: i64,
     now: i64,
-    marks: &[(i64, store::RecState)],
+    marks: &[store::RecordingMark],
     archive_days: Option<i64>,
 ) -> Vec<GuideBlock> {
     progs
@@ -1231,7 +1230,7 @@ fn guide_blocks(
                 w: (stop - p.start) as f32 / GUIDE_SPAN as f32,
                 airing: p.start <= now && now < stop,
                 start: (p.start - origin) as i32,
-                rec: rec_mark(marks, p.start),
+                rec: rec_mark(marks, p.start, stop),
                 archive: matches!(replay, Some(Ok(()))),
                 gone: matches!(replay, Some(Err(_))),
             })
@@ -1291,12 +1290,14 @@ fn recordable(slot: Slot, now: i64) -> Result<Programme, &'static str> {
 }
 
 /// What `R` asks the recorder for on a channel's programme: to cancel its
-/// scheduled or running recording, or to schedule one (SPEC 9.5).
+/// scheduled or running recording, or to schedule one (SPEC 9.5). With
+/// `fixture`, `p` is a match from its kick-off (sports hub ticket 14).
 fn record_command(
     conn: &Connection,
     provider_id: &str,
     row: ChannelRow,
     p: Programme,
+    fixture: Option<String>,
 ) -> rusqlite::Result<recorder::Command> {
     Ok(
         match store::active_recording(conn, provider_id, row.stream_id, p.start)? {
@@ -1309,31 +1310,77 @@ fn record_command(
                 title: Some(p.title),
                 start: p.start,
                 stop: p.stop,
+                fixture,
             }),
         },
     )
 }
 
-/// `R` on a sports hub row (ticket 05): its best channel's programme for
-/// the match, as [`record_command`] toggles it, or why not.
+const HUB_GUIDE_FAILED: &str = "Can't read the guide for this match";
+
+/// What `R` records on a sports hub row (tickets 05 and 14): the best
+/// channel's programme for the match, as `Err` when the guide has none.
+/// Where its title gives the kick-off and the programme does not cover the
+/// match, as an event channel's run's slots before it do (SPEC 6.1), it is
+/// the kick-off to [`store::MATCH_LENGTH`] after, titled as the slot, with
+/// the match's key for the recording to follow.
+fn hub_programme(
+    conn: &Connection,
+    provider_id: &str,
+    r: &store::FixtureRow,
+) -> Result<(Programme, Option<String>), &'static str> {
+    let p = store::programme(conn, provider_id, &r.best.guide_id, r.best.slot)
+        .inspect_err(|e| log::error!("reading programme: {e}"))
+        .map_err(|_| HUB_GUIDE_FAILED)?
+        .ok_or("Nothing to record: the guide has no programme here")?;
+    let k = r.best.start;
+    let (start, stop) = (k, k + store::MATCH_LENGTH);
+    let titled = crate::fixture::kickoff(&p.title, p.start) == Some(k);
+    if !titled || (p.start <= start && stop <= p.stop) {
+        return Ok((p, None));
+    }
+    Ok((Programme { start, stop, ..p }, Some(r.key.clone())))
+}
+
+/// The scheduled or running recording `R` toggles on a hub row, on its best
+/// channel `stream_id`: one of the match from its kick-off, found by the
+/// match even where the guide now covers it with one programme, else the
+/// one of the programme starting at `start` ([`hub_programme`]).
+fn hub_recording(
+    conn: &Connection,
+    provider_id: &str,
+    stream_id: i64,
+    r: &store::FixtureRow,
+    start: i64,
+) -> rusqlite::Result<Option<store::Recording>> {
+    match store::match_recording(conn, provider_id, stream_id, &r.key, r.best.start)? {
+        Some(rec) => Ok(Some(rec)),
+        None => store::active_recording(conn, provider_id, stream_id, start),
+    }
+}
+
+/// `R` on a sports hub row (tickets 05 and 14): [`hub_programme`], as
+/// [`record_command`] toggles it, or why not.
 fn hub_record_command(
     conn: &Connection,
     provider_id: &str,
     r: &store::FixtureRow,
     now: i64,
 ) -> Result<recorder::Command, &'static str> {
-    const FAILED: &str = "Can't read the guide for this match";
-    let p = store::programme(conn, provider_id, &r.best.guide_id, r.best.slot)
-        .inspect_err(|e| log::error!("reading programme: {e}"))
-        .map_err(|_| FAILED)?
-        .ok_or("Nothing to record: the guide has no programme here")?;
+    let (p, fixture) = hub_programme(conn, provider_id, r)?;
     if p.stop <= now {
         return Err("That programme has ended");
     }
-    let row = read_channel(conn, r.best.key, now).ok_or(FAILED)?;
-    record_command(conn, provider_id, row, p)
+    let row = read_channel(conn, r.best.key, now).ok_or(HUB_GUIDE_FAILED)?;
+    let active = hub_recording(conn, provider_id, row.stream_id, r, p.start)
         .inspect_err(|e| log::error!("reading recordings: {e}"))
-        .map_err(|_| FAILED)
+        .map_err(|_| HUB_GUIDE_FAILED)?;
+    if let Some(rec) = active {
+        return Ok(recorder::Command::Cancel(rec.id));
+    }
+    record_command(conn, provider_id, row, p, fixture)
+        .inspect_err(|e| log::error!("reading recordings: {e}"))
+        .map_err(|_| HUB_GUIDE_FAILED)
 }
 
 /// What `S` plays from its start on a hub row (ticket 05): the programme
@@ -1365,10 +1412,19 @@ fn hub_start_over_programme(
     Ok(p)
 }
 
-/// The record mark of the programme starting at `start`.
-fn rec_mark(marks: &[(i64, store::RecState)], start: i64) -> RecMark {
-    match marks.iter().find(|(s, _)| *s == start) {
-        Some((_, store::RecState::Recording)) => RecMark::Recording,
+/// The record mark of the programme from `start` to `stop`: a recording of
+/// it, by its start, or one of a match's kick-off that overlaps it (sports
+/// hub ticket 14).
+fn rec_mark(marks: &[store::RecordingMark], start: i64, stop: i64) -> RecMark {
+    let on = |m: &&store::RecordingMark| {
+        if m.from_kickoff {
+            m.start < stop && start < m.stop
+        } else {
+            m.start == start
+        }
+    };
+    match marks.iter().find(on).map(|m| m.state) {
+        Some(store::RecState::Recording) => RecMark::Recording,
         Some(_) => RecMark::Scheduled,
         None => RecMark::None,
     }
@@ -1655,9 +1711,9 @@ struct Guide {
     blocks: RefCell<HashMap<i64, Rc<VecModel<GuideBlock>>>>,
     /// The selected row and cell.
     sel: RefCell<Option<(usize, Slot)>>,
-    /// Scheduled and running recordings by stream id, as guide starts and
-    /// states, read on each [`Guide::refresh`] rather than per row.
-    marks: RefCell<HashMap<i64, Vec<(i64, store::RecState)>>>,
+    /// Scheduled and running recordings by stream id, read on each
+    /// [`Guide::refresh`] rather than per row.
+    marks: RefCell<HashMap<i64, Vec<store::RecordingMark>>>,
     notify: ModelNotify,
     logos: Rc<Logos>,
     /// Rows drawn without their logo, by logo URL, to redraw when it comes.
@@ -1751,8 +1807,8 @@ impl Guide {
     fn read_marks(&self) {
         let mut marks: HashMap<i64, Vec<_>> = HashMap::new();
         match store::recording_marks(&self.conn, &self.provider_id.borrow()) {
-            Ok(rows) => rows.into_iter().for_each(|(stream_id, start, state)| {
-                marks.entry(stream_id).or_default().push((start, state));
+            Ok(rows) => rows.into_iter().for_each(|(stream_id, mark)| {
+                marks.entry(stream_id).or_default().push(mark);
             }),
             Err(e) => log::error!("reading recordings: {e}"),
         }
@@ -6306,9 +6362,11 @@ impl Screen {
         let (home, sep, away) = hub_match(&r.title, r.competition.as_deref());
         let live = r.start <= now;
         let shown = channels.len() as i64;
-        // The best channel's programme: what `R` records and `S` starts over.
+        // What `R` records: the best channel's programme, or the match
+        // from its kick-off.
+        let start = hub_programme(&self.conn, &provider_id, &r).map(|(p, _)| p.start);
         let record = read_channel(&self.conn, r.best.key, now).and_then(|c| {
-            store::active_recording(&self.conn, &provider_id, c.stream_id, r.best.slot)
+            hub_recording(&self.conn, &provider_id, c.stream_id, &r, start.ok()?)
                 .inspect_err(|e| log::error!("reading recordings: {e}"))
                 .ok()
                 .flatten()
@@ -8648,6 +8706,7 @@ impl Screen {
             title: row.and_then(|r| r.now).map(|p| p.title),
             start: now,
             stop: now,
+            fixture: None,
         })
     }
 
@@ -8702,7 +8761,7 @@ impl Screen {
         let Some(row) = key.and_then(|key| read_channel(&self.conn, key, now)) else {
             return;
         };
-        match record_command(&self.conn, &self.provider().id, row, p) {
+        match record_command(&self.conn, &self.provider().id, row, p, None) {
             Ok(command) => {
                 let _ = self.recorder_tx.send(command);
             }
@@ -13674,6 +13733,7 @@ mod tests {
             new.title.as_deref(),
             Some("Coastal League: Northwind v Juniper")
         );
+        assert_eq!(new.fixture, None, "a programme, not a kick-off");
         let id = store::schedule_recording(conn, &new, 0, 0).unwrap();
         match hub_record_command(conn, "p", &row, now) {
             Ok(recorder::Command::Cancel(c)) => assert_eq!(c, id),
@@ -13683,6 +13743,74 @@ mod tests {
             hub_record_command(conn, "p", &row, now + 3 * 3600).unwrap_err(),
             "That programme has ended"
         );
+    }
+
+    /// Sports hub ticket 14: `R` on a row whose best channel is a run of
+    /// slots before its title's kick-off schedules the kick-off to 2 h
+    /// after, titled as the slot, keyed by the match; again cancels it, and
+    /// the hub's mark finds it.
+    #[test]
+    fn hub_record_a_run_from_its_kickoff() {
+        use super::*;
+        let (_dir, conn, now) = crate::search::hub_db();
+        // 23:00 US Eastern on the day `now` is, 04:00 UTC the next.
+        let title = "Harbour v Quarry (2023-11-14 23:00:00)";
+        let k = crate::fixture::kickoff(title, now).unwrap();
+        assert_eq!(k, 1_700_020_800);
+        for i in 1..5 {
+            let p = store::NewProgramme {
+                epg_channel_id: "k2",
+                start: k - i * 3600 - 3600,
+                stop: k - i * 3600,
+                title,
+                description: None,
+            };
+            store::insert_programme(&conn, "p", &p).unwrap();
+        }
+        let hub = test_hub(conn);
+        hub.load("p", now).unwrap();
+        let row = (0..)
+            .map_while(|i| hub.row(i))
+            .find(|r| r.title == title)
+            .unwrap();
+        let conn = &hub.conn;
+        let new = match hub_record_command(conn, "p", &row, now) {
+            Ok(recorder::Command::Schedule(new)) => new,
+            other => panic!("expected a schedule, got {other:?}"),
+        };
+        assert_eq!(
+            (new.stream_id, new.start, new.stop, new.title.as_deref()),
+            (2, k, k + 7200, Some(title))
+        );
+        assert_eq!(new.fixture.as_deref(), Some(row.key.as_str()));
+        let id = store::schedule_recording(conn, &new, 0, 0).unwrap();
+        let (p, _) = hub_programme(conn, "p", &row).unwrap();
+        let mark = hub_recording(conn, "p", 2, &row, p.start).unwrap();
+        assert_eq!(mark.map(|r| r.id), Some(id));
+        match hub_record_command(conn, "p", &row, now) {
+            Ok(recorder::Command::Cancel(c)) => assert_eq!(c, id),
+            other => panic!("expected a cancel, got {other:?}"),
+        }
+        // The guide now covers the match with one programme from before the
+        // kick-off: `R` still finds the schedule by its match.
+        let p = store::NewProgramme {
+            epg_channel_id: "k2",
+            start: k - 1800,
+            stop: k + 3 * 3600,
+            title,
+            description: None,
+        };
+        store::insert_programme(conn, "p", &p).unwrap();
+        hub.load("p", now).unwrap();
+        let row = (0..)
+            .map_while(|i| hub.row(i))
+            .find(|r| r.title == title)
+            .unwrap();
+        assert_eq!(hub_programme(conn, "p", &row).unwrap().1, None);
+        match hub_record_command(conn, "p", &row, now) {
+            Ok(recorder::Command::Cancel(c)) => assert_eq!(c, id),
+            other => panic!("expected a cancel, got {other:?}"),
+        }
     }
 
     /// Sports hub ticket 05: catch-up is offered on a match that has
@@ -14339,24 +14467,44 @@ mod tests {
             archive: None,
         };
         let progs = [p(0), p(1800), p(3600), p(5400)];
+        let mark = |start, stop, state, from_kickoff| crate::store::RecordingMark {
+            start,
+            stop,
+            state,
+            from_kickoff,
+        };
         // Starts as scheduled: one recording, one scheduled, one for a
         // programme not in the row.
         let marks = [
-            (1800, RecState::Recording),
-            (5400, RecState::Scheduled),
-            (9000, RecState::Scheduled),
+            mark(1800, 3600, RecState::Recording, false),
+            mark(5400, 7200, RecState::Scheduled, false),
+            mark(9000, 10_800, RecState::Scheduled, false),
         ];
-        let got: Vec<RecMark> = guide_blocks(&progs, 0, 2000, &marks, Some(0))
-            .iter()
-            .map(|b| b.rec)
-            .collect();
+        let rec = |marks: &[crate::store::RecordingMark]| -> Vec<RecMark> {
+            guide_blocks(&progs, 0, 2000, marks, Some(0))
+                .iter()
+                .map(|b| b.rec)
+                .collect()
+        };
         assert_eq!(
-            got,
+            rec(&marks),
             [
                 RecMark::None,
                 RecMark::Recording,
                 RecMark::None,
                 RecMark::Scheduled
+            ]
+        );
+        // A match's kick-off (sports hub ticket 14) marks the programmes it
+        // overlaps, not those it only touches.
+        let kickoff = [mark(2700, 5400, RecState::Scheduled, true)];
+        assert_eq!(
+            rec(&kickoff),
+            [
+                RecMark::None,
+                RecMark::Scheduled,
+                RecMark::Scheduled,
+                RecMark::None
             ]
         );
     }

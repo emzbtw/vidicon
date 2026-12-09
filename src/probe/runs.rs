@@ -133,6 +133,7 @@ pub fn run(providers: &[Provider]) -> Result<(), String> {
         );
         let cats = store::channel_categories(&db, &p.id).map_err(|e| e.to_string())?;
         sports(&hub, &cats);
+        slot_recordings(&hub, &runs);
     }
     Ok(())
 }
@@ -1096,4 +1097,57 @@ fn mask(title: &str) -> String {
         }
     }
     out
+}
+
+/// Ticket 14: hub rows whose best channel is an event channel's run with
+/// a title kick-off, and what recording its last slot, as `R` does,
+/// loses of the match (the kick-off and 2 h after), with the default
+/// padding of 2 min before and 5 after.
+fn slot_recordings(hub: &[store::FixtureRow], runs: &[Run]) {
+    let bucket = |m: i64| match m {
+        ..=0 => "0",
+        1..=15 => "1-15",
+        16..=30 => "16-30",
+        31..=60 => "31-60",
+        61..=119 => "61-119",
+        _ => "120+",
+    };
+    let (mut titled, mut off_start) = (0, 0);
+    let (mut late, mut early, mut lost) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    let mut places = BTreeMap::new();
+    for row in hub {
+        let b = &row.best;
+        let Some(run) = runs.iter().find(|r| {
+            r.guide == b.guide_id && r.fixture == row.key && r.slots.iter().any(|s| s.0 == b.slot)
+        }) else {
+            continue;
+        };
+        let Some(k) = run.kickoff else { continue };
+        let Some(&(start, stop)) = run.slots.iter().find(|s| s.0 == b.slot) else {
+            continue;
+        };
+        titled += 1;
+        if start != k {
+            off_start += 1;
+        }
+        *places.entry(place(k, run)).or_insert(0) += 1;
+        let starts_late = ((start - 120) - k).clamp(0, 7200) / 60;
+        let ends_early = ((k + 7200) - (stop + 300)).clamp(0, 7200) / 60;
+        *late.entry(bucket(starts_late)).or_insert(0) += 1;
+        *early.entry(bucket(ends_early)).or_insert(0) += 1;
+        *lost
+            .entry(bucket((starts_late + ends_early).min(120)))
+            .or_insert(0) += 1;
+    }
+    println!(
+        "slot recordings (ticket 14): {} hub rows, {titled} with the best channel a run with a title kick-off",
+        hub.len()
+    );
+    if titled == 0 {
+        return;
+    }
+    println!("  kick-off not the slot's start: {off_start}; kick-off against the run: {places:?}");
+    println!("  minutes of the match a padded slot recording misses at the start: {late:?}");
+    println!("  at the end: {early:?}");
+    println!("  in all: {lost:?}");
 }

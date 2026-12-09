@@ -480,6 +480,11 @@ const MIGRATIONS: &[&str] = &[
          category_id TEXT NOT NULL,
          name TEXT NOT NULL,
          PRIMARY KEY (provider_id, kind, category_id));",
+    // 39: the match a schedule records from its kick-off (sports hub
+    // ticket 14), its teams key, as `programme.fixture`; NULL for one of a
+    // programme. Such a schedule follows the match's kick-off on its
+    // channel, not a title.
+    "ALTER TABLE recording ADD COLUMN fixture TEXT;",
 ];
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
@@ -2437,6 +2442,7 @@ pub fn programmes(
 /// kick-off (every fixture programme measured was 2 h, ticket 07), or the
 /// programme's own stop when it has none.
 const MATCH_STOP: &str = "iif(p.kickoff_from_title, p.kickoff + 7200, p.stop)";
+const _: () = assert!(MATCH_LENGTH == 7200, "MATCH_STOP's 7200 is MATCH_LENGTH");
 
 /// A hub row after the key `(?4, ?5)`.
 const AFTER: &str = "(p.kickoff, p.fixture) > (?4, ?5)";
@@ -4919,11 +4925,13 @@ const FOLLOW_WITHIN: i64 = 3 * 3600;
 /// Moves each of the provider's unstarted schedules to the times of the
 /// programme on its channel with its title starting nearest its old start,
 /// within [`FOLLOW_WITHIN`]; the padding moves with them. None leaves it.
+/// One of a match's kick-off follows that instead: [`follow_kickoffs`].
 fn follow_schedules(tx: &Connection, provider_id: &str) -> rusqlite::Result<()> {
+    follow_kickoffs(tx, provider_id)?;
     let schedules: Vec<(i64, String, String, i64, i64)> = tx
         .prepare(
             "SELECT id, guide_id, title, start, stop FROM recording
-             WHERE provider_id = ?1 AND state = 'scheduled'
+             WHERE provider_id = ?1 AND state = 'scheduled' AND fixture IS NULL
                AND guide_id IS NOT NULL AND title IS NOT NULL",
         )?
         .query_map([provider_id], |r| {
@@ -4956,6 +4964,39 @@ fn follow_schedules(tx: &Connection, provider_id: &str) -> rusqlite::Result<()> 
              WHERE id = ?1",
             params![id, new_start, new_stop],
         )?;
+    }
+    Ok(())
+}
+
+/// How long a match recorded from its kick-off runs: fixture programmes
+/// are 2 h (SPEC 6.1), as the hub's `MATCH_STOP`.
+pub const MATCH_LENGTH: i64 = 7200;
+
+/// Moves each of the provider's unstarted schedules of a match's kick-off
+/// (sports hub ticket 14) to the title kick-off of the same match on its
+/// channel nearest its old start, within [`FOLLOW_WITHIN`], and
+/// [`MATCH_LENGTH`] after; the padding moves with them. A run's slots and
+/// titles change across feed updates while its kick-off and teams stay
+/// (ticket 01). None leaves it.
+fn follow_kickoffs(tx: &Connection, provider_id: &str) -> rusqlite::Result<()> {
+    let moved = tx.execute(
+        "UPDATE recording AS r SET start = m.kickoff, stop = m.kickoff + ?2,
+             padded_start = r.padded_start + m.kickoff - r.start,
+             padded_stop = r.padded_stop + m.kickoff + ?2 - r.stop
+         FROM (SELECT s.id,
+                   (SELECT p.kickoff FROM programme p INDEXED BY programme_teams
+                    WHERE p.provider_id = s.provider_id AND p.fixture = s.fixture
+                      AND p.kickoff BETWEEN s.start - ?3 AND s.start + ?3
+                      AND p.epg_channel_id = s.guide_id AND p.kickoff_from_title
+                    ORDER BY abs(p.kickoff - s.start) LIMIT 1) AS kickoff
+               FROM recording s
+               WHERE s.provider_id = ?1 AND s.state = 'scheduled'
+                 AND s.fixture IS NOT NULL AND s.guide_id IS NOT NULL) m
+         WHERE r.id = m.id AND m.kickoff IS NOT NULL AND m.kickoff <> r.start",
+        params![provider_id, MATCH_LENGTH, FOLLOW_WITHIN],
+    )?;
+    if moved > 0 {
+        log::info!("{moved} schedules moved with their match's kick-off");
     }
     Ok(())
 }
@@ -5005,6 +5046,9 @@ pub struct NewRecording {
     pub title: Option<String>,
     pub start: i64,
     pub stop: i64,
+    /// The match's teams key when it records from the kick-off, not a
+    /// programme (sports hub ticket 14).
+    pub fixture: Option<String>,
 }
 
 /// A row of `recording`. Times are Unix seconds, UTC.
@@ -5056,8 +5100,8 @@ pub fn schedule_recording(
 ) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO recording (provider_id, stream_id, channel, guide_id, title,
-             start, stop, padded_start, padded_stop, state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'scheduled')",
+             start, stop, padded_start, padded_stop, state, fixture)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'scheduled', ?10)",
         params![
             r.provider_id,
             r.stream_id,
@@ -5068,6 +5112,7 @@ pub fn schedule_recording(
             r.stop,
             r.start - before,
             r.stop + after,
+            r.fixture,
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -5091,6 +5136,29 @@ pub fn scheduled(conn: &Connection) -> rusqlite::Result<Vec<Recording>> {
     .collect()
 }
 
+/// The scheduled or running recording of match `fixture` from its
+/// kick-off at `kickoff` on a channel (sports hub ticket 14), whatever the
+/// guide now has around it.
+pub fn match_recording(
+    conn: &Connection,
+    provider_id: &str,
+    stream_id: i64,
+    fixture: &str,
+    kickoff: i64,
+) -> rusqlite::Result<Option<Recording>> {
+    conn.prepare_cached(&format!(
+        "SELECT {RECORDING_COLUMNS} FROM recording
+         WHERE state IN ('scheduled', 'recording')
+           AND provider_id = ?1 AND stream_id = ?2 AND fixture = ?3 AND start = ?4
+         ORDER BY id LIMIT 1"
+    ))?
+    .query_row(
+        params![provider_id, stream_id, fixture, kickoff],
+        recording_row,
+    )
+    .optional()
+}
+
 /// The scheduled or running recording of a channel's programme starting at
 /// `start`, as the guide grid's `R` toggles it (SPEC 8.2).
 pub fn active_recording(
@@ -5109,21 +5177,36 @@ pub fn active_recording(
     .optional()
 }
 
-/// A provider's scheduled and running recordings, as channel, guide start
-/// and state: the guide grid's marks. Few rows, by `recording_by_state`.
+/// A scheduled or running recording as the guide grid marks it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RecordingMark {
+    pub start: i64,
+    pub stop: i64,
+    pub state: RecState,
+    /// It records a match from its kick-off (sports hub ticket 14): it
+    /// marks the programmes it overlaps, not the one starting at `start`.
+    pub from_kickoff: bool,
+}
+
+/// A provider's scheduled and running recordings by channel: the guide
+/// grid's marks. Few rows, by `recording_by_state`.
 pub fn recording_marks(
     conn: &Connection,
     provider_id: &str,
-) -> rusqlite::Result<Vec<(i64, i64, RecState)>> {
+) -> rusqlite::Result<Vec<(i64, RecordingMark)>> {
     conn.prepare_cached(
-        "SELECT stream_id, start, state FROM recording
+        "SELECT stream_id, start, stop, state, fixture IS NOT NULL FROM recording
          WHERE state IN ('scheduled', 'recording') AND provider_id = ?1",
     )?
     .query_map([provider_id], |r| {
         Ok((
             r.get(0)?,
-            r.get(1)?,
-            RecState::parse(&r.get::<_, String>(2)?),
+            RecordingMark {
+                start: r.get(1)?,
+                stop: r.get(2)?,
+                state: RecState::parse(&r.get::<_, String>(3)?),
+                from_kickoff: r.get(4)?,
+            },
         ))
     })?
     .collect()
@@ -6072,6 +6155,7 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
                  DROP TABLE category_sport;
+                 ALTER TABLE recording DROP COLUMN fixture;
                  PRAGMA user_version = 29;",
             )
             .unwrap();
@@ -6105,6 +6189,7 @@ mod tests {
                      ('p', 'a', 60, 120, 'Evening News'),
                      ('q', 'b', 0, 60, 'Harbour Town @ Juniper');
                  DROP TABLE category_sport;
+                 ALTER TABLE recording DROP COLUMN fixture;
                  PRAGMA user_version = 31;",
             )
             .unwrap();
@@ -6146,6 +6231,7 @@ mod tests {
                      ('p', 'a', 0, 60, 'Northwind Atlético de Coast v Juniper',
                          'juniper v northwind atlético de coast', NULL, 0, 0);
                  DROP TABLE category_sport;
+                 ALTER TABLE recording DROP COLUMN fixture;
                  PRAGMA user_version = 36;",
             )
             .unwrap();
@@ -6173,6 +6259,7 @@ mod tests {
                      ('p', 'a', 60, 120, 'Cup - Northwind v Juniper Hls',
                          'northwind v juniper hls', NULL, 60, 0);
                  DROP TABLE category_sport;
+                 ALTER TABLE recording DROP COLUMN fixture;
                  PRAGMA user_version = 35;",
             )
             .unwrap();
@@ -6204,6 +6291,7 @@ mod tests {
                      ('p', 'a', 120, 180, 'Evening News', NULL, NULL, NULL, NULL);
                  DROP INDEX programme_teams;
                  DROP TABLE category_sport;
+                 ALTER TABLE recording DROP COLUMN fixture;
                  PRAGMA user_version = 34;",
             )
             .unwrap();
@@ -6244,6 +6332,7 @@ mod tests {
              CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
                  WHERE fixture IS NOT NULL;
              DROP TABLE category_sport;
+             ALTER TABLE recording DROP COLUMN fixture;
              PRAGMA user_version = 32;";
         let before_34 = "DROP INDEX programme_teams;
                  DROP INDEX programme_fixture;
@@ -6253,6 +6342,7 @@ mod tests {
                  WHERE fixture IS NOT NULL;
              UPDATE programme SET kickoff = start WHERE fixture IS NOT NULL;
              DROP TABLE category_sport;
+             ALTER TABLE recording DROP COLUMN fixture;
              PRAGMA user_version = 33;";
         for schema in [before_33, before_34] {
             let dir = tempfile::tempdir().unwrap();
@@ -6335,6 +6425,7 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
                  DROP TABLE category_sport;
+                 ALTER TABLE recording DROP COLUMN fixture;
                  PRAGMA user_version = 27;",
             )
             .unwrap();
@@ -7714,6 +7805,7 @@ mod tests {
                 title: Some(title.into()),
                 start,
                 stop: start + h,
+                fixture: None,
             };
             schedule_recording(&conn, &r, 120, 300).unwrap()
         };
@@ -7749,6 +7841,59 @@ mod tests {
         assert_eq!(times(gone), (10 * h, 11 * h, 10 * h - 120, 11 * h + 300));
         assert_eq!(times(started), (12 * h, 13 * h, 12 * h - 120, 13 * h + 300));
         assert_eq!(times(far), (30 * h, 31 * h, 30 * h - 120, 31 * h + 300));
+    }
+
+    /// Sports hub ticket 14: a schedule of a match's kick-off stays on it
+    /// when a guide import moves the run's slots and rewrites its titles,
+    /// moves when the kick-off moves, and stays where it is when the match
+    /// is gone; the title follow leaves it alone.
+    #[test]
+    fn a_kickoff_schedule_follows_its_match() {
+        let (_dir, mut conn) = with_channels(&[1]);
+        let h = 3600;
+        let stamp = "Northwind v Juniper (2026-12-08 19:45:00)";
+        let near = 1_765_200_000;
+        let k = crate::fixture::kickoff(stamp, near).unwrap();
+        let key = crate::fixture::detect(stamp, near).unwrap().key;
+        // A run: hourly slots up to two hours before the kick-off.
+        let run = |from: i64, title: &'static str| {
+            (0..4)
+                .map(|i| ("c1", from + i * h, from + (i + 1) * h, title))
+                .collect::<Vec<_>>()
+        };
+        import_guide(&mut conn, &run(k - 6 * h, stamp));
+        let r = NewRecording {
+            provider_id: "p".into(),
+            stream_id: 1,
+            channel: "Channel 1".into(),
+            guide_id: Some("c1".into()),
+            title: Some(stamp.into()),
+            start: k,
+            stop: k + MATCH_LENGTH,
+            fixture: Some(key),
+        };
+        let id = schedule_recording(&conn, &r, 120, 300).unwrap();
+        let times = |conn: &Connection| {
+            let r = recording(conn, id).unwrap().unwrap();
+            (r.start, r.stop, r.padded_start, r.padded_stop)
+        };
+        let at = |k: i64| (k, k + MATCH_LENGTH, k - 120, k + MATCH_LENGTH + 300);
+
+        // Slots moved half an hour, titles in another shape: it stays.
+        import_guide(
+            &mut conn,
+            &run(k - 5 * h - 1800, "Northwind v Juniper Dec 8 7:45pm"),
+        );
+        assert_eq!(times(&conn), at(k));
+        // The kick-off moved: it moves with it.
+        import_guide(
+            &mut conn,
+            &run(k - 6 * h, "Northwind v Juniper (2026-12-08 20:15:00)"),
+        );
+        assert_eq!(times(&conn), at(k + 1800));
+        // The match gone from the guide: it stays.
+        import_guide(&mut conn, &run(k - 6 * h, "Harbour News"));
+        assert_eq!(times(&conn), at(k + 1800));
     }
 
     /// Migration 17 keeps the live categories, rules and overrides, and

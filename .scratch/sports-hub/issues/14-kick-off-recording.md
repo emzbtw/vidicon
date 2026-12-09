@@ -32,6 +32,11 @@ What stands in the way, in the recorder as it is (SPEC 9.5):
 - The grid's record marks and `active_recording` key on a programme's
   start; a schedule at the kick-off matches no programme there.
 
+## Decision
+
+2026-12-09, from the numbers in SPEC 6.1: build it. The grid marks a
+kick-off schedule on the slots it overlaps. `S` stays as it is.
+
 ## Scope
 
 - **Measure first** (counts only, a `--probe-runs` section, both
@@ -66,13 +71,13 @@ What stands in the way, in the recorder as it is (SPEC 9.5):
 
 ## Acceptance
 
-- [ ] Measured on both providers; numbers in SPEC 6.1; the user's
+- [x] Measured on both providers; numbers in SPEC 6.1; the user's
   decision recorded here.
-- [ ] If built: tests above pass; `cargo test` and `cargo clippy`
+- [x] If built: tests above pass; `cargo test` and `cargo clippy`
   clean.
 - [ ] If built: a scheduled recording of a run's match checked on the
   user's provider.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 ## Out of scope
 
