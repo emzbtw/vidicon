@@ -66,6 +66,9 @@ keeps the channel logo. The ticket stays open to be revisited (for
 example once more categories are marked sport); the bar may be lowered
 then.
 
+Revisited 2026-12-09: the user wants the icons at the measured 60 %;
+build it. About 40 % of rows show the neutral icon.
+
 ## Tests
 
 - The word list: a category, a competition, a channel name and a title
