@@ -112,6 +112,11 @@ matching: a guide programme already belongs to its channel.
 - **Titles are not stable** across feed updates (ticket 01): they hold
   the time, so an update drops and adds thousands. The hub keys
   nothing on a title across refreshes.
+- **Recording a run's match** (ticket 14, after 05): `R` in the hub
+  records the best channel's programme, on a run its last slot, which
+  can end before the match does. 14 measures how often, then perhaps
+  records from the title's kick-off instead, which needs schedules
+  that follow the match rather than a title.
 - **About 40k rows** fall in the window (live and 48 h) on the M3U
   provider, so the list pages like the channel list (ADR 0003) and the
   filter matters.

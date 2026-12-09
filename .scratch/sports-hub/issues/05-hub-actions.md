@@ -1,6 +1,6 @@
 # 05: Other channels, record and catch-up in the hub
 
-Status: open. Blocked by: 04.
+Status: done. Blocked by: 04 (done).
 
 ## Goal
 
@@ -37,8 +37,8 @@ rules for when an archive applies. Ticket 04's screen.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 ## Out of scope
 
