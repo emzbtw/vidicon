@@ -193,13 +193,14 @@ fn action(text: &str, ctrl: bool) -> Option<Action> {
 }
 
 /// Whether `action` leads to what the provider lacks (M3U ticket 04): then
-/// it does nothing. `S` still restarts a movie where there are movies, and
-/// Tab in the grid steps through categories.
-fn lacking(action: Action, caps: config::Capabilities, guide_open: bool) -> bool {
+/// it does nothing. `S` still restarts a movie where there are movies,
+/// but not in the guide grid or the sports hub (`grid_or_hub`), and Tab
+/// there steps through categories.
+fn lacking(action: Action, caps: config::Capabilities, grid_or_hub: bool) -> bool {
     match action {
         Action::Account => !caps.account,
-        Action::StartOver => !caps.archive && (guide_open || !caps.vod),
-        Action::Cycle(_) => !caps.vod && !guide_open,
+        Action::StartOver => !caps.archive && (grid_or_hub || !caps.vod),
+        Action::Cycle(_) => !caps.vod && !grid_or_hub,
         Action::Watched | Action::Download | Action::DownloadSeason => !caps.vod,
         _ => false,
     }
@@ -362,7 +363,7 @@ const KEY_PANEL: [&[(&str, KeyRows)]; 4] = [
 
 /// The keys panel's other views, one line each; the picker only with more
 /// than one provider.
-const KEY_NOTES: [(&str, &str); 7] = [
+const KEY_NOTES: [(&str, &str); 8] = [
     ("Account", "1–3 show or hide a login field · Esc closes"),
     (
         "Search",
@@ -375,6 +376,10 @@ const KEY_NOTES: [(&str, &str); 7] = [
     (
         "Refresh",
         "Esc or × hides its progress · the refresh carries on",
+    ),
+    (
+        "Sports hub",
+        "Enter plays the best channel · o lists the others · R records or cancels · S starts it over · / filters · b back",
     ),
     (
         "Guide sources",
@@ -442,6 +447,7 @@ fn key_panel(caps: config::Capabilities) -> (Vec<KeyColumn>, Vec<KeyNote>) {
                 "Search" | "Manage" if !caps.vod => text
                     .replace(" · Tab all kinds", " · Tab all channels")
                     .replace(" · Tab kind", ""),
+                "Sports hub" if !caps.archive => text.replace(" · S starts it over", ""),
                 _ => text.to_string(),
             };
             KeyNote {
@@ -1282,6 +1288,81 @@ fn recordable(slot: Slot, now: i64) -> Result<Programme, &'static str> {
         Some(_) if slot.to <= now => Err("That programme has ended"),
         Some(p) => Ok(p),
     }
+}
+
+/// What `R` asks the recorder for on a channel's programme: to cancel its
+/// scheduled or running recording, or to schedule one (SPEC 9.5).
+fn record_command(
+    conn: &Connection,
+    provider_id: &str,
+    row: ChannelRow,
+    p: Programme,
+) -> rusqlite::Result<recorder::Command> {
+    Ok(
+        match store::active_recording(conn, provider_id, row.stream_id, p.start)? {
+            Some(r) => recorder::Command::Cancel(r.id),
+            None => recorder::Command::Schedule(store::NewRecording {
+                provider_id: provider_id.to_owned(),
+                stream_id: row.stream_id,
+                channel: row.name,
+                guide_id: row.guide_id,
+                title: Some(p.title),
+                start: p.start,
+                stop: p.stop,
+            }),
+        },
+    )
+}
+
+/// `R` on a sports hub row (ticket 05): its best channel's programme for
+/// the match, as [`record_command`] toggles it, or why not.
+fn hub_record_command(
+    conn: &Connection,
+    provider_id: &str,
+    r: &store::FixtureRow,
+    now: i64,
+) -> Result<recorder::Command, &'static str> {
+    const FAILED: &str = "Can't read the guide for this match";
+    let p = store::programme(conn, provider_id, &r.best.guide_id, r.best.slot)
+        .inspect_err(|e| log::error!("reading programme: {e}"))
+        .map_err(|_| FAILED)?
+        .ok_or("Nothing to record: the guide has no programme here")?;
+    if p.stop <= now {
+        return Err("That programme has ended");
+    }
+    let row = read_channel(conn, r.best.key, now).ok_or(FAILED)?;
+    record_command(conn, provider_id, row, p)
+        .inspect_err(|e| log::error!("reading recordings: {e}"))
+        .map_err(|_| FAILED)
+}
+
+/// What `S` plays from its start on a hub row (ticket 05): the programme
+/// `R` records, the best channel's for the match, once it has started, on
+/// a provider with catch-up (`archive`) and a channel that keeps an
+/// archive; or why not. The detail panel's hint shows where it plays.
+fn hub_start_over_programme(
+    conn: &Connection,
+    provider_id: &str,
+    r: &store::FixtureRow,
+    archive: bool,
+    now: i64,
+) -> Result<Programme, &'static str> {
+    if !archive {
+        return Err("No catch-up on this provider");
+    }
+    let p = store::programme(conn, provider_id, &r.best.guide_id, r.best.slot)
+        .inspect_err(|e| log::error!("reading programme: {e}"))
+        .ok()
+        .flatten()
+        .ok_or("Nothing to start over: the guide has no programme here")?;
+    if p.start > now {
+        return Err("Start over is for a match that has started");
+    }
+    let row = read_channel(conn, r.best.key, now).ok_or("Can't read the channel")?;
+    if row.archive_days == 0 {
+        return Err("No archive on this channel");
+    }
+    Ok(p)
 }
 
 /// The record mark of the programme starting at `start`.
@@ -5093,6 +5174,12 @@ struct Screen {
     hub_selected: usize,
     /// Logo URLs the hub's detail panel is waiting for.
     hub_logos: HashSet<String>,
+    /// The channels the hub's detail panel lists for the selected match,
+    /// best first: the first few, or all while `o` has them open (ticket
+    /// 05), keys moving in them from `hub_channel`.
+    hub_channels: Vec<store::FixtureChannel>,
+    hub_channels_open: bool,
+    hub_channel: usize,
     /// The hub's filter (ticket 06), as the guide grid's.
     hub_query: String,
     hub_searching: bool,
@@ -6013,6 +6100,8 @@ impl Screen {
         }
         self.drop_hub_filter();
         self.hub.close();
+        self.hub_channels_open = false;
+        self.hub_channels.clear();
         self.window().invoke_show_selected();
     }
 
@@ -6060,6 +6149,14 @@ impl Screen {
             };
             self.hub_selected = at.min(n.saturating_sub(1));
             w.set_hub_selected(self.hub_selected as i32);
+            // Another match selected, as the last one ended: its list closes.
+            let same = kept
+                .as_ref()
+                .zip(self.hub.row(self.hub_selected))
+                .is_some_and(|(k, r)| (k.start, &k.key) == (r.start, &r.key));
+            if !same {
+                self.hub_channels_open = false;
+            }
             self.hub_detail();
         }
         log::debug!("sports hub: {n} fixtures in {} µs", t.elapsed().as_micros());
@@ -6146,6 +6243,7 @@ impl Screen {
     }
 
     fn hub_select(&mut self, i: usize) {
+        self.hub_channels_open = false;
         self.hub_selected = i.min(self.hub.row_count().saturating_sub(1));
         let w = self.window();
         w.set_hub_selected(self.hub_selected as i32);
@@ -6160,10 +6258,22 @@ impl Screen {
         let now = import::unix_now();
         let provider_id = self.hub.provider_id.borrow().clone();
         let Some(r) = self.hub.row(self.hub_selected) else {
+            self.hub_channels.clear();
+            self.hub_channels_open = false;
+            self.show_hub_channels();
             self.window().set_hub_detail(HubDetail::default());
             return;
         };
-        let channels = self.hub.channels(&r, HUB_DETAIL_CHANNELS);
+        let limit = match self.hub_channels_open {
+            true => (r.channels.max(1) as usize).max(HUB_DETAIL_CHANNELS),
+            false => HUB_DETAIL_CHANNELS,
+        };
+        let chosen = self.hub_channels.get(self.hub_channel).map(|c| c.key);
+        let channels = self.hub.channels(&r, limit);
+        // The channel chosen stays chosen when a minute's read reorders them.
+        self.hub_channel = chosen
+            .and_then(|k| channels.iter().position(|c| c.key == k))
+            .unwrap_or(0);
         let description =
             store::description(&self.conn, &provider_id, &r.best.guide_id, r.best.slot)
                 .unwrap_or_else(|e| {
@@ -6196,6 +6306,17 @@ impl Screen {
         let (home, sep, away) = hub_match(&r.title, r.competition.as_deref());
         let live = r.start <= now;
         let shown = channels.len() as i64;
+        // The best channel's programme: what `R` records and `S` starts over.
+        let record = read_channel(&self.conn, r.best.key, now).and_then(|c| {
+            store::active_recording(&self.conn, &provider_id, c.stream_id, r.best.slot)
+                .inspect_err(|e| log::error!("reading recordings: {e}"))
+                .ok()
+                .flatten()
+        });
+        let archive = self.caps().archive;
+        let replay = hub_start_over_programme(&self.conn, &provider_id, &r, archive, now).is_ok();
+        self.hub_channels = channels;
+        self.show_hub_channels();
         self.window().set_hub_detail(HubDetail {
             live,
             competition: r.competition.as_deref().unwrap_or_default().into(),
@@ -6228,6 +6349,16 @@ impl Screen {
                 0.0
             },
             description: description.unwrap_or_default().into(),
+            record: record
+                .as_ref()
+                .map(record_detail)
+                .unwrap_or_default()
+                .into(),
+            replay: if replay {
+                START_OVER_HINT.into()
+            } else {
+                Default::default()
+            },
             heading: match r.channels {
                 1 => "ON 1 CHANNEL".into(),
                 n => format!("ON {n} CHANNELS").into(),
@@ -6249,9 +6380,93 @@ impl Screen {
         }
     }
 
+    /// Whether the detail panel's channel list is open, and which is chosen.
+    fn show_hub_channels(&self) {
+        let w = self.window();
+        w.set_hub_channels_open(self.hub_channels_open);
+        w.set_hub_channel(self.hub_channel as i32);
+    }
+
+    /// `o` in the hub (ticket 05): every channel carrying the selected
+    /// match, best first, in the detail panel, keys moving in it; again,
+    /// back to the rows.
+    fn open_hub_channels(&mut self, on: bool) {
+        let Some(r) = self.hub.row(self.hub_selected) else {
+            return;
+        };
+        if on && r.channels < 2 {
+            return self.set_status("No other channels carry this match");
+        }
+        self.hub_channels_open = on;
+        self.hub_channel = 0;
+        self.hub_detail();
+    }
+
+    fn hub_choose_channel(&mut self, i: usize) {
+        self.hub_channel = i.min(self.hub_channels.len().saturating_sub(1));
+        self.show_hub_channels();
+    }
+
+    /// Enter on a channel in the hub's list, or a click on one in the
+    /// detail panel: plays it live, the list staying open so the next can
+    /// be tried.
+    fn hub_play_channel(&mut self, i: usize) {
+        if let Some(key) = self.hub_channels.get(i).map(|c| c.key) {
+            self.hub_choose_channel(i);
+            self.play_key(key);
+        }
+    }
+
+    /// A key while the hub's channel list is open: `true` if it was the
+    /// list's. Others close it, except those that leave the rows as they
+    /// are, and then go to the hub.
+    fn hub_channels_key(&mut self, action: &Action) -> bool {
+        let at = |d: isize| self.hub_channel.saturating_add_signed(d);
+        match *action {
+            Action::Move(d) => self.hub_choose_channel(at(d)),
+            Action::Top => self.hub_choose_channel(0),
+            Action::Bottom => self.hub_choose_channel(usize::MAX),
+            Action::Play => self.hub_play_channel(self.hub_channel),
+            Action::ClearFilter | Action::Alternates => self.open_hub_channels(false),
+            Action::Control(_)
+            | Action::Record
+            | Action::StartOver
+            | Action::LastChannel
+            | Action::Refresh
+            | Action::Account
+            | Action::Keys
+            | Action::Recordings
+            | Action::Settings
+            | Action::Quit => return false,
+            #[cfg(feature = "devtools")]
+            Action::Snapshot => return false,
+            _ => {
+                self.open_hub_channels(false);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `S` in the hub (ticket 05): a match that has started, from its
+    /// programme's start on the best channel, as catch-up; otherwise the
+    /// status bar says why not. Nothing on a provider without catch-up.
+    fn hub_start_over(&mut self) {
+        let Some(r) = self.hub.row(self.hub_selected) else {
+            return;
+        };
+        let provider_id = self.hub.provider_id.borrow().clone();
+        let archive = self.caps().archive;
+        match hub_start_over_programme(&self.conn, &provider_id, &r, archive, import::unix_now()) {
+            Ok(p) => self.play_from(r.best.key, Some(p)),
+            Err(why) => self.set_status(why),
+        }
+    }
+
     /// A key in the sports hub (SPEC 8.3): moves, Enter, `b` back, `/` and
-    /// Esc for its filter, and the keys that work anywhere; the Player's
-    /// as in the list. Others do nothing there.
+    /// Esc for its filter, `o`, `R` and `S` on the selected match (ticket
+    /// 05), and the keys that work anywhere; the Player's as in the list.
+    /// Others do nothing there.
     fn hub_key(&mut self, action: Action) -> bool {
         let page = self.window().get_page_rows().max(1) as isize;
         let at = |d: isize| self.hub_selected.saturating_add_signed(d);
@@ -6267,10 +6482,11 @@ impl Screen {
             Action::ClearFilter if self.hub_searching || !self.hub_query.is_empty() => {
                 self.edit_hub_search(SearchKey::Clear)
             }
+            Action::Alternates => self.open_hub_channels(true),
             Action::Control(Control::Live) => self.go_live(),
             Action::Control(c) => self.control(c),
-            Action::Record => self.record(),
-            Action::StartOver => self.start_over_playing(),
+            Action::Record => self.hub_record(),
+            Action::StartOver => self.hub_start_over(),
             Action::LastChannel => self.last_channel(),
             Action::Refresh => {
                 let _ = self.sources[self.active].refresh_tx.send(Request::Refresh);
@@ -8486,25 +8702,27 @@ impl Screen {
         let Some(row) = key.and_then(|key| read_channel(&self.conn, key, now)) else {
             return;
         };
-        let provider_id = self.provider().id.clone();
-        let command =
-            match store::active_recording(&self.conn, &provider_id, row.stream_id, p.start) {
-                Ok(Some(r)) => recorder::Command::Cancel(r.id),
-                Ok(None) => recorder::Command::Schedule(store::NewRecording {
-                    provider_id,
-                    stream_id: row.stream_id,
-                    channel: row.name,
-                    guide_id: row.guide_id,
-                    title: Some(p.title),
-                    start: p.start,
-                    stop: p.stop,
-                }),
-                Err(e) => {
-                    log::error!("reading recordings: {e}");
-                    return;
-                }
-            };
-        let _ = self.recorder_tx.send(command);
+        match record_command(&self.conn, &self.provider().id, row, p) {
+            Ok(command) => {
+                let _ = self.recorder_tx.send(command);
+            }
+            Err(e) => log::error!("reading recordings: {e}"),
+        }
+    }
+
+    /// `R` in the sports hub: schedules the selected match's programme on
+    /// its best channel, or cancels it, as the grid does (ticket 05).
+    fn hub_record(&mut self) {
+        let Some(r) = self.hub.row(self.hub_selected) else {
+            return;
+        };
+        let provider_id = self.hub.provider_id.borrow().clone();
+        match hub_record_command(&self.conn, &provider_id, &r, import::unix_now()) {
+            Ok(command) => {
+                let _ = self.recorder_tx.send(command);
+            }
+            Err(why) => self.set_status(why),
+        }
     }
 
     /// mpv started, stopped, or reported a control's state.
@@ -8635,6 +8853,9 @@ impl Screen {
         if self.guide_open {
             self.guide.refresh();
             self.show_guide_detail();
+        }
+        if self.hub_open {
+            self.hub_detail();
         }
         self.load_recordings();
         match event {
@@ -12031,10 +12252,13 @@ impl Screen {
                 None => return false,
             }
         };
-        if lacking(action, self.caps(), self.guide_open) {
+        if lacking(action, self.caps(), self.guide_open || self.hub_open) {
             return true;
         }
         if self.hub_open {
+            if self.hub_channels_open && self.hub_channels_key(&action) {
+                return true;
+            }
             return self.hub_key(action);
         }
         if self.series.focused && self.episodes_key(&action) {
@@ -12694,6 +12918,9 @@ pub fn run(
             hub,
             hub_selected: 0,
             hub_logos: HashSet::new(),
+            hub_channels: Vec::new(),
+            hub_channels_open: false,
+            hub_channel: 0,
             hub_query: String::new(),
             hub_searching: false,
             guide_selected: 0,
@@ -13249,6 +13476,11 @@ pub fn run(
     }
     {
         let screen = screen.clone();
+        window
+            .on_hub_play_channel(move |i| screen.borrow_mut().hub_play_channel(i.max(0) as usize));
+    }
+    {
+        let screen = screen.clone();
         window.on_select_category(move |i| {
             let mut s = screen.borrow_mut();
             if let Err(e) = s.set_category(i as usize) {
@@ -13346,26 +13578,7 @@ mod tests {
     fn hub_filter_keeps_and_clears() {
         use super::*;
         let (_dir, conn, now) = crate::search::hub_db();
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let hub = Hub {
-            conn: Rc::new(conn),
-            provider_id: RefCell::default(),
-            window: Cell::new((0, 0)),
-            count: Cell::new(0),
-            pages: RefCell::default(),
-            notify: ModelNotify::default(),
-            logos: Rc::new(Logos {
-                window: slint::Weak::default(),
-                tx,
-                images: RefCell::default(),
-                failed: RefCell::default(),
-                clock: Cell::new(0),
-            }),
-            waiting: RefCell::default(),
-            texts: RefCell::default(),
-            shown: RefCell::default(),
-            found: RefCell::default(),
-        };
+        let hub = test_hub(conn);
         hub.load("p", now).unwrap();
         assert_eq!(hub.row_count(), 2);
         let mut search = search::Search::new();
@@ -13392,6 +13605,143 @@ mod tests {
         assert_eq!(hub.row_count(), 2);
         assert_eq!(hub.position(row.start, &row.key), 0);
         assert_eq!(hub.row(1).unwrap().key, "quarry v ridge");
+    }
+
+    /// Sports hub ticket 05: `o` lists every shown channel airing the
+    /// match, best first, a favourite leading; a hidden channel is left
+    /// out; Enter plays the channel chosen in the list.
+    #[test]
+    fn hub_other_channels() {
+        use super::*;
+        let (_dir, mut conn, now) = crate::search::hub_db();
+        store::toggle_favourite(&conn, "p", Kind::Live, 2).unwrap();
+        let listed = |conn: Connection| {
+            let hub = test_hub(conn);
+            hub.load("p", now).unwrap();
+            let row = hub.row(0).unwrap();
+            let all = hub.channels(&row, row.channels as usize);
+            let keys: Vec<i64> = all.iter().map(|c| c.key).collect();
+            let names: Vec<String> = all.into_iter().map(|c| c.name).collect();
+            (
+                names,
+                keys,
+                row.best.key,
+                Rc::try_unwrap(hub.conn).ok().unwrap(),
+            )
+        };
+        let (names, keys, best, back) = listed(conn);
+        assert_eq!(names, ["Driftwood TV", "Kestrel Sport"]);
+        assert_eq!(keys[0], best);
+        // Enter on the second plays it: the key the list holds there.
+        let kestrel: i64 = back
+            .query_row("SELECT rowid FROM channel WHERE stream_id = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(keys[1], kestrel);
+
+        conn = back;
+        store::toggle_channel_rule(&mut conn, "p", "driftwood").unwrap();
+        let (names, ..) = listed(conn);
+        assert_eq!(names, ["Kestrel Sport"]);
+    }
+
+    /// Sports hub ticket 05: `R` on a row schedules its programme on the
+    /// best channel; again, with it scheduled, cancels it. An ended one
+    /// says so.
+    #[test]
+    fn hub_record_schedules_then_cancels() {
+        use super::*;
+        let (_dir, conn, now) = crate::search::hub_db();
+        let hub = test_hub(conn);
+        hub.load("p", now).unwrap();
+        let row = hub.row(0).unwrap();
+        let conn = &hub.conn;
+        let new = match hub_record_command(conn, "p", &row, now) {
+            Ok(recorder::Command::Schedule(new)) => new,
+            other => panic!("expected a schedule, got {other:?}"),
+        };
+        assert_eq!(
+            (
+                new.stream_id,
+                new.channel.as_str(),
+                new.start - now,
+                new.stop - now
+            ),
+            (1, "Kestrel Sport", 3600, 3 * 3600)
+        );
+        assert_eq!(
+            new.title.as_deref(),
+            Some("Coastal League: Northwind v Juniper")
+        );
+        let id = store::schedule_recording(conn, &new, 0, 0).unwrap();
+        match hub_record_command(conn, "p", &row, now) {
+            Ok(recorder::Command::Cancel(c)) => assert_eq!(c, id),
+            other => panic!("expected a cancel, got {other:?}"),
+        }
+        assert_eq!(
+            hub_record_command(conn, "p", &row, now + 3 * 3600).unwrap_err(),
+            "That programme has ended"
+        );
+    }
+
+    /// Sports hub ticket 05: catch-up is offered on a match that has
+    /// started, where the provider has catch-up and the best channel keeps
+    /// an archive; hidden otherwise, M3U included.
+    #[test]
+    fn hub_start_over_by_provider_and_channel() {
+        use super::*;
+        let (_dir, conn, now) = crate::search::hub_db();
+        let hub = test_hub(conn);
+        hub.load("p", now).unwrap();
+        let row = hub.row(0).unwrap();
+        let conn = &hub.conn;
+        let xtream = config::Source::Xtream.caps().archive;
+        let played = now + 3600 + 60;
+        let start_over = |archive, at| hub_start_over_programme(conn, "p", &row, archive, at);
+        assert_eq!(
+            start_over(xtream, now).unwrap_err(),
+            "Start over is for a match that has started"
+        );
+        assert_eq!(
+            start_over(xtream, played).unwrap_err(),
+            "No archive on this channel"
+        );
+        conn.execute(
+            "UPDATE channel SET archive_days = 3 WHERE stream_id = 1",
+            [],
+        )
+        .unwrap();
+        let p = start_over(xtream, played).unwrap();
+        assert_eq!((p.start - now, p.stop - now), (3600, 3 * 3600));
+        // M3U: no catch-up, the hint hidden and `S` doing nothing.
+        assert!(start_over(config::Source::M3u.caps().archive, played).is_err());
+        assert!(lacking(StartOver, config::Source::M3u.caps(), true));
+    }
+
+    /// A hub over `conn`, for its model's tests.
+    fn test_hub(conn: rusqlite::Connection) -> super::Hub {
+        use super::*;
+        let (tx, _rx) = mpsc::unbounded_channel();
+        Hub {
+            conn: Rc::new(conn),
+            provider_id: RefCell::default(),
+            window: Cell::new((0, 0)),
+            count: Cell::new(0),
+            pages: RefCell::default(),
+            notify: ModelNotify::default(),
+            logos: Rc::new(Logos {
+                window: slint::Weak::default(),
+                tx,
+                images: RefCell::default(),
+                failed: RefCell::default(),
+                clock: Cell::new(0),
+            }),
+            waiting: RefCell::default(),
+            texts: RefCell::default(),
+            shown: RefCell::default(),
+            found: RefCell::default(),
+        }
     }
 
     /// A sports hub row (sports hub ticket 04): `LIVE` and how far in,
@@ -15647,6 +15997,8 @@ mod tests {
         };
         let panel = key_panel(caps);
         assert!(!has(&panel, "S"));
+        assert!(panel.1.iter().all(|n| !n.text.contains("S starts")));
+        assert!(full.1.iter().any(|n| n.text.contains("S starts")));
         assert!(rows(&panel).contains(&("Enter".into(), "Play live".into())));
         assert!(lacking(Action::StartOver, caps, true));
         // In the list it still restarts a movie.

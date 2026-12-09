@@ -2907,6 +2907,29 @@ pub fn description(
     .map(Option::flatten)
 }
 
+/// A channel's programme starting at `start`, if the guide has it: a hub
+/// row's airing, to record (sports hub ticket 05).
+pub fn programme(
+    conn: &Connection,
+    provider_id: &str,
+    epg_channel_id: &str,
+    start: i64,
+) -> rusqlite::Result<Option<Programme>> {
+    conn.prepare_cached(
+        "SELECT start, stop, title FROM programme
+         WHERE provider_id = ?1 AND epg_channel_id = ?2 AND start = ?3",
+    )?
+    .query_row(params![provider_id, epg_channel_id, start], |r| {
+        Ok(Programme {
+            start: r.get(0)?,
+            stop: r.get(1)?,
+            title: r.get(2)?,
+            archive: None,
+        })
+    })
+    .optional()
+}
+
 /// Adds the channel, movie or series to the end of the favourites, or
 /// removes it. Returns whether it is now a favourite. An unavailable
 /// favourite can be removed. A series' `stream_id` is its `series_id`.

@@ -103,9 +103,12 @@ export struct HubChannel { name: string, time: string, initials: string, tile: c
 // The hub's detail panel: the selected match's teams and `v` or `@`
 // (all in `home` when the title has neither), times, how far in or how
 // long until, description, and the channels airing it, best first.
+// `record` is the best channel's recording of it, as the grid's;
+// `replay` the `S` hint where it starts over (ticket 05).
 export struct HubDetail {
     live: bool, competition: string, home: string, sep: string, away: string,
     times: string, status: string, progress: float, description: string,
+    record: string, replay: string,
     heading: string, channels: [HubChannel], more: string,
 }
 // A guide grid row: the channel, then its programmes in the span shown.
@@ -240,6 +243,47 @@ component LogoTile inherits Rectangle {
         font-size: poster ? size * 0.26 : size * 0.36;
         font-weight: 700;
         color: Palette.initials;
+    }
+}
+
+// A channel airing the hub's selected match: its logo, name and the
+// airing's time when not the row's. The `best` one is brighter, with
+// `Enter plays` beside it while the list is closed.
+component HubChannelRow inherits HorizontalLayout {
+    in property <HubChannel> channel;
+    in property <bool> best;
+    in property <bool> hint;
+    spacing: 12px;
+    padding-left: 4px;
+    padding-right: 4px;
+    VerticalLayout {
+        alignment: center;
+        LogoTile {
+            size: 28px;
+            initials: channel.initials;
+            tile: channel.tile;
+            logo: channel.logo;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: channel.name;
+        font-size: 13px;
+        color: best ? Palette.text : Palette.dim;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if channel.time != "" : Text {
+        text: channel.time;
+        font-size: 12px;
+        color: Palette.dim;
+        vertical-alignment: center;
+    }
+    if hint : Text {
+        text: "Enter plays";
+        font-size: 11px;
+        color: Palette.accent;
+        vertical-alignment: center;
     }
 }
 
@@ -829,6 +873,9 @@ export component AppWindow inherits Window {
     // (sports hub ticket 10).
     in property <bool> hub-every-category: true;
     in property <HubDetail> hub-detail;
+    // `o` (ticket 05): every channel airing the match, keys on `hub-channel`.
+    in property <bool> hub-channels-open;
+    in property <int> hub-channel;
     // Rows that fit in the list, for page and half-page moves.
     out property <int> page-rows: managing
         ? max(1, floor(manage-list.visible-height / manage-row-height))
@@ -912,10 +959,12 @@ export component AppWindow inherits Window {
     // A hub row clicked or double-clicked.
     callback hub-select(int);
     callback hub-play(int);
+    callback hub-play-channel(int);
 
     property <length> row-height: searching ? 64px : 52px;
     property <length> episode-row-height: 46px;
     property <length> alternate-row-height: 30px;
+    property <length> hub-channel-height: 38px;
     property <length> guide-row-height: 52px;
     property <length> hub-row-height: 50px;
     // The grid's fixed channel column; the timeline takes the rest of a
@@ -3159,7 +3208,8 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding: 24px;
                     spacing: 6px;
-                    alignment: start;
+                    // Open, the channel list takes the height left.
+                    alignment: hub-channels-open ? stretch : start;
                     HorizontalLayout {
                         spacing: 10px;
                         alignment: start;
@@ -3212,10 +3262,30 @@ export component AppWindow inherits Window {
                         font-size: 13px;
                         color: Palette.text;
                     }
-                    Text {
-                        text: hub-detail.status;
-                        font-size: 13px;
-                        color: hub-detail.live ? Palette.accent : Palette.dim;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: hub-detail.status;
+                            font-size: 13px;
+                            color: hub-detail.live ? Palette.accent : Palette.dim;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: hub-detail.replay;
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Palette.accent;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    if hub-detail.record != "" : Text {
+                        text: hub-detail.record;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Palette.danger;
+                        overflow: elide;
                     }
                     if hub-detail.live : Progress {
                         value: hub-detail.progress;
@@ -3242,43 +3312,64 @@ export component AppWindow inherits Window {
                         background: Palette.line;
                     }
                     Rectangle { height: 8px; }
-                    Text {
-                        text: hub-detail.heading;
-                        font-size: 11px;
-                        font-weight: 700;
-                        color: Palette.dim;
+                    HorizontalLayout {
+                        Text {
+                            text: hub-detail.heading;
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: Palette.dim;
+                            horizontal-stretch: 1;
+                        }
+                        if hub-channels-open : Text {
+                            text: "Enter plays · Esc back";
+                            font-size: 11px;
+                            color: Palette.dim;
+                        }
                     }
-                    for c[k] in hub-detail.channels : HorizontalLayout {
-                        height: 38px;
-                        spacing: 12px;
-                        VerticalLayout {
-                            alignment: center;
-                            LogoTile {
-                                size: 28px;
-                                initials: c.initials;
-                                tile: c.tile;
-                                logo: c.logo;
+                    if !hub-channels-open : VerticalLayout {
+                        for c[k] in hub-detail.channels : Rectangle {
+                            height: hub-channel-height;
+                            border-radius: 6px;
+                            background: hub-channel-area.has-hover ? Palette.surface-2 : transparent;
+                            hub-channel-area := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { hub-play-channel(k); }
+                            }
+                            HubChannelRow {
+                                channel: c;
+                                best: k == 0;
+                                hint: k == 0;
                             }
                         }
-                        Text {
-                            horizontal-stretch: 1;
-                            text: c.name;
-                            font-size: 13px;
-                            color: k == 0 ? Palette.text : Palette.dim;
-                            vertical-alignment: center;
-                            overflow: elide;
+                    }
+                    if hub-channels-open : ListView {
+                        min-height: 0;
+                        vertical-stretch: 1;
+                        mouse-drag-pan-enabled: true;
+                        // The chosen channel is kept in view.
+                        property <int> sel: hub-channel;
+                        changed sel => {
+                            if (self.sel * hub-channel-height < -self.content-y) {
+                                self.content-y = -self.sel * hub-channel-height;
+                            } else if ((self.sel + 1) * hub-channel-height > -self.content-y + self.visible-height) {
+                                self.content-y = -((self.sel + 1) * hub-channel-height - self.visible-height);
+                            }
                         }
-                        if c.time != "" : Text {
-                            text: c.time;
-                            font-size: 12px;
-                            color: Palette.dim;
-                            vertical-alignment: center;
-                        }
-                        if k == 0 : Text {
-                            text: "Enter plays";
-                            font-size: 11px;
-                            color: Palette.accent;
-                            vertical-alignment: center;
+                        for c[k] in hub-detail.channels : Rectangle {
+                            height: hub-channel-height;
+                            border-radius: 6px;
+                            border-width: k == hub-channel ? 1px : 0px;
+                            border-color: Palette.accent;
+                            background: k == hub-channel ? Palette.accent-dim
+                                : hub-open-area.has-hover ? Palette.surface-2 : transparent;
+                            hub-open-area := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { hub-play-channel(k); }
+                            }
+                            HubChannelRow {
+                                channel: c;
+                                best: k == hub-channel;
+                            }
                         }
                     }
                     if hub-detail.more != "" : Text {

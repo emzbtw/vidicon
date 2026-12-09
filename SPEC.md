@@ -1978,6 +1978,20 @@ branch).
   the top. Enter plays the best channel live. `j`/`k`, arrows, page keys
   and `g`/`G` move; `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the
   Player keys work as in the list; other keys do nothing there.
+  On the selected match (sports hub ticket 05): `o` opens every channel
+  airing it in the panel, in place of the first eight, best first, under
+  `Enter plays · Esc back`; `j`/`k` and `g`/`G` move in them, Enter plays
+  the one chosen live and the list stays open so the next can be tried,
+  and Esc or `o` closes it; any other key closes it first, then acts. On a match
+  one channel airs, the status bar says no other channels carry it.
+  `R` records the best channel's programme for the match (of a run, its
+  last slot), or cancels it, with the grid's rules (9.5); the panel shows
+  `○ Scheduled to record 22:58 – 00:05` or `● Recording` under the
+  status line. `S` plays the programme `R` records from its start, as
+  catch-up (catch-up ticket 04), once it has started; before then, or on
+  a channel without an archive, the status bar says why. `START OVER` in accent
+  beside the status line shows where it does; on a provider without
+  catch-up (M3U) `S` does nothing and the hint never shows.
   `/` filters the rows (sports hub ticket 06, 8.5) on the provider's
   title (so the teams, and words the row's name leaves out), the
   competition and the names of all the channels airing it, not only the
@@ -2333,15 +2347,15 @@ configurable later.
 | `m` | Mute / unmute |
 | `F` | Fullscreen on / off |
 | `L` | Go live: reload the channel playing at the live edge, when behind live (ticket 14); while catch-up plays, the same channel live, and in the guide grid a selection on that channel goes back to now, as `n` does. Either way the status bar says `LIVE` |
-| `S` | Start over: the programme airing now on the channel playing, from its start in the archive, as catch-up (catch-up ticket 04); a movie or episode playing, from its start (VOD ticket 07). Nothing while mpv is closed; without an archive or a programme airing in the guide, the status bar says why. On a selected movie or episode, play it from the start; on a series in Continue watching, its next episode from the start (elsewhere the status bar says to choose an episode). In the guide grid: the selected programme, airing now (8.2) |
-| `R` | Record what is playing, or stop recording it (9.4). Nothing while mpv is closed; while catch-up plays, the status bar says recording it is not supported yet. In the guide grid: record the selected programme, or cancel it (8.2, 9.5) |
+| `S` | Start over: the programme airing now on the channel playing, from its start in the archive, as catch-up (catch-up ticket 04); a movie or episode playing, from its start (VOD ticket 07). Nothing while mpv is closed; without an archive or a programme airing in the guide, the status bar says why. On a selected movie or episode, play it from the start; on a series in Continue watching, its next episode from the start (elsewhere the status bar says to choose an episode). In the guide grid: the selected programme, airing now (8.2). In the sports hub: the selected match, once started, on its best channel (8.2) |
+| `R` | Record what is playing, or stop recording it (9.4). Nothing while mpv is closed; while catch-up plays, the status bar says recording it is not supported yet. In the guide grid: record the selected programme, or cancel it (8.2, 9.5); in the sports hub, the selected match's programme on its best channel |
 | `-` | Last channel: play the one before the current (with the Player closed, the one played last; after a clear there is none, and the status bar says so). Channels only: movies and series in Recently played are passed over |
-| `o` | The selected channel's alternates, opened in the detail panel (8.2, stream recovery ticket 03); without any, the status bar says so, and on a movie or series that it is for channels. In the guide grid it does nothing |
+| `o` | The selected channel's alternates, opened in the detail panel (8.2, stream recovery ticket 03); without any, the status bar says so, and on a movie or series that it is for channels. In the guide grid it does nothing; in the sports hub, every channel airing the selected match (8.2) |
 | `a` | Order: provider or A–Z (8.2) |
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
-| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |
@@ -2426,7 +2440,10 @@ the category name in the header switch category, as `[` and `]` do.
 
 In the sports hub (sports hub ticket 04): a click selects a fixture and
 shows it in the panel, a double click plays its best channel, and the
-wheel and a drag scroll the list.
+wheel and a drag scroll the list. A click on a channel in the panel
+plays it, the list `o` opens included, which the wheel and a drag
+scroll (ticket 05). Recording and catch-up have keys only, as in the
+guide grid.
 
 ### 8.5 Search
 
