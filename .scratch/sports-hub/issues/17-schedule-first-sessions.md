@@ -1,6 +1,6 @@
 # 17: Sessions in the schedule-first hub (F1, darts, snooker)
 
-Status: open. Blocked by: 16.
+Status: open. Blocked by: 16 (done).
 
 ## Goal
 

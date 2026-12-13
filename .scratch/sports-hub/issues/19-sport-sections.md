@@ -1,6 +1,6 @@
 # 19: Sport sections and competition badges in the schedule-first hub
 
-Status: open. Blocked by: 16.
+Status: open. Blocked by: 16 (done).
 
 ## Goal
 

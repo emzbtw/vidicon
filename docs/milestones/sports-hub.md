@@ -151,8 +151,8 @@ is higher; the guide-first hub stays one key away.
   reruns, old matches and other sides. One side named exactly at a
   listed start is the match (5 and 31 rows otherwise lost to a
   spelling). SPEC 6.1.
-- **Ticket 16 (built 2026-12-13, awaiting the user's match-day
-  check):** sources as modules (ESPN, 32 competitions in a built-in
+- **Ticket 16 (done 2026-12-13, checked by the user on both
+  providers on a match day):** sources as modules (ESPN, 32 competitions in a built-in
   catalogue), followed competitions picked in Settings › Sports
   (`follow` in `config.toml`), fetched on the refresh timer at 2 s a
   request, matched after each guide import and fetch. With one

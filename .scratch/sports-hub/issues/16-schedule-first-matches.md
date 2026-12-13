@@ -1,6 +1,6 @@
 # 16: Schedule-first hub for followed matches
 
-Status: open. Blocked by: 15.
+Status: done. Blocked by: 15 (done).
 
 ## Goal
 
@@ -69,7 +69,8 @@ team keys (ticket 09) and sport icons (ticket 13).
 ## Acceptance
 
 - [x] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked by the user on both providers for a match day.
+- [x] Checked by the user on both providers for a match day
+  (2026-12-13).
 - [x] `security-audit` (guidance mode) of the fetch (untrusted input,
   network); findings fixed. 2026-12-13: the host is fixed per source
   (`https://site.api.espn.com`); the competition id from `config.toml`

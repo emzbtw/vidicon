@@ -1,6 +1,6 @@
 # 18: Pick followed competitions from the hub
 
-Status: open. Blocked by: 16.
+Status: open. Blocked by: 16 (done).
 
 ## Goal
 
