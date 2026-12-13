@@ -886,7 +886,7 @@ fn place(t: i64, r: &Run) -> &'static str {
 
 /// Letters as `a`, digits as `9`, repeats collapsed: a title's shape
 /// without its words.
-fn mask(title: &str) -> String {
+pub(super) fn mask(title: &str) -> String {
     let mut out = String::new();
     for c in title.chars() {
         let m = if c.is_alphabetic() {

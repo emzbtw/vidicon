@@ -10,7 +10,9 @@
 //! `--probe-m3u` what a playlist holds (M3U ticket 01), and
 //! `--probe-fixtures` how fixtures look in a guide (sports hub ticket 01),
 //! `--probe-runs` how event channels repeat them (ticket 07), and
-//! `--probe-fixtures-list` how many of them an outside list has (ticket 11).
+//! `--probe-fixtures-list` how many of them an outside list has (ticket 11),
+//! and `--probe-followed` how followed competitions' schedules match the
+//! guide (ticket 15).
 //! Never URLs, hosts, credentials or titles, so the output can be pasted
 //! anywhere. Every request to the provider's API goes through the client's
 //! gate (SPEC 6.2).
@@ -33,6 +35,7 @@ mod blackout;
 mod epg;
 mod fixtures;
 mod fixtures_list;
+mod followed;
 mod m3u;
 mod pause;
 mod runs;
@@ -42,6 +45,7 @@ pub use blackout::run as blackout;
 pub use epg::run as epg;
 pub use fixtures::run as fixtures;
 pub use fixtures_list::run as fixtures_list;
+pub use followed::run as followed;
 pub use m3u::run as m3u;
 pub use pause::run as pause;
 pub use runs::run as runs;

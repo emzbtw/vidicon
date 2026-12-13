@@ -24,8 +24,9 @@ team keys (ticket 09) and sport icons (ticket 13).
 - **Sources as modules behind one interface:** given a competition and
   a date range, return events (id, start in UTC, the competition, two
   sides with their names, or a session name for ticket 17). One module
-  per source from ticket 15. A new source is a new module; nothing else
-  changes.
+  per source from ticket 15: ESPN here (football, NFL, NBA; one
+  scoreboard request per league and day). A new source is a new module;
+  nothing else changes.
 - **Followed competitions** (Settings, SPEC 4.2, `config.toml`): a list
   of entries naming a source and its competition. None by default: the
   hub is as today until the user follows one. Adding a competition from
@@ -36,9 +37,10 @@ team keys (ticket 09) and sport icons (ticket 13).
   Stored in a table of listed events (migration), each side's names
   folded as the team keys are; past 10 days dropped on each fetch.
 - **Match** after each guide import and each fetch, the hub's window
-  only: an airing whose teams match a listed event and that starts from
-  2 h before to 3 h after its start is that match and takes its start;
-  later is a rerun. Thresholds from ticket 15's numbers.
+  only: an airing whose teams match a listed event, or with one side
+  named exactly (ticket 15: 5 and 31 live rows lost to a spelling
+  otherwise), and that starts from 2 h before to 3 h after its start
+  is that match and takes its start; later is a rerun.
 - **The hub's rows** with competitions followed: one per listed event in
   the window that has an airing, in kick-off order; its airings in the
   panel. Rows from competitions not followed, and guide rows matching
@@ -56,6 +58,8 @@ team keys (ticket 09) and sport icons (ticket 13).
 
 - A listed match with a live airing and a rerun 6 h later: one row, the
   rerun not an airing of it.
+- One side spelled otherwise, the other exact, at the listed start: the
+  match; the same at another time: no row.
 - A guide `A v B` in a followed competition that is not listed: no row.
 - No competitions followed: the hub's rows are unchanged.
 - A source that fails: the header says so; stored events still show.

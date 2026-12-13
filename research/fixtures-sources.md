@@ -254,3 +254,118 @@ is on the milestone's "Later" list.
 
 Not measured: TheSportsDB Premium and API-Sports' free plan (both need
 an account).
+
+## Followed competitions (ticket 15, 2026-12-13)
+
+The user's check before ticket 08: too many hub rows look like reruns
+or highlights, and the guide cannot tell them (ticket 09). Decided with
+the user: the hub turns schedule-first for the competitions the user
+follows, where coverage is higher than over every sport. Followed
+(2026-12-13): the big five leagues and the Süper Lig, the UEFA club
+cups, those countries' cups, internationals, NFL, NBA, F1, every PDC
+darts event, every World Snooker Tour ranking event. More later.
+
+### Darts and snooker sources
+
+Read 2026-12-13.
+
+- **ESPN** lists 17 sports; darts and snooker are not among them.
+- **snooker.org** (`api.snooker.org`): every match of every event with
+  its scheduled time, sessions folded into matches. "Free for
+  non-commercial use as long as you mention the original source", but
+  every request needs "an approved value in the header
+  (X-Requested-By)", asked for by email; without one it answers 401.
+- **TheSportsDB** (PDC Darts `4554`, World Snooker `4555`): one event per
+  tournament day. On the free key `123`, one upcoming event and 15 per
+  season. A snooker day has a start time (`10:00`); a darts day sits at
+  `00:00` with its time only in the description (`(1900 GMT)`). Premium
+  $9 a month (ticket 11's terms).
+- **Others:** sporting-events.org lists 1 darts fixture (CC BY 4.0);
+  the PDC's eCalendar goes through ECAL, a sign-up; odds APIs
+  (OddsPapi, odds-api.io) need a key and are made for betting;
+  Sportradar, Statscore and Statorium are commercial.
+- **Broadcasters' pages** (asked by the user, two UK broadcasters that
+  air darts and snooker): schedules as HTML, no API. One's `robots.txt`
+  forbids "agentic AI or grounding" using its content and business use
+  without permission; the other's terms were not found. A scraper breaks with each redesign (IPTVnator #804), and
+  a broadcaster's name may not be in the repo (AGENTS.md). Left as the
+  next step if the guide's words fail, for darts and snooker and then
+  any other sport.
+
+Decided with the user: no source for darts and snooker; the guide's
+words and slot times alone.
+
+### Coverage
+
+Measured with `vidicon --probe-followed <file>` (devtools, counts only;
+numbers in SPEC 6.1). A script outside the repo fetched ESPN's
+scoreboards for the followed leagues, one request per league and day
+from 10 days back to 3 ahead (about 280 requests, about 320 events),
+and Jolpica-F1's 2026 races. ESPN has no Turkish cup and listed no
+French or German cup games in the span.
+
+- **Matches:** live or in the next 48 h, ESPN's events with an airing
+  at the start: football 13 and 24 of 27, NBA 6 and 17 of 17, NFL 4 and
+  14 of 14 (Xtream, then M3U). The Xtream provider carries fewer US
+  games.
+- **Hub rows today in those competitions** (about 105 and 380): a
+  quarter are a listed match at its start, 9 and 73 are its reruns, and
+  two thirds and under half name a followed team with no listed match
+  near the time (old matches aired again, youth sides, cups ESPN lacks)
+  or only a competition's words (an upper bound: some of those words
+  name other sports' events too). A schedule-first hub keeps the first quarter.
+- **Spellings:** up to 5 and 31 rows have one side listed exactly at
+  this time and the other spelled otherwise (a short name, a city for
+  the club); the probe does not check the other side. An exact name
+  already rules out youth and women's sides, which are named
+  otherwise. A two-side matcher loses those live matches. Decided: one side
+  named exactly, at that team's listed start (2 h before to 3 h after),
+  is the match; no alias table.
+- **The guide's past:** fixture airings reach 2 to 3 h back on most
+  channels (a day at most), so
+  reruns are counted among airings now and ahead, and a played event's
+  own airing is out of reach.
+- **Sessions:** darts titles say `live` on about 100 and 44 programmes, on
+  Xtream 88 of them at 19:00 UTC, the World Championship's evening
+  build-up; on M3U they are event channels' 2 h slots with the time in
+  the title. Snooker `live` on 16 and 12 the day before the Scottish
+  Open. So `live` plus a channel that airs the sport finds sessions, but
+  many unflagged programmes sit at the same hours, live or not: ticket
+  17 counts them against the user's check. F1's season ended on 6
+  December; no listed session is in the guide's span (about 1.7k and
+  1k programmes with F1 words, none `live`), so F1 is measured on the
+  first 2027 weekend.
+
+### Followed competitions as data
+
+A competition is one entry naming a source and that source's id, so a
+competition a supported source lists is one more entry:
+
+```toml
+[[sports.follow]]
+name = "Premier League"   # shown in the hub and Settings
+source = "espn"           # a source module
+id = "soccer/eng.1"       # the module's id for it
+
+[[sports.follow]]
+name = "Formula 1"
+source = "jolpica"
+id = "f1"
+
+[[sports.follow]]
+name = "Darts"
+source = "guide"          # no schedule: the guide's words
+id = "darts"
+```
+
+Settings lists each source's known competitions to pick from (ESPN's
+league list, Jolpica's series); `guide` takes a sport from ticket 13's
+word lists.
+
+### Decision (2026-12-13)
+
+With the user: **ESPN** (unofficial, keyless) for football, NFL and
+NBA; **Jolpica-F1** for F1; **the guide alone** for darts and snooker.
+ADR 0001 is amended in ticket 16: an outside schedule source beside the
+provider, told only a competition and dates. Ticket 16 builds the
+matches with the one-side rule above; ticket 17 the sessions.

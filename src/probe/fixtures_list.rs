@@ -39,7 +39,7 @@ struct Event {
 }
 
 /// One side of a listed match: each name it goes by, as words.
-type Side = Vec<Vec<String>>;
+pub(super) type Side = Vec<Vec<String>>;
 
 struct Listed {
     kind: &'static str,
@@ -48,7 +48,7 @@ struct Listed {
 }
 
 /// Words that name no team on their own.
-const GENERIC: [&str; 23] = [
+pub(super) const GENERIC: [&str; 23] = [
     "ac",
     "cd",
     "ca",
@@ -399,7 +399,7 @@ fn report(
 }
 
 /// Listed events sharing a team word with one side.
-fn candidates(side: &[String], index: &HashMap<&str, Vec<usize>>) -> HashSet<usize> {
+pub(super) fn candidates(side: &[String], index: &HashMap<&str, Vec<usize>>) -> HashSet<usize> {
     side.iter()
         .filter(|w| !GENERIC.contains(&w.as_str()))
         .filter_map(|w| index.get(w.as_str()))
@@ -411,7 +411,7 @@ fn candidates(side: &[String], index: &HashMap<&str, Vec<usize>>) -> HashSet<usi
 /// 2 when the guide's side is one of the listed side's names, 1 when the
 /// words of one hold the other's and they share a word that is not
 /// generic, 0 otherwise.
-fn side_level(guide: &[String], listed: &Side) -> u8 {
+pub(super) fn side_level(guide: &[String], listed: &Side) -> u8 {
     let mut level = 0;
     for name in listed {
         if guide == name.as_slice() {
@@ -434,7 +434,7 @@ fn side_level(guide: &[String], listed: &Side) -> u8 {
 }
 
 /// Lowercase words, accents and punctuation off, club tags dropped.
-fn words(s: &str) -> Vec<String> {
+pub(super) fn words(s: &str) -> Vec<String> {
     let folded: String = s
         .nfd()
         .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
@@ -497,13 +497,13 @@ fn list_kind(sport: &str, league: &str) -> &'static str {
 
 /// `2026-12-08T20:00Z` or `2026-12-08T20:00:00Z` as Unix time; the
 /// zone is taken as UTC, as the list's format says.
-fn utc(s: &str) -> Option<i64> {
+pub(super) fn utc(s: &str) -> Option<i64> {
     let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let days = crate::import::days_from_civil(n(0..4)?, n(5..7)?, n(8..10)?);
     Some(days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60)
 }
 
-fn pct(n: usize, of: usize) -> String {
+pub(super) fn pct(n: usize, of: usize) -> String {
     if of == 0 {
         return "0 %".into();
     }

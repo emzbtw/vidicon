@@ -1,6 +1,6 @@
 # 15: Schedule sources for followed competitions
 
-Status: open. Blocked by: none.
+Status: done (2026-12-13). Blocked by: none.
 
 ## Goal
 
@@ -65,16 +65,52 @@ sport not told about 230 and 620.
 
 ## Acceptance
 
-- [ ] Sources compared from primary docs; darts and snooker found or
+- [x] Sources compared from primary docs; darts and snooker found or
   ruled out; findings in `research/fixtures-sources.md`.
-- [ ] Coverage measured on both providers; rounded numbers in SPEC 6.1.
-- [ ] The user's decision recorded here, and in the milestone doc.
-- [ ] `security-audit` (guidance mode) of any probe or script that
+- [x] Coverage measured on both providers; rounded numbers in SPEC 6.1.
+  F1 has no session in the guide's span (season over): measured on the
+  first 2027 weekend, in ticket 17. Darts and snooker have no listed
+  sessions to count against (guide only, the user's call): measured by
+  `live` and start hour, and ticket 17 counts the unflagged ones at the
+  same hours against the user's check.
+- [x] The user's decision recorded here, and in the milestone doc.
+- [x] `security-audit` (guidance mode) of any probe or script that
   fetches; findings fixed. Fetch scripts stay outside the repo, as in
-  ticket 11.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+  ticket 11. None (2026-12-13): the keyless script sends a league and a
+  date, the probe fetches nothing, titles print only as escaped shapes,
+  and `programmes_with_words` takes constant words.
+- [x] `code-review` of the ticket's diff; findings fixed (2026-12-13):
+  darts and snooker sessions kept their sport, one word matcher, the
+  `LIKE` bound, broadcasters unnamed, the one-side and words-only
+  counts marked as upper bounds, the guide's reach printed and quoted,
+  shares and totals worded as counted.
 
 ## Out of scope
 
 - Building the hub's new rows: tickets 16 and 17.
 - Live scores and results.
+
+## Decision (2026-12-13)
+
+Decided with the user:
+
+- **Competitions:** the big five leagues and the Süper Lig; Champions,
+  Europa and Conference League; those countries' cups (assumed: the
+  user named "domestic cups"); internationals; NFL; NBA; F1; every PDC
+  darts event, floor events included; every World Snooker Tour ranking
+  event.
+- **Sources:** ESPN (unofficial, keyless) for football, NFL and NBA;
+  Jolpica-F1 for F1; none for darts and snooker, which come from the
+  guide's words and slot times. ESPN lacks the Turkish cup.
+- **Broadcasters' schedule pages** (two UK broadcasters, the user's
+  question): not taken now. HTML only, one forbids agentic use, the
+  other's terms not found. The next step if the guide's words fail for darts
+  and snooker, then for other sports.
+- **Spellings:** an airing with one side named exactly, at that team's
+  listed start (2 h before to 3 h after), is the match. No alias table.
+- **ADR 0001:** amended in ticket 16, an outside schedule source told
+  only a competition and dates.
+
+Numbers in SPEC 6.1, sources and the settings sketch in
+`research/fixtures-sources.md`. `--probe-followed <path>` (devtools)
+measured them; the fetch script stayed in the session's scratchpad.

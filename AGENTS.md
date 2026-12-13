@@ -152,6 +152,13 @@ outside fixtures list in a JSON file a script fetched (`{"events":
 counts only: rows matched exactly and loosely by kind of competition,
 and where matched airings fall against the listed kick-off (sports hub
 ticket 11, `research/fixtures-sources.md`). It fetches nothing.
+`--probe-followed <path>` reads the same format with sessions added
+(`{"sport", "league", "start", "session"}`) for the followed
+competitions: listed events with an airing at the start, reruns, the
+hub's rows in those competitions by how they match, and darts, snooker
+and F1 programmes by words, title shape and start hour, against listed
+sessions where there are any (sports hub ticket 15). Counts only; it
+fetches nothing.
 
 `VIDICON_FPS=1` scrolls one row per frame (after any `--keys`) and prints
 frame stats every second; `VIDICON_FPS=time` in the guide grid moves the

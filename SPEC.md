@@ -1228,6 +1228,41 @@ kick-off and 2 h after.
   140 rows (the slot ends before the kick-off), 1 to 2 h 63 and 17, 16
   to 60 min 34 and 20, up to 15 min 1 and none, nothing 8 and 130.
 
+**Followed competitions against a schedule, counted 2026-12-13 (sports
+hub ticket 15)** with `vidicon --probe-followed` (devtools), counts
+only, against ESPN's scoreboards for the competitions the user follows
+(big five leagues, Süper Lig, UEFA club cups, those countries' cups
+ESPN lists, internationals, NFL, NBA: about 320 events, 10 days back
+and 3 ahead) and Jolpica-F1's 2026 sessions. Xtream, then M3U: about
+about 400 and 1,400 hub rows. Fixture airings reach 2 to 3 h back on most
+channels (24 and 7 h at most), so a played event's own airing is out
+of reach.
+
+- **Listed events live or in the next 48 h with an airing at the
+  start** (2 h before to 3 h after): football 13 and 24 of 27, NBA 6
+  and 17 of 17, NFL 4 and 14 of 14. Airings of listed events later
+  than that (reruns): about 160 and 770, against about 85 and 450 at
+  the start.
+- **Hub rows in followed competitions,** about 105 and 380: a listed
+  match at its start 25 and about 100; a rerun of one 9 and 73; earlier than
+  listed none and 8; one side listed exactly at this time, the other
+  spelled otherwise (a live match a two-side matcher loses) up to 5 and
+  31, as the other side is not checked; a
+  followed team with no listed match near this time (old matches,
+  youth sides, cups ESPN lacks) 50 and about 130; followed only by
+  competition words at most 16 and 41 (`world cup`, `friendly` and
+  others also name other sports' events). Not followed: about 290 and 1,030.
+- **Sessions, by words in the title** (11 days back to 48 h ahead):
+  darts about 520 and 470 programmes, `live` on about 100 and 44; on Xtream
+  88 of those start at 19:00 UTC, the World Championship's evening
+  session (its build-up), and M3U's sit on event channels' 2 h slots.
+  Snooker about 350 and 40, `live` on 16 and 12. F1 words on about 1.7k
+  and 1k, none `live`; the season ended on 6 December, so no listed
+  session is in the guide's span and F1 is measured on the first 2027
+  weekend. About 470 and 570 more say only `grand prix` (other sports).
+- The probe reads both providers in about 1 s. Findings and sources:
+  `research/fixtures-sources.md`.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.

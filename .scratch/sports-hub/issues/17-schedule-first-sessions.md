@@ -19,11 +19,18 @@ this plugs into.
 
 ## Scope
 
-- Source modules for the session sources ticket 15 chose, returning
-  sessions (competition, session name, start, end where given).
-- **Match:** an airing on a channel whose guide names the competition
-  or sport (words from ticket 15), starting within the session's
-  window as measured; later airings are reruns. Replay and highlight
+- A Jolpica-F1 module returning sessions (Grand Prix, session name,
+  start). Darts and snooker have no source (ticket 15): a `guide`
+  entry whose sessions are programmes with the sport's words.
+- **F1, measured first:** ticket 15 found no session in the guide's
+  span (the 2026 season had ended). Run `--probe-followed` on the
+  first 2027 weekend before building the F1 match.
+- **Match:** for F1, an airing on a channel whose guide names the
+  sport, starting within the session's window as measured; later
+  airings are reruns. For darts and snooker, a programme saying `live`
+  on a channel that airs the sport (ticket 15: about 100 and 44 darts
+  programmes); how many unflagged ones at the same hours are live is
+  counted against the user's check first. Replay and highlight
   words keep a programme out, as for matches.
 - **Rows:** `F1: Qualifying` with the Grand Prix as the competition;
   a darts or snooker session by its tournament and session; the sport's

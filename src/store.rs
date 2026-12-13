@@ -2574,6 +2574,39 @@ pub(crate) fn hub_slots(
     .collect()
 }
 
+/// Every programme on a shown channel in `from..until` whose title holds
+/// one of `words` (a bound `LIKE`, so ASCII case is ignored), as `(guide_id,
+/// start, stop, title)`: `--probe-followed` (sports hub ticket 15). A
+/// scan of the provider's guide, for a probe only.
+#[cfg(feature = "devtools")]
+pub(crate) fn programmes_with_words(
+    conn: &Connection,
+    provider_id: &str,
+    from: i64,
+    until: i64,
+    words: &[&str],
+) -> rusqlite::Result<Vec<(String, i64, i64, String)>> {
+    let like = (4..4 + words.len())
+        .map(|n| format!("p.title LIKE ?{n}"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let patterns: Vec<String> = words.iter().map(|w| format!("%{w}%")).collect();
+    let mut args: Vec<&dyn rusqlite::ToSql> = vec![&provider_id, &from, &until];
+    args.extend(patterns.iter().map(|p| p as &dyn rusqlite::ToSql));
+    conn.prepare(&format!(
+        "SELECT DISTINCT p.epg_channel_id, p.start, p.stop, p.title
+         FROM programme p
+         JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+         WHERE p.provider_id = ?1 AND p.stop > ?2 AND p.start < ?3 AND ({like})
+           AND {NOT_HIDDEN} AND {NOT_RULED}
+         ORDER BY 1, 2"
+    ))?
+    .query_map(args.as_slice(), |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+    })?
+    .collect()
+}
+
 /// Each guide id's shown channels' live category names, `None` for a
 /// channel whose category the provider does not list: `--probe-runs`
 /// (sports hub ticket 10).

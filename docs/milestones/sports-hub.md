@@ -142,8 +142,15 @@ events, the guide says where they air, and a later airing is a rerun.
 This reverses ticket 11 for followed competitions only, where coverage
 is higher; the guide-first hub stays one key away.
 
-- **Ticket 15:** sources (ESPN, Jolpica-F1, darts and snooker to find)
-  and coverage on both providers; the user decides.
+- **Ticket 15 (done 2026-12-13):** ESPN for football, NFL and NBA,
+  Jolpica-F1 for F1, the guide's words alone for darts and snooker (no
+  free source without a sign-up; broadcasters' pages are the next step
+  if words fail). Live or within 48 h, ESPN's followed events with an
+  airing at the start: 23 and 55 of 58 (Xtream, M3U); a quarter of the
+  hub's rows in followed competitions are such a match, the rest
+  reruns, old matches and other sides. One side named exactly at a
+  listed start is the match (5 and 31 rows otherwise lost to a
+  spelling). SPEC 6.1.
 - **Ticket 16:** sources as modules, followed competitions in
   Settings, fetch, matching, the hub's rows for matches.
 - **Ticket 17:** sessions (F1, darts, snooker) on the same shape. The
