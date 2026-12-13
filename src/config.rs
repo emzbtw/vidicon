@@ -880,7 +880,9 @@ pub enum Setup {
 }
 
 impl Setup {
-    /// What to print when there is no window to show it in.
+    /// What to print when there is no window to show it in: the probes'
+    /// (devtools) need it, the app shows the setup screen instead.
+    #[cfg(any(feature = "devtools", test))]
     pub fn message(&self, path: &Path) -> String {
         match self {
             Setup::Missing => {

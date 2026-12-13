@@ -576,7 +576,9 @@ impl Index {
     }
 
     /// Exact id first, then each normalised name. Two or more at a step is
-    /// ambiguous, never a guess.
+    /// ambiguous, never a guess. `--probe-epg`'s (devtools); the import
+    /// matches with [`Index::find_names`].
+    #[cfg(any(feature = "devtools", test))]
     pub fn find(&self, guide_id: Option<&str>, name: &str) -> Match {
         self.find_names(guide_id, &[name])
     }

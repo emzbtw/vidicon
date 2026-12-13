@@ -897,7 +897,8 @@ impl Client {
     }
 
     /// `{url}/streaming/timeshift.php?username=&password=&stream=&start=&duration=`,
-    /// the archive's other common form.
+    /// the archive's other common form: `--probe-archive`'s (devtools).
+    #[cfg(any(feature = "devtools", test))]
     pub fn timeshift_php_url(
         &self,
         stream_id: i64,
@@ -913,7 +914,9 @@ impl Client {
     }
 
     /// `get_simple_data_table` for one channel: its full guide, past
-    /// included, with archive flags.
+    /// included, with archive flags, as JSON: `--probe-archive`'s
+    /// (devtools); the import streams it instead.
+    #[cfg(feature = "devtools")]
     pub async fn simple_data_table(&self, stream_id: i64) -> Result<serde_json::Value, String> {
         let mut url = self.api_url(Some("get_simple_data_table"))?;
         url.query_pairs_mut()

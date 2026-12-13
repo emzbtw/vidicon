@@ -16811,6 +16811,7 @@ mod tests {
                 Snapshot => "F12",
             }
         }
+        #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
         let mut all = vec![
             Move(1),
             HalfPage(1),
