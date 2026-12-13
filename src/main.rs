@@ -30,7 +30,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: vidicon [--credentials <path>]";
 #[cfg(feature = "devtools")]
-const DEV_USAGE: &str = " [--screenshot <path>] [--keys <sequence>] [--play] [--probe-archive <stream_id>] [--probe-tables <id,...>] [--probe-vod] [--probe-alternates] [--probe-pause <stream_id>] [--probe-blackout <stream_id>] [--probe-epg <url-or-path>] [--probe-m3u <url-or-path>] [--probe-fixtures [url-or-path] [--poll]] [--probe-runs] [--probe-fixtures-list <path>] [--probe-followed <path>]";
+const DEV_USAGE: &str = " [--screenshot <path>] [--keys <sequence>] [--play] [--probe-archive <stream_id>] [--probe-tables <id,...>] [--probe-vod] [--probe-alternates] [--probe-pause <stream_id>] [--probe-blackout <stream_id>] [--probe-epg <url-or-path>] [--probe-m3u <url-or-path>] [--probe-fixtures [url-or-path] [--poll]] [--probe-runs] [--probe-fixtures-list <path>] [--probe-followed <path>] [--probe-listed]";
 #[cfg(not(feature = "devtools"))]
 const DEV_USAGE: &str = "";
 
@@ -67,9 +67,10 @@ fn run() -> Result<(), String> {
         mut runs,
         mut fixtures_list,
         mut followed,
+        mut listed,
     ) = (
         None, None, false, None, None, false, false, None, None, None, None, None, false, false,
-        None, None,
+        None, None, false,
     );
     let mut args = std::env::args_os().skip(1).peekable();
     while let Some(arg) = args.next() {
@@ -171,6 +172,8 @@ fn run() -> Result<(), String> {
             }
             #[cfg(feature = "devtools")]
             Some("--probe-followed") => followed = Some(value()?.to_string_lossy().into_owned()),
+            #[cfg(feature = "devtools")]
+            Some("--probe-listed") => listed = true,
             Some("-h" | "--help") => {
                 println!("{USAGE}{DEV_USAGE}");
                 return Ok(());
@@ -260,6 +263,10 @@ fn run() -> Result<(), String> {
             credentials.as_ref().map_err(|setup| setup.message(&path))?,
             &list,
         );
+    }
+    #[cfg(feature = "devtools")]
+    if listed {
+        return probe::listed(credentials.as_ref().map_err(|setup| setup.message(&path))?);
     }
     #[cfg(feature = "devtools")]
     if alternates {

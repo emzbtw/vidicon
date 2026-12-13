@@ -159,6 +159,11 @@ hub's rows in those competitions by how they match, and darts, snooker
 and F1 programmes by words, title shape and start hour, against listed
 sessions where there are any (sports hub ticket 15). Counts only; it
 fetches nothing.
+`--probe-listed` counts, from the database alone, the schedule-first
+hub's airings by whether their channel is in a category marked sport,
+or with none marked, whether the channel's category or name has a
+sport word; then by start against the listed start, length, sides
+named and title shape (sports hub ticket 16).
 
 `VIDICON_FPS=1` scrolls one row per frame (after any `--keys`) and prints
 frame stats every second; `VIDICON_FPS=time` in the guide grid moves the

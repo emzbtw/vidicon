@@ -11,8 +11,9 @@
 //! `--probe-fixtures` how fixtures look in a guide (sports hub ticket 01),
 //! `--probe-runs` how event channels repeat them (ticket 07), and
 //! `--probe-fixtures-list` how many of them an outside list has (ticket 11),
-//! and `--probe-followed` how followed competitions' schedules match the
-//! guide (ticket 15).
+//! `--probe-followed` how followed competitions' schedules match the
+//! guide (ticket 15), and `--probe-listed` where the schedule-first hub's
+//! airings are against the categories marked sport.
 //! Never URLs, hosts, credentials or titles, so the output can be pasted
 //! anywhere. Every request to the provider's API goes through the client's
 //! gate (SPEC 6.2).
@@ -36,6 +37,7 @@ mod epg;
 mod fixtures;
 mod fixtures_list;
 mod followed;
+mod listed;
 mod m3u;
 mod pause;
 mod runs;
@@ -46,6 +48,7 @@ pub use epg::run as epg;
 pub use fixtures::run as fixtures;
 pub use fixtures_list::run as fixtures_list;
 pub use followed::run as followed;
+pub use listed::run as listed;
 pub use m3u::run as m3u;
 pub use pause::run as pause;
 pub use runs::run as runs;

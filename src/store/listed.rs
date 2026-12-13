@@ -4,7 +4,7 @@
 
 use super::{
     FixtureChannel, FixtureRow, FixtureText, LONGEST_MATCH, MATCH_STOP, NOT_HIDDEN, NOT_RULED,
-    airing, in_sport,
+    airing,
 };
 use crate::schedule::Listing;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -295,7 +295,10 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
 
 /// The schedule-first hub's rows (SPEC 8.2): listed events starting
 /// before `?3` with an airing on a shown channel not yet ended at `?2`,
-/// one row each, at the event's start. `and` is the caller's condition.
+/// one row each, at the event's start. Categories marked sport (ticket
+/// 10) do not apply: the listing already says it is a match, and on the
+/// user's providers 9 of 22 and 9 of 46 rows aired only on channels no
+/// sport word names (`--probe-listed`, 2026-12-13). `and` is the caller's condition.
 fn listed_from(and: &str) -> String {
     format!(
         "FROM listed_event e
@@ -311,10 +314,9 @@ fn listed_from(and: &str) -> String {
            AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
            AND {MATCH_STOP} > ?2 AND {AIRING}
            AND {and}
-           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}
+           AND {NOT_HIDDEN} AND {NOT_RULED}
          GROUP BY e.follow, e.event_id",
         AIRING = airing("p"),
-        IN_SPORT = in_sport("c"),
     )
 }
 
@@ -444,7 +446,7 @@ pub fn listed_channels(
                    CROSS JOIN channel c INDEXED BY channel_by_guide ON c.provider_id = p.provider_id
                                  AND c.guide_id = p.epg_channel_id
                    WHERE m.provider_id = ?1 AND m.follow = ?3 AND m.event_id = ?4
-                     AND {MATCH_STOP} > ?2 AND {AIRING} AND c.shown AND {IN_SPORT}
+                     AND {MATCH_STOP} > ?2 AND {AIRING} AND c.shown
                      AND NOT EXISTS (SELECT 1 FROM category k
                                      WHERE k.provider_id = ?1 AND k.kind = 'live'
                                        AND k.category_id = c.category_id AND NOT k.shown)
@@ -458,7 +460,6 @@ pub fn listed_channels(
                       c.num, c.category_id, c.rowid
              LIMIT {limit}",
             AIRING = airing("p"),
-            IN_SPORT = in_sport("c"),
         ))?
         .query_map(params![provider_id, now, follow, event_id], |r| {
             total = r.get(6)?;
@@ -498,9 +499,8 @@ pub fn listed_texts(
            AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
            AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
            AND {MATCH_STOP} > ?2 AND {AIRING}
-           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}",
+           AND {NOT_HIDDEN} AND {NOT_RULED}",
         AIRING = airing("p"),
-        IN_SPORT = in_sport("c"),
     ))?;
     let rows = stmt.query_map(params![provider_id, now, until], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -528,4 +528,78 @@ pub fn listed_texts(
             },
         )?
         .collect()
+}
+
+/// One airing of a listed event on a shown channel, for
+/// `--probe-listed`: whether the sport-category filter would keep it.
+#[cfg(feature = "devtools")]
+pub struct ListedAiring {
+    /// The row's key, as [`listed_fixtures`] gives it.
+    pub key: String,
+    pub listed_start: i64,
+    pub start: i64,
+    pub stop: i64,
+    pub title: String,
+    /// The airing's teams key, and the event's sides' keys.
+    pub fixture: String,
+    pub home: Vec<String>,
+    pub away: Vec<String>,
+    /// The channel is in a category marked sport.
+    pub marked: bool,
+    pub category: Option<String>,
+    pub channel: String,
+}
+
+/// Every airing the schedule-first hub would show for `provider_id` from
+/// `now` to `until`, without the sport-category filter (`--probe-listed`).
+#[cfg(feature = "devtools")]
+pub fn listed_airings(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+) -> rusqlite::Result<Vec<ListedAiring>> {
+    let split = |s: String| -> Vec<String> {
+        s.split('\n')
+            .filter(|k| !k.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    conn.prepare(&format!(
+        "SELECT {KEY}, e.start, p.start, p.stop, p.title, p.fixture,
+             e.home_keys, e.away_keys,
+             c.category_id IN ({MARKED}),
+             (SELECT k.name FROM category k
+              WHERE k.provider_id = ?1 AND k.kind = 'live' AND k.category_id = c.category_id),
+             c.name
+         FROM listed_event e
+         CROSS JOIN listed_airing m
+         CROSS JOIN programme p INDEXED BY programme_teams
+         CROSS JOIN channel c INDEXED BY channel_by_guide
+         WHERE m.provider_id = ?1 AND m.follow = e.follow AND m.event_id = e.event_id
+           AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
+           AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+           AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
+           AND {MATCH_STOP} > ?2 AND {AIRING}
+           AND {NOT_HIDDEN} AND {NOT_RULED}
+         ORDER BY e.start, {KEY}",
+        AIRING = airing("p"),
+        MARKED = super::MARKED,
+    ))?
+    .query_map(params![provider_id, now, until], |r| {
+        Ok(ListedAiring {
+            key: r.get(0)?,
+            listed_start: r.get(1)?,
+            start: r.get(2)?,
+            stop: r.get(3)?,
+            title: r.get(4)?,
+            fixture: r.get(5)?,
+            home: split(r.get(6)?),
+            away: split(r.get(7)?),
+            marked: r.get::<_, Option<bool>>(8)?.unwrap_or(false),
+            category: r.get(9)?,
+            channel: r.get(10)?,
+        })
+    })?
+    .collect()
 }

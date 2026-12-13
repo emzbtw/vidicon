@@ -6401,10 +6401,12 @@ impl Screen {
             self.hub.match_query(&mut self.search, &self.hub_query);
         }
         let n = self.hub.row_count();
-        let every = !store::any_sport(&self.conn, &id).unwrap_or_else(|e| {
-            log::error!("reading sport categories: {e}");
-            false
-        });
+        // The schedule-first hub does not use the marks.
+        let every = !listed
+            && !store::any_sport(&self.conn, &id).unwrap_or_else(|e| {
+                log::error!("reading sport categories: {e}");
+                false
+            });
         self.show_hub_count();
         let w = self.window();
         w.set_hub_every_category(every);

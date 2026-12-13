@@ -2110,7 +2110,8 @@ branch).
   order. `+2` and the heading count these channels. Channels hidden by category rules, overrides, channel rules or
   kept tags are left out, and a fixture with none left is not shown.
   Once any live category is marked sport (5, ticket 10), channels
-  outside the marked ones are left out too, event channels included,
+  outside the marked ones are left out too (this hub only, not the
+  schedule-first one below), event channels included,
   and their airings hide no row as earlier ones; with none marked every
   category counts, and the header adds `· every category: mark sport
   ones in the list with e, then Ctrl+S` after `Live now and the next
@@ -2176,7 +2177,11 @@ branch).
   listed events (6.5) live or starting in the next 48 h with an airing
   on a shown channel, one row each at the listed start, in kick-off
   order, titled as the source lists them, the competition its name; a
-  row's sport icon is its competition's. Rows from competitions not
+  row's sport icon is its competition's. Categories marked sport
+  (ticket 10) do not apply: the listing already says it is a match, and
+  9 of 22 and 9 of 46 rows aired only on channels whose category and
+  name have no sport word (`--probe-listed`, 2026-12-13), so marking
+  would have lost them. Rows from competitions not
   followed, and guide matches no listed event names, are not shown. An
   airing is a listed event's when a side of its teams key is exactly one
   of that event's sides' folded names, and it starts from 2 h before to

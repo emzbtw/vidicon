@@ -2454,6 +2454,40 @@ mod tests {
         );
     }
 
+    /// Ticket 16: categories marked sport (ticket 10) leave the
+    /// schedule-first hub alone; the guide-first hub still uses them.
+    #[test]
+    fn listed_rows_ignore_marked_categories() {
+        let (_dir, conn) = listed_hub(
+            &[(1, 0, "Northwind Rovers v Juniper Athletic")],
+            0,
+            &["Northwind Rovers"],
+            &["Juniper Athletic"],
+        );
+        conn.execute_batch(
+            "INSERT INTO category (provider_id, kind, category_id, name, sort)
+                 VALUES ('p', 'live', 'sport', 'Sport', 0);",
+        )
+        .unwrap();
+        assert!(store::toggle_sport(&conn, "p", "sport").unwrap());
+        let until = NOW + 48 * 3600;
+        assert_eq!(listed_rows(&conn).len(), 1);
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW, until, None).unwrap(),
+            1
+        );
+        let (channels, n) = store::listed_channels(&conn, "p", NOW, "fake:cup\t1", 8).unwrap();
+        assert_eq!((channels.len(), n), (1, 1));
+        let names = std::collections::HashMap::new();
+        let texts = store::listed_texts(&conn, "p", NOW, until, &names).unwrap();
+        assert_eq!(texts[0].channels, ["Channel 1"]);
+        assert!(
+            store::fixtures(&conn, "p", NOW, until, None, 0, 10)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     /// Ticket 16: both sides named beat one, and the filter's texts carry
     /// the row's channels and competition name.
     #[test]
