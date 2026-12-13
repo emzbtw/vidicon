@@ -28,6 +28,8 @@ Built for one user first, may be published later. Licensed GPL-3.0-or-later
 - `.scratch/refresh-panel/`, `.scratch/settings/`, `.scratch/onboarding/`,
   `.scratch/epg-sources/`: those milestones' tickets, same rules.
 - `.scratch/sports-hub/`: sports hub milestone tickets, same rules.
+- `.scratch/schema-check/`: one ticket, refusing a database newer than
+  the build, same rules.
 - `.scratch/website/`: website milestone tickets (`site/`, Astro and
   Starlight on GitHub Pages), same rules.
 - `docs/adr/`: settled decisions and the reasoning. Don't relitigate them;
