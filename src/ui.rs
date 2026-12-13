@@ -1333,6 +1333,10 @@ fn hub_programme(
         .inspect_err(|e| log::error!("reading programme: {e}"))
         .map_err(|_| HUB_GUIDE_FAILED)?
         .ok_or("Nothing to record: the guide has no programme here")?;
+    // A session from the guide (ticket 17) is its programme.
+    if r.best.fixture.is_empty() {
+        return Ok((p, None));
+    }
     let k = r.best.start;
     let (start, stop) = (k, k + store::MATCH_LENGTH);
     let titled = crate::fixture::kickoff(&p.title, p.start) == Some(k);
@@ -2310,7 +2314,13 @@ fn hub_mode(
         );
     }
     let of = |f: &str| status.iter().find(|s| s.follow == f);
-    let stored = follow.iter().any(|f| of(f).is_some_and(|s| s.events > 0));
+    // A sport from the guide (ticket 17) has nothing to fetch: once read,
+    // the hub is schedule-first even on a day with no session.
+    let stored = follow.iter().any(|f| {
+        of(f).is_some_and(|s| {
+            s.events > 0 || crate::schedule::guide::is_entry(f) && s.ok_at.is_some()
+        })
+    });
     let failed: Vec<String> = follow
         .iter()
         .filter_map(|f| {
@@ -2450,11 +2460,11 @@ fn hub_heading(s: &store::ListedSection, now: i64) -> HubItem {
     HubItem {
         heading: true,
         title: s.sport.as_str().into(),
-        count: if s.rows == 1 {
-            "1 match".into()
-        } else {
-            format!("{} matches", s.rows).into()
-        },
+        count: crate::schedule::guide::count(
+            s.rows,
+            crate::schedule::guide::plays_sessions(&s.sport),
+        )
+        .into(),
         next: next.into(),
         sport: SPORT_ICONS
             .iter()
@@ -2467,7 +2477,7 @@ fn hub_heading(s: &store::ListedSection, now: i64) -> HubItem {
 /// The sports with an icon in the hub's rows (ticket 13), as
 /// [`crate::fixture::SPORTS`] names them, in the order of the row's
 /// `sport-icons` in `app.slint`, after the neutral one.
-const SPORT_ICONS: [&str; 11] = [
+const SPORT_ICONS: [&str; 13] = [
     "football",
     "basketball",
     "american football",
@@ -2479,6 +2489,8 @@ const SPORT_ICONS: [&str; 11] = [
     "motorsport",
     "combat",
     "golf",
+    "darts",
+    "snooker",
 ];
 
 /// A hub row's icon: its [`crate::fixture::sport`]'s place in
@@ -5309,7 +5321,7 @@ fn theme_options(
 /// Settings › Sports' rows (sports hub ticket 16): each followed
 /// competition no source's catalogue has, then each source's catalogue, as
 /// `(entry, name, sport)`.
-fn sports_entries(follow: &[String]) -> Vec<(String, String, &'static str)> {
+fn sports_entries(follow: &[String], provider_url: &str) -> Vec<(String, String, &'static str)> {
     let mut rows: Vec<(String, String, &'static str)> = follow
         .iter()
         .filter(|e| {
@@ -5321,12 +5333,13 @@ fn sports_entries(follow: &[String]) -> Vec<(String, String, &'static str)> {
         .map(|e| (e.clone(), e.clone(), ""))
         .collect();
     for source in crate::schedule::SOURCES {
+        let offered = crate::schedule::offered(source, provider_url);
         for c in source.catalogue() {
-            rows.push((
-                format!("{}:{}", source.name(), c.id),
-                c.name.into(),
-                c.sport,
-            ));
+            let entry = format!("{}:{}", source.name(), c.id);
+            // One followed stays listed, so it can be turned off.
+            if offered || follow.contains(&entry) {
+                rows.push((entry, c.name.into(), c.sport));
+            }
         }
     }
     rows
@@ -5334,10 +5347,15 @@ fn sports_entries(follow: &[String]) -> Vec<(String, String, &'static str)> {
 
 /// Settings › Sports' fields: a switch per [`sports_entries`] row, its
 /// note the sport, the source and how its last fetch went.
-fn sports_items(follow: &[String], status: &[store::FollowedStatus], now: i64) -> Vec<SettingItem> {
+fn sports_items(
+    follow: &[String],
+    provider_url: &str,
+    status: &[store::FollowedStatus],
+    now: i64,
+) -> Vec<SettingItem> {
     let options: Vec<slint::SharedString> = vec!["Off".into(), "Follow".into()];
     let options = ModelRc::new(VecModel::from(options));
-    sports_entries(follow)
+    sports_entries(follow, provider_url)
         .into_iter()
         .map(|(entry, name, sport)| {
             let followed = follow.contains(&entry);
@@ -5361,11 +5379,11 @@ fn sports_items(follow: &[String], status: &[store::FollowedStatus], now: i64) -
                     } else {
                         hub_day(at, now)
                     };
-                    let n = match events {
-                        1 => "1 match".to_owned(),
-                        n => format!("{n} matches"),
-                    };
-                    note.push_str(&format!(" · {n} · fetched {when}"));
+                    // Sessions from the guide are read, not fetched (ticket 17).
+                    let guide = crate::schedule::guide::is_entry(&entry);
+                    let n = crate::schedule::guide::count(events as usize, guide);
+                    let verb = if guide { "read" } else { "fetched" };
+                    note.push_str(&format!(" · {n} · {verb} {when}"));
                 }
                 _ if followed => note.push_str(" · fetching"),
                 _ => {}
@@ -9981,7 +9999,12 @@ impl Screen {
                 log::error!("reading schedules: {e}");
                 Vec::new()
             });
-            return sports_items(&self.settings.follow, &status, import::unix_now());
+            return sports_items(
+                &self.settings.follow,
+                &self.provider().url,
+                &status,
+                import::unix_now(),
+            );
         }
         let providers: Vec<(&str, &str)> = self
             .sources
@@ -10391,7 +10414,8 @@ impl Screen {
             return self.show_settings();
         }
         if view.locked().is_none() && SETTINGS_SECTIONS[view.section] == "Sports" {
-            let entries = sports_entries(&self.settings.follow);
+            let url = &self.sources[self.active].provider.url;
+            let entries = sports_entries(&self.settings.follow, url);
             if let Some((entry, ..)) = entries.get(view.field) {
                 let mut follow = self.settings.follow.clone();
                 let followed = follow.contains(entry);
@@ -14200,6 +14224,26 @@ mod tests {
         assert_eq!(hub.row(hub.position(&row)), Some(row));
     }
 
+    /// Ticket 17: a section of darts or snooker counts sessions, with
+    /// the sport's icon.
+    #[test]
+    fn session_headings_count_sessions() {
+        use super::*;
+        let at = |sport: &str| SPORT_ICONS.iter().position(|&s| s == sport).unwrap() as i32 + 1;
+        let heading = |sport: &str, rows| {
+            let s = store::ListedSection {
+                sport: sport.into(),
+                first: 0,
+                rows,
+            };
+            let h = hub_heading(&s, 0);
+            (h.count.to_string(), h.sport)
+        };
+        assert_eq!(heading("Darts", 1), ("1 session".into(), at("darts")));
+        assert_eq!(heading("Snooker", 3), ("3 sessions".into(), at("snooker")));
+        assert_eq!(heading("Football", 2), ("2 matches".into(), at("football")));
+    }
+
     /// Ticket 19: a filter keeps the sections that still have a match,
     /// each with its heading; the guide-first hub has none.
     #[test]
@@ -14497,6 +14541,15 @@ mod tests {
         let (listed, note) = hub_mode(&follow, false, &[], &names);
         assert!(!listed);
         assert!(note.starts_with("Fetching schedules"), "{note}");
+        // Ticket 17: a sport from the guide, read, with no session today:
+        // schedule-first all the same, as nothing is being fetched.
+        let darts = vec!["guide:darts".to_string()];
+        let read = [FollowedStatus {
+            follow: "guide:darts".into(),
+            ok_at: Some(1),
+            ..Default::default()
+        }];
+        assert!(hub_mode(&darts, false, &read, &names).0);
     }
 
     /// Ticket 16: Settings › Sports has a switch per competition a source
@@ -14517,8 +14570,8 @@ mod tests {
             error: Some(("ESPN answered 503".into(), 200)),
             events: 12,
         }];
-        let items = super::sports_items(&follow, &status, 100);
-        let entries = super::sports_entries(&follow);
+        let items = super::sports_items(&follow, "http://provider.invalid", &status, 100);
+        let entries = super::sports_entries(&follow, "http://provider.invalid");
         assert_eq!(entries[0].0, "espn:soccer/hbr.9");
         assert_eq!(items[0].chosen, 1);
         assert_eq!(items[1].label, "Premier League");
@@ -14534,6 +14587,21 @@ mod tests {
         assert_eq!(items[2].chosen, 0);
         assert_eq!(items[2].note, "Football · ESPN");
         assert_eq!(items.len(), entries.len());
+        // The demo's competitions only on the demo provider, or followed.
+        #[cfg(feature = "devtools")]
+        {
+            let demo = |follow: &[String], url| {
+                super::sports_entries(follow, url)
+                    .iter()
+                    .filter(|e| e.0.starts_with("demo:"))
+                    .count()
+            };
+            let all = crate::schedule::Source::catalogue(&crate::schedule::demo::Demo).len();
+            assert_eq!(demo(&follow, "http://provider.invalid"), 0);
+            assert_eq!(demo(&follow, crate::schedule::demo::ORIGIN), all);
+            let followed = vec!["demo:rugby".to_string()];
+            assert_eq!(demo(&followed, "http://provider.invalid"), 1);
+        }
     }
 
     /// A hub over `conn`, for its model's tests.
@@ -14695,7 +14763,8 @@ mod tests {
             at("basketball")
         );
         assert_eq!(icon(None, None, "Harbour v Summit Rugby"), at("rugby"));
-        assert_eq!(icon(Some("Darts"), None, "Harbour v Summit"), 0);
+        assert_eq!(icon(Some("Darts"), None, "Harbour v Summit"), at("darts"));
+        assert_eq!(icon(Some("Volleyball"), None, "Harbour v Summit"), 0);
         assert_eq!(icon(Some("Events"), None, "Harbour v Summit"), 0);
         // Every icon's sport is one the word list tells.
         for sport in super::SPORT_ICONS {

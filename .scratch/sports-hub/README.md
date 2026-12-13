@@ -23,6 +23,7 @@ tickets, 03 on, follow 01's numbers.
 | 14 | Record a run's match from its kick-off | 05 |
 | 15 | Schedule sources for followed competitions | none |
 | 16 | Schedule-first hub for followed matches | 15 |
-| 17 | Sessions in the schedule-first hub (F1, darts, snooker) | 16 |
+| 17 | Sessions in the schedule-first hub (darts, snooker) | 16 |
 | 18 | Pick followed competitions from the hub | 16 |
 | 19 | Sport sections and competition badges | 16 |
+| 20 | F1 sessions in the schedule-first hub | 17, the first 2027 F1 weekend |

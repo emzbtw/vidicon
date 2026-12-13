@@ -467,3 +467,34 @@ rows before its 100. Three runs, release:
 
 A page takes about 1.5 ms more than ticket 16's, as the order needs
 every row of the window first.
+
+## Ticket 17: sessions from the guide
+
+Measured 2026-12-13, with ticket 19's run (`cargo test --release
+listed_read_time -- --ignored --nocapture`) and darts followed from the
+guide, so each match also scans the provider's titles for `live` and
+the sport's words (`store::match_sessions`). The generated guide has no
+darts, so the scan finds nothing and the rows are as ticket 19's. Three
+runs, release:
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| Match, 400 events and the session scan | | 163 to 166 ms, 400 airings | |
+| Count of the window's rows | | 3.3 to 3.6 ms, 400 rows | |
+| The sections | | 3.1 to 3.4 ms, 3 sections | |
+| A page of 100 rows | < 16 ms | median 5.45 ms, max 5.60 to 6.15 ms | met |
+| The filter's texts, all rows | | 6.6 to 6.8 ms | |
+
+The scan is about 150 ms of the match: no index has a programme's
+start or title, so it reads every programme of the provider. It runs
+only with a `guide:` entry followed, in the schedule task after each
+pass and after each guide import, on the writer's connection; the hub
+reads on its own and does not wait for it. Pages read a session's
+programmes by their key (`listed_programme`), so they cost what a match
+does.
+
+On a copy of the user's database (2026-12-13, release, darts and
+snooker followed): about 0.45M to 1.15M programmes a provider, the scan
+80 to 230 ms a provider once the file is in the page cache, 0.9 to 6 s
+on its first read of a freshly copied file. In the app the guide import
+has just written those pages, so the warm times are the usual ones.

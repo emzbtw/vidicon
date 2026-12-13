@@ -10,6 +10,7 @@
 #[cfg(feature = "devtools")]
 pub mod demo;
 pub mod espn;
+pub mod guide;
 
 use crate::import::Writer;
 use crate::store;
@@ -107,10 +108,22 @@ pub trait Source: Sync {
 
 /// Every source, by [`Source::name`].
 #[cfg(not(feature = "devtools"))]
-pub const SOURCES: [&dyn Source; 1] = [&espn::Espn];
+pub const SOURCES: [&dyn Source; 2] = [&espn::Espn, &guide::Guide];
 /// Every source, by [`Source::name`], and the demo's for screenshots.
 #[cfg(feature = "devtools")]
-pub const SOURCES: [&dyn Source; 2] = [&espn::Espn, &demo::Demo];
+pub const SOURCES: [&dyn Source; 3] = [&espn::Espn, &guide::Guide, &demo::Demo];
+
+/// Whether Settings offers `source`'s competitions when the provider
+/// shown is at `provider_url`: the demo's only on the demo provider, so a
+/// devtools build against a real one lists the real sources alone.
+pub fn offered(source: &dyn Source, provider_url: &str) -> bool {
+    #[cfg(feature = "devtools")]
+    if source.name() == demo::Demo.name() {
+        return provider_url.starts_with(demo::ORIGIN);
+    }
+    let _ = (source, provider_url);
+    true
+}
 
 pub fn source(name: &str) -> Option<&'static dyn Source> {
     SOURCES.into_iter().find(|s| s.name() == name)
@@ -300,6 +313,15 @@ pub async fn pass(
         let sports: Vec<(String, &str)> = follows.iter().map(|f| (f.key(), f.sport())).collect();
         if let Err(e) = store::set_followed_sports(&conn, &sports) {
             log::error!("saving schedules: {e}");
+        }
+        // Sessions from the guide fetch nothing: stored here so the
+        // rematch builds them (ticket 17).
+        for f in follows.iter().filter(|f| f.source.name() == guide::NAME) {
+            if let Some(c) = f.known()
+                && let Err(e) = store::follow_unfetched(&conn, &f.key(), c)
+            {
+                log::error!("saving schedules: {e}");
+            }
         }
         for (i, f) in follows.iter().enumerate() {
             for r in f.source.requests(f.id, days.clone()) {

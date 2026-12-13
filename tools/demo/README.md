@@ -110,8 +110,9 @@ source for the schedule-first hub (sports hub ticket 19), in ESPN's
 scoreboard shape: a third of the screenshot set's `Football Tonight`
 matches, each in one of five invented competitions by its teams, those
 with a kick-off in the title left out. Builds with the `devtools`
-feature have a `demo` source that asks it on port 47811, so follow its
-competitions in `config.toml`:
+feature have a `demo` source that asks it on port 47811. Settings ›
+Sports lists its competitions only while the demo provider is shown;
+or follow them in `config.toml`:
 
 ```toml
 follow = ["demo:coast-league", "demo:continental", "demo:basketball", "demo:hockey", "demo:rugby"]

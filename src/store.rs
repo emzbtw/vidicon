@@ -528,6 +528,18 @@ const MIGRATIONS: &[&str] = &[
     // The fetch sets the sport on every pass; NULL reads as `Other`.
     "ALTER TABLE followed ADD COLUMN sport TEXT;
      ALTER TABLE followed ADD COLUMN short TEXT;",
+    // 42: sessions from the guide (sports hub ticket 17): a followed
+    // `guide:<sport>` entry's sessions are `listed_event` rows built from
+    // one provider's guide, and `listed_programme` is the programmes that
+    // air each, by the programme's key. Rebuilt on each rematch.
+    "CREATE TABLE listed_programme (
+         provider_id TEXT NOT NULL,
+         epg_channel_id TEXT NOT NULL,
+         start INTEGER NOT NULL,
+         follow TEXT NOT NULL,
+         event_id TEXT NOT NULL,
+         PRIMARY KEY (provider_id, epg_channel_id, start)) WITHOUT ROWID;
+     CREATE INDEX listed_programme_event ON listed_programme (provider_id, follow, event_id);",
 ];
 
 mod listed;
@@ -6251,7 +6263,7 @@ mod tests {
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
-                 DROP TABLE followed; DROP TABLE listed_airing;
+                 DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
                  PRAGMA user_version = 29;",
             )
             .unwrap();
@@ -6287,7 +6299,7 @@ mod tests {
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
-                 DROP TABLE followed; DROP TABLE listed_airing;
+                 DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
                  PRAGMA user_version = 31;",
             )
             .unwrap();
@@ -6331,7 +6343,7 @@ mod tests {
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
-                 DROP TABLE followed; DROP TABLE listed_airing;
+                 DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
                  PRAGMA user_version = 36;",
             )
             .unwrap();
@@ -6361,7 +6373,7 @@ mod tests {
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
-                 DROP TABLE followed; DROP TABLE listed_airing;
+                 DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
                  PRAGMA user_version = 35;",
             )
             .unwrap();
@@ -6395,7 +6407,7 @@ mod tests {
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
-                 DROP TABLE followed; DROP TABLE listed_airing;
+                 DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
                  PRAGMA user_version = 34;",
             )
             .unwrap();
@@ -6438,7 +6450,7 @@ mod tests {
              DROP TABLE category_sport;
              ALTER TABLE recording DROP COLUMN fixture;
              DROP TABLE listed_event; DROP TABLE listed_fetch;
-             DROP TABLE followed; DROP TABLE listed_airing;
+             DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
              PRAGMA user_version = 32;";
         let before_34 = "DROP INDEX programme_teams;
                  DROP INDEX programme_fixture;
@@ -6450,7 +6462,7 @@ mod tests {
              DROP TABLE category_sport;
              ALTER TABLE recording DROP COLUMN fixture;
              DROP TABLE listed_event; DROP TABLE listed_fetch;
-             DROP TABLE followed; DROP TABLE listed_airing;
+             DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
              PRAGMA user_version = 33;";
         for schema in [before_33, before_34] {
             let dir = tempfile::tempdir().unwrap();
@@ -6535,7 +6547,7 @@ mod tests {
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
-                 DROP TABLE followed; DROP TABLE listed_airing;
+                 DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
                  PRAGMA user_version = 27;",
             )
             .unwrap();

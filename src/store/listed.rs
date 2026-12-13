@@ -28,7 +28,13 @@ pub fn prune_listed(conn: &Connection, follow: &[String], before: i64) -> rusqli
     for f in follow {
         tx.execute("INSERT OR IGNORE INTO kept VALUES (?1)", [f])?;
     }
-    for table in ["listed_event", "listed_fetch", "followed", "listed_airing"] {
+    for table in [
+        "listed_event",
+        "listed_fetch",
+        "followed",
+        "listed_airing",
+        "listed_programme",
+    ] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE follow NOT IN (SELECT follow FROM kept)"),
             [],
@@ -120,6 +126,21 @@ pub fn set_followed_sports(conn: &Connection, sports: &[(String, &str)]) -> rusq
     Ok(())
 }
 
+/// Stores a followed competition that has no fetch (a `guide:<sport>`
+/// entry, ticket 17), so its sessions have a name and a sport.
+pub fn follow_unfetched(
+    conn: &Connection,
+    follow: &str,
+    c: &crate::schedule::Competition,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO followed (follow, name, sport, short) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (follow) DO UPDATE SET name = ?2, sport = ?3, short = ?4",
+        params![follow, c.name, c.sport, c.short],
+    )
+    .map(drop)
+}
+
 /// Notes that request `url` was answered at `at` without events (a 4xx),
 /// so it waits until due again.
 pub fn listed_answered(
@@ -182,7 +203,10 @@ pub struct FollowedStatus {
 pub fn followed_status(conn: &Connection) -> rusqlite::Result<Vec<FollowedStatus>> {
     conn.prepare_cached(
         "SELECT f.follow, f.name, f.ok_at, f.error, f.error_at,
-             (SELECT count(*) FROM listed_event e WHERE e.follow = f.follow), f.short
+             -- A guide session is stored once per provider (ticket 17):
+             -- counted once per start.
+             (SELECT count(DISTINCT iif(e.request LIKE 'guide:%', e.start, e.event_id))
+              FROM listed_event e WHERE e.follow = f.follow), f.short
          FROM followed f ORDER BY f.follow",
     )?
     .query_map([], |r| {
@@ -305,7 +329,127 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
         }
     }
     tx.commit()?;
-    Ok(matched.len())
+    Ok(matched.len() + match_sessions(conn, provider_id, now)?)
+}
+
+/// How far ahead [`match_sessions`] reads the guide: past the hub's 48 h.
+const SESSIONS_AHEAD: i64 = 3 * 86_400;
+
+/// Builds the sessions of every followed `guide:<sport>` entry from
+/// `provider_id`'s guide (ticket 17, [`crate::schedule::guide::sessions`]),
+/// in place of the ones built before: each a `listed_event` whose request
+/// is `guide:<provider_id>`, with its programmes in `listed_programme`.
+/// Programmes from a day back to [`SESSIONS_AHEAD`] are read, only those
+/// whose title has `live` and one of the followed sports' words. Returns
+/// the airings stored.
+pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<usize> {
+    let request = format!("guide:{provider_id}");
+    let sports: Vec<(String, &str)> = conn
+        .prepare_cached("SELECT follow FROM followed WHERE follow LIKE 'guide:%' ORDER BY follow")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .filter_map(|f| {
+            let f = match f {
+                Ok(f) => f,
+                Err(e) => return Some(Err(e)),
+            };
+            let sport = crate::fixture::SPORTS
+                .iter()
+                .find(|(s, _)| Some(*s) == f.strip_prefix("guide:"))?
+                .0;
+            Some(Ok((f, sport)))
+        })
+        .collect::<rusqlite::Result<_>>()?;
+    let mut built: Vec<(&str, crate::schedule::guide::Session)> = Vec::new();
+    if !sports.is_empty() {
+        let words: Vec<String> = sports
+            .iter()
+            .flat_map(|(_, s)| {
+                crate::fixture::SPORTS
+                    .iter()
+                    .filter(move |(n, _)| n == s)
+                    .flat_map(|(_, ws)| ws.iter())
+            })
+            .map(|w| format!("%{w}%"))
+            .collect();
+        let like = (4..4 + words.len())
+            .map(|n| format!("p.title LIKE ?{n}"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let (from, until) = (now - LONGEST_MATCH, now + SESSIONS_AHEAD);
+        let mut args: Vec<&dyn rusqlite::ToSql> = vec![&provider_id, &from, &until];
+        args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
+        let programmes: Vec<crate::schedule::guide::Programme> = conn
+            .prepare_cached(&format!(
+                "SELECT p.epg_channel_id, p.start, p.stop, p.title FROM programme p
+                 WHERE p.provider_id = ?1 AND p.stop > ?2 AND p.start < ?3
+                   AND p.title LIKE '%live%' AND ({like})"
+            ))?
+            .query_map(args.as_slice(), |r| {
+                Ok(crate::schedule::guide::Programme {
+                    channel: r.get(0)?,
+                    start: r.get(1)?,
+                    stop: r.get(2)?,
+                    title: r.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for (follow, sport) in &sports {
+            for s in crate::schedule::guide::sessions(sport, &programmes) {
+                built.push((follow, s));
+            }
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM listed_programme WHERE provider_id = ?1",
+        [provider_id],
+    )?;
+    tx.execute("DELETE FROM listed_event WHERE request = ?1", [&request])?;
+    let mut airings = 0;
+    {
+        let mut event = tx.prepare_cached(
+            "INSERT OR REPLACE INTO listed_event
+                 (follow, event_id, start, title, home_keys, away_keys, request)
+             VALUES (?1, ?2, ?3, ?4, '', '', ?5)",
+        )?;
+        let mut airing = tx.prepare_cached(
+            "INSERT OR REPLACE INTO listed_programme
+                 (provider_id, epg_channel_id, start, follow, event_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (follow, s) in &built {
+            // Per provider: each guide has its own sessions.
+            let id = format!("{provider_id}/{}", s.start);
+            event.execute(params![follow, id, s.start, s.title, request])?;
+            for (channel, start) in &s.airings {
+                airings += airing.execute(params![provider_id, channel, start, follow, id])?;
+            }
+        }
+    }
+    tx.execute(
+        "UPDATE followed SET ok_at = ?1 WHERE follow LIKE 'guide:%'",
+        [now],
+    )?;
+    tx.commit()?;
+    Ok(airings)
+}
+
+/// The `FROM` and `WHERE` of the window's guide sessions (ticket 17): each
+/// listed event `e` with one of its programmes `p` on channel `c`, not
+/// ended at `?2` and starting before `?3`, on a channel no category or
+/// rule hides.
+fn sessions_from() -> String {
+    format!(
+        "FROM listed_event e
+         CROSS JOIN listed_programme s
+         CROSS JOIN programme p
+         CROSS JOIN channel c
+         WHERE s.provider_id = ?1 AND s.follow = e.follow AND s.event_id = e.event_id
+           AND p.provider_id = ?1 AND p.epg_channel_id = s.epg_channel_id AND p.start = s.start
+           AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+           AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
+           AND p.stop > ?2 AND {NOT_HIDDEN} AND {NOT_RULED}"
+    )
 }
 
 /// The schedule-first hub's rows (SPEC 8.2) as `r`: listed events
@@ -313,7 +457,8 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
 /// `?2`, one row each, at the event's start, with its competition's name
 /// and sport (`Other` when not stored), and `first`, the earliest start
 /// of its sport's rows: the rows are in sections per sport, ordered by
-/// `(first, sport, start, key)` (ticket 19). Categories marked sport
+/// `(first, sport, start, key)` (ticket 19). A session from the guide
+/// (ticket 17) is read through its programmes. Categories marked sport
 /// (ticket 10) do not apply: the listing already says it is a match, and
 /// on the user's providers 9 of 22 and 9 of 46 rows aired only on
 /// channels no sport word names (`--probe-listed`, 2026-12-13).
@@ -321,9 +466,7 @@ fn listed_rows() -> String {
     format!(
         "WITH g AS (
            SELECT e.start AS start, max({MATCH_STOP}) AS stop, {KEY} AS key, e.title AS title,
-               (SELECT f.name FROM followed f WHERE f.follow = e.follow) AS name,
-               coalesce((SELECT f.sport FROM followed f WHERE f.follow = e.follow),
-                        '{OTHER}') AS sport
+               {NAME} AS name, {SPORT} AS sport
            FROM listed_event e
            -- CROSS JOIN keeps this order: from the few listed events out,
            -- not a scan of the provider's fixtures (75 ms on the stress
@@ -337,10 +480,20 @@ fn listed_rows() -> String {
              AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
              AND {MATCH_STOP} > ?2 AND {AIRING}
              AND {NOT_HIDDEN} AND {NOT_RULED}
+           GROUP BY e.follow, e.event_id
+           UNION ALL
+           -- Sessions from the guide (ticket 17): their programmes.
+           SELECT e.start, max(p.stop), {KEY}, e.title, {NAME}, {SPORT}
+           {SESSIONS}
            GROUP BY e.follow, e.event_id),
          r AS (SELECT g.*, min(g.start) OVER (PARTITION BY g.sport) AS first FROM g)",
         AIRING = airing("p"),
-        OTHER = crate::schedule::OTHER,
+        SESSIONS = sessions_from(),
+        NAME = "(SELECT f.name FROM followed f WHERE f.follow = e.follow)",
+        SPORT = format!(
+            "coalesce((SELECT f.sport FROM followed f WHERE f.follow = e.follow), '{}')",
+            crate::schedule::OTHER
+        ),
     )
 }
 
@@ -523,7 +676,21 @@ pub fn listed_channels(
                      AND NOT EXISTS (SELECT 1 FROM category k
                                      WHERE k.provider_id = ?1 AND k.kind = 'live'
                                        AND k.category_id = c.category_id AND NOT k.shown)
-                   GROUP BY c.rowid, p.fixture, p.kickoff) a
+                   GROUP BY c.rowid, p.fixture, p.kickoff
+                   UNION ALL
+                   -- A session's programmes (ticket 17): no teams key.
+                   SELECT c.rowid, '', p.start, p.start
+                   FROM listed_programme s
+                   CROSS JOIN programme p
+                        ON p.provider_id = s.provider_id AND p.epg_channel_id = s.epg_channel_id
+                       AND p.start = s.start
+                   CROSS JOIN channel c INDEXED BY channel_by_guide ON c.provider_id = p.provider_id
+                                 AND c.guide_id = p.epg_channel_id
+                   WHERE s.provider_id = ?1 AND s.follow = ?3 AND s.event_id = ?4
+                     AND p.stop > ?2 AND c.shown
+                     AND NOT EXISTS (SELECT 1 FROM category k
+                                     WHERE k.provider_id = ?1 AND k.kind = 'live'
+                                       AND k.category_id = c.category_id AND NOT k.shown)) a
              JOIN channel c ON c.rowid = a.channel
              GROUP BY c.rowid
              ORDER BY iif(min(a.kickoff) <= ?2, 0, min(a.kickoff)),
@@ -572,8 +739,12 @@ pub fn listed_texts(
            AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
            AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
            AND {MATCH_STOP} > ?2 AND {AIRING}
-           AND {NOT_HIDDEN} AND {NOT_RULED}",
+           AND {NOT_HIDDEN} AND {NOT_RULED}
+         UNION
+         SELECT {KEY}, c.name
+         {SESSIONS}",
         AIRING = airing("p"),
+        SESSIONS = sessions_from(),
     ))?;
     let rows = stmt.query_map(params![provider_id, now, until], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))

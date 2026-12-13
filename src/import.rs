@@ -2417,6 +2417,97 @@ pub(crate) mod tests {
         (dir, conn)
     }
 
+    /// Ticket 17: darts and snooker sessions from the guide. A darts
+    /// session on two channels is one row with both; a snooker session is
+    /// one row; a replay, highlights and an event channel's run make none.
+    #[test]
+    fn guide_sessions_are_rows() {
+        let (_dir, mut conn) = db();
+        let chans: Vec<String> = (1..=4)
+            .map(|id| {
+                format!(
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
+                )
+            })
+            .collect();
+        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
+        let prog = |ch: i64, h: i64, len: i64, title: &str| {
+            let start = NOW + h * 3600;
+            format!(
+                r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
+                xmltv_stamp(start, 0),
+                xmltv_stamp(start + len * 3600, 0),
+            )
+        };
+        let mut body = [
+            prog(1, 2, 4, "Live: Harbour Darts Masters"),
+            prog(2, 2, 4, "Live Harbour Darts Masters"),
+            prog(3, 3, 2, "Live Snooker: Coast Open"),
+            prog(3, 10, 2, "Live Darts Replay"),
+            prog(3, 12, 1, "Live Darts Highlights"),
+        ]
+        .concat();
+        for i in 0..4 {
+            body.push_str(&prog(4, 20 + i * 6, 6, "Live | Darts | Day 1"));
+        }
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        for (f, name, sport, short) in [
+            ("guide:darts", "Darts", "Darts", "PDC"),
+            ("guide:snooker", "Snooker", "Snooker", "WST"),
+        ] {
+            store::follow_unfetched(
+                &conn,
+                f,
+                &crate::schedule::Competition {
+                    id: "",
+                    short,
+                    name,
+                    sport,
+                },
+            )
+            .unwrap();
+        }
+        // Twice: the second rebuilds in place of the first.
+        store::match_listed(&conn, "p", NOW).unwrap();
+        assert_eq!(store::match_listed(&conn, "p", NOW).unwrap(), 3);
+        let names = std::collections::HashMap::new();
+        let until = NOW + 48 * 3600;
+        // The competition's name is its sport's here.
+        let rows: Vec<(i64, String, i64, Option<String>)> =
+            store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names)
+                .unwrap()
+                .into_iter()
+                .inspect(|r| assert_eq!(r.sport, r.competition))
+                .map(|r| ((r.start - NOW) / 3600, r.title, r.channels, r.competition))
+                .collect();
+        let row = |h, title: &str, n, name: &str| (h, title.to_string(), n, Some(name.to_string()));
+        assert_eq!(
+            rows,
+            [
+                row(2, "Harbour Darts Masters", 2, "Darts"),
+                row(3, "Snooker: Coast Open", 1, "Snooker"),
+            ]
+        );
+        let darts = format!("guide:darts\tp/{}", NOW + 2 * 3600);
+        let (channels, n) = store::listed_channels(&conn, "p", NOW, &darts, 8).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(channels[0].fixture, "");
+        assert_eq!(channels[0].slot, NOW + 2 * 3600);
+        let texts = store::listed_texts(&conn, "p", NOW, until, &names).unwrap();
+        assert_eq!(texts[0].channels, ["Channel 1", "Channel 2"]);
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW, until, None).unwrap(),
+            2
+        );
+        // Snooker no longer followed: its session goes.
+        store::prune_listed(&conn, &["guide:darts".into()], NOW - 86_400).unwrap();
+        store::match_listed(&conn, "p", NOW).unwrap();
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW, until, None).unwrap(),
+            1
+        );
+    }
+
     /// Three sports' matches, a hockey one live.
     pub(crate) const SECTIONED: [(&str, &str, i64, &str, &str); 6] = [
         ("fake:cup", "Football", 10, "Harbour Rovers", "Summit City"),
@@ -3325,7 +3416,7 @@ pub(crate) mod tests {
     /// guide above, sides in letters, with 400 listed events made from
     /// fixtures spread over the window (a sixth with one side respelled),
     /// in three competitions of three sports, so the rows are in sections
-    /// (ticket 19),
+    /// (ticket 19), and darts followed from the guide (ticket 17);
     /// the match, and the
     /// schedule-first hub read by pages of 100, three times:
     /// `cargo test --release listed_read_time -- --ignored --nocapture`.
@@ -3394,6 +3485,18 @@ pub(crate) mod tests {
             let url = format!("fake://{follow}");
             store::save_listing(&conn, follow, sport, &url, &listing, NOW).unwrap();
         }
+        // Ticket 17: a sport followed from the guide, so each match scans
+        // the guide's titles for its sessions.
+        store::follow_unfetched(
+            &conn,
+            "guide:darts",
+            crate::schedule::source("guide")
+                .unwrap()
+                .catalogue()
+                .first()
+                .unwrap(),
+        )
+        .unwrap();
         let plan: Vec<String> = conn
             .prepare(&format!("EXPLAIN QUERY PLAN {}", store::listed_query()))
             .unwrap()

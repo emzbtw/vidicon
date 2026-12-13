@@ -354,12 +354,14 @@ removed later) is reported where it is used.
 `<source>:<id>`: a schedule source (6.5) and its id for the competition.
 An unknown source is refused at load, naming the sources there are. It
 is edited in Settings › Sports: a switch per competition the sources'
-catalogues list (ESPN's 32, grouped by sport), and one per entry no
-catalogue has, added by hand, named as its source calls it with its id
-in the note. Each switch saves the whole list; the fetch (7.2) starts
-on it at once, and an open hub reads again. Each row's note gives the
-sport and source, and once followed `12 matches · fetched 14:02`, or
-`fetching`; a failed last fetch shows its reason under it.
+catalogues list (ESPN's 32 and the guide's darts and snooker, grouped
+by sport), and one per entry no catalogue has, added by hand, named as
+its source calls it with its id in the note. Each switch saves the
+whole list; the fetch (7.2) starts on it at once, and an open hub reads
+again. Each row's note gives the sport and source, and once followed
+`12 matches · fetched 14:02` (`3 sessions · read 14:02` for the
+guide's), or `fetching`; a failed last fetch shows its reason under
+it.
 
 Start provider (ticket 10): `active_provider` if set, which pins it; else the
 provider last switched to with `p` (kept in the database, never written to
@@ -416,6 +418,8 @@ followed      (follow TEXT PK, name NULL, ok_at NULL, error NULL, error_at NULL,
                sport NULL, short NULL)
 listed_airing (provider_id, fixture, kickoff INTEGER, follow, event_id,
                PK (provider_id, fixture, kickoff))
+listed_programme (provider_id, epg_channel_id, start INTEGER, follow, event_id,
+                  PK (provider_id, epg_channel_id, start))
 kept_tag          (provider_id, tag, PK (provider_id, tag))
 recording  (id INTEGER PK, provider_id, stream_id INTEGER, channel, guide_id NULL,
             title NULL, start INTEGER, stop INTEGER, padded_start INTEGER,
@@ -657,7 +661,11 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   goes, with its events, at the next fetch; events go 10 days after
   they start. `listed_airing` is a provider's guide matched to them
   (8.2): an airing `(fixture, kickoff)` belongs to one listed event,
-  written again whole after each guide import and each fetch.
+  written again whole after each guide import and each fetch. A
+  session from the guide (sports hub ticket 17, 6.5) is a listed event
+  built from one provider's guide (`request` is `guide:<provider_id>`,
+  no sides), and `listed_programme` its programmes by their key, both
+  built again whole at the same times.
 - **Channel rules** (ticket 25), per provider, none by default, live only: hide
   channels by name, for providers that file channels by format rather than
   region (an `8K|` category kept for its UK channels that also holds `FR:`
@@ -1455,7 +1463,9 @@ most 5 letters for the hub's badge (sports hub ticket 19); a source can
 tell an entry no catalogue has a sport from its id. A new source is a
 new module and one entry in `schedule::SOURCES`. Builds with the
 `devtools` feature also have `demo`, invented competitions served by
-`tools/demo/` for screenshots.
+`tools/demo/` for screenshots; Settings lists them only while the
+provider shown is the demo's (or one is followed, so it can be turned
+off).
 
 - **ESPN** (`espn`, `research/fixtures-sources.md`): unofficial and
   keyless, `site.api.espn.com/apis/site/v2/sports/<id>/scoreboard
@@ -1477,6 +1487,19 @@ new module and one entry in `schedule::SOURCES`. Builds with the
   2026-12-13. An entry no catalogue has takes its sport from its id's
   first segment (`soccer` football, `football` American football,
   `basketball`, `hockey` ice hockey, `baseball`), else `Other`.
+- **The guide** (`guide`, sports hub ticket 17): for sports with no
+  source (darts and snooker, ticket 15), it fetches nothing. Its
+  catalogue is `darts` (`PDC`) and `snooker` (`WST`); a followed one's
+  sessions are built from each provider's stored guide whenever the
+  listed events are matched (7.2). A session's programmes have `live`
+  and the sport's words (6.1's sport words) in the title, and no
+  replay or highlight word (6.1); an event channel's run of one title on
+  3 or more slots back to back is left out unless its title gives the
+  start, which is then the airing's. Programmes from a day back to 3
+  days ahead are read. Airings of one sport whose times overlap or
+  touch are one session, at the start most of them give (the earliest
+  of a tie), titled as most of them are without `Live` (`Live: Coast
+  Darts Masters` is `Coast Darts Masters`). F1 is ticket 20.
 
 ## 7. Import and refresh
 
@@ -2220,7 +2243,11 @@ branch).
   3 h after the listed start (the build-up to a late finish); both sides
   named beat one, then the nearer start. One side is enough, as a short
   name or a city for the club is common (6.1); youth and women's sides
-  are named otherwise. Later airings are reruns and not the match's. The
+  are named otherwise. Later airings are reruns and not the match's. A
+  session from the guide (sports hub ticket 17, 6.5) is a row the same
+  way, its airings its programmes; its section's heading counts
+  `3 sessions`, and darts and snooker have their own icons. `R` and `S`
+  take the best channel's programme. The
   panel lists the event's airings, the best first as above; `R`
   records the best channel's airing, a run's from its own kick-off
   (ticket 14) following that channel's teams key; `S`, `o`, `/` and

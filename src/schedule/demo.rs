@@ -9,6 +9,10 @@ use std::ops::Range;
 
 pub struct Demo;
 
+/// The demo provider's origin (`tools/demo/`), which also serves its
+/// schedules.
+pub const ORIGIN: &str = "http://127.0.0.1:47811";
+
 const CATALOGUE: [Competition; 5] = [
     c("coast-league", "CL", "Coast League", "Football"),
     c("continental", "CC", "Continental Champions", "Football"),
@@ -37,9 +41,7 @@ impl Source for Demo {
                 .filter(char::is_ascii_digit)
                 .collect();
             Request {
-                url: format!(
-                    "http://127.0.0.1:47811/schedule/{competition}/scoreboard?dates={date}"
-                ),
+                url: format!("{ORIGIN}/schedule/{competition}/scoreboard?dates={date}"),
                 until: (d + 1) * DAY,
             }
         })

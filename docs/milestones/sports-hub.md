@@ -163,8 +163,12 @@ is higher; the guide-first hub stays one key away.
   toggles the guide-first hub, and the header says which is on and
   why when a source failed or nothing is stored. A page of 100 rows
   3.6 ms on the stress guide (`docs/perf/sports-hub.md`).
-- **Ticket 17:** sessions (F1, darts, snooker) on the same shape. The
+- **Ticket 17:** sessions (darts, snooker) on the same shape. The
   Later entry for F1 and the parked filter by sport moved here.
+- **Ticket 20 (split from 17, 2026-12-13):** F1 sessions from
+  Jolpica-F1, measured on the first 2027 weekend before the match is
+  built (no session was in the guide's span). Ticket 08 does not wait
+  for it.
 - **Ticket 19 (planned 2026-12-13):** the schedule-first hub in
   sections per sport, ordered by first kick-off, each row with a short
   competition badge, picked by the user from a mockup. Grouping stays
