@@ -1,6 +1,6 @@
 # 01: Refuse a database newer than the build
 
-Status: open. Blocked by: none.
+Status: done. Blocked by: none.
 
 ## Goal
 
@@ -51,10 +51,10 @@ from here on; v0.4.0 stays as it is.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked by hand: a copy of a database with `user_version` raised
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Checked by hand: a copy of a database with `user_version` raised
   by one, opened by the dev build, shows the error and exits.
-- [ ] `code-review` of the ticket's diff (since the commit the ticket
+- [x] `code-review` of the ticket's diff (since the commit the ticket
   starts from, this file as spec); findings fixed.
 
 ## Out of scope

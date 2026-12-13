@@ -724,6 +724,14 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   kept tags, manual guide mappings and `continue_cleared:<id>`, so a
   provider added again with the same id gets them back. With "Also delete" they
   go too. Files on disk are never touched, `.part` files included.
+- **Migrations**: `store::open` runs the migrations past the database's
+  `user_version`, one transaction for all. When `user_version` is above
+  the build's migration count, a newer build migrated the database, and
+  `open` refuses it before writing anything: `the
+  database is from a newer Vidicon (schema 41, this build knows 39)`.
+  The app stops at start-up and prints it to stderr (schema check
+  ticket 01). An older build that went on would write rows without the
+  newer columns.
 
 ## 6. Xtream client
 

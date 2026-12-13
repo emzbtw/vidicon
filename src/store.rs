@@ -652,6 +652,19 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     }
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
+    // Past this build's migrations, a newer build migrated the database.
+    // This build would write rows without the newer columns, so it refuses
+    // before any write (schema check ticket 01).
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version > MIGRATIONS.len() as i64 {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            Some(format!(
+                "the database is from a newer Vidicon (schema {version}, this build knows {})",
+                MIGRATIONS.len()
+            )),
+        ));
+    }
     conn.pragma_update(None, "journal_mode", "WAL")?;
     // Owner only, as the credentials file: an M3U channel's stored URL can
     // carry the account (M3U ticket 02). SQLite gives its -wal and -shm
@@ -7940,6 +7953,50 @@ mod tests {
             .pragma_query_value(None, "journal_mode", |r| r.get(0))
             .unwrap();
         assert_eq!(mode, "wal");
+    }
+
+    /// `user_version`, `journal_mode` and the schema's SQL, to check a
+    /// database is unchanged.
+    fn state(conn: &Connection) -> (i64, String, Vec<String>) {
+        let version = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        let mode = conn
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .unwrap();
+        let mut stmt = conn
+            .prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+            .unwrap();
+        let sql = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        (version, mode, sql)
+    }
+
+    /// Not in WAL mode, so a `journal_mode` write before the check shows.
+    #[test]
+    fn refuses_a_newer_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        let newer = MIGRATIONS.len() as i64 + 1;
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE later (x)").unwrap();
+            conn.pragma_update(None, "user_version", newer).unwrap();
+        }
+        let before = state(&Connection::open(&path).unwrap());
+        assert_eq!(before.1, "delete");
+        let err = open(&path).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            format!(
+                "the database is from a newer Vidicon (schema {newer}, this build knows {})",
+                MIGRATIONS.len()
+            )
+        );
+        assert_eq!(state(&Connection::open(&path).unwrap()), before);
     }
 
     /// Replaces provider `p`'s series with `(series_id, name)`s.

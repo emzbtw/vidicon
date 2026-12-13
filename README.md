@@ -197,6 +197,10 @@ them, and adds guide sources.
 `--credentials <path>` or `VIDICON_CREDENTIALS` reads the credentials from
 another file. Vidicon refuses a credentials file that other users can read.
 
+Vidicon also refuses a database a newer version has migrated, and the
+window does not open. If it does not start from a launcher, run
+`vidicon` in a terminal to see why.
+
 ### M3U providers
 
 An M3U provider in `credentials.toml`, as the form writes it:
