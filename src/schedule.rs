@@ -7,6 +7,8 @@
 //! Each source is a module behind [`Source`]; a new one is a new module and
 //! an entry in [`SOURCES`].
 
+#[cfg(feature = "devtools")]
+pub mod demo;
 pub mod espn;
 
 use crate::import::Writer;
@@ -48,11 +50,14 @@ pub struct Event {
     pub away: Vec<String>,
 }
 
-/// What one response gives: the competition's name when it says, and its
-/// events.
+/// What one response gives: the competition's name and abbreviation
+/// when it says, and its events.
 #[derive(Debug, Default, PartialEq)]
 pub struct Listing {
     pub name: Option<String>,
+    /// Its abbreviation, for the short code of an entry no catalogue has
+    /// ([`short_code`]).
+    pub short: Option<String>,
     pub events: Vec<Event>,
 }
 
@@ -61,6 +66,8 @@ pub struct Listing {
 pub struct Competition {
     /// The source's id for it.
     pub id: &'static str,
+    /// The hub's badge for it (sports hub ticket 19): at most 5 letters.
+    pub short: &'static str,
     pub name: &'static str,
     /// The picker's group.
     pub sport: &'static str,
@@ -83,6 +90,14 @@ pub trait Source: Sync {
     fn label(&self) -> &'static str;
     /// The competitions it lists that Settings offers.
     fn catalogue(&self) -> &'static [Competition];
+    /// The sport of `competition`: its catalogue entry's, or one the
+    /// source tells from the id.
+    fn sport(&self, competition: &str) -> Option<&'static str> {
+        self.catalogue()
+            .iter()
+            .find(|c| c.id == competition)
+            .map(|c| c.sport)
+    }
     /// The requests for `competition` on the UTC days `days` (days since
     /// 1970), soonest first.
     fn requests(&self, competition: &str, days: Range<i64>) -> Vec<Request>;
@@ -91,7 +106,11 @@ pub trait Source: Sync {
 }
 
 /// Every source, by [`Source::name`].
+#[cfg(not(feature = "devtools"))]
 pub const SOURCES: [&dyn Source; 1] = [&espn::Espn];
+/// Every source, by [`Source::name`], and the demo's for screenshots.
+#[cfg(feature = "devtools")]
+pub const SOURCES: [&dyn Source; 2] = [&espn::Espn, &demo::Demo];
 
 pub fn source(name: &str) -> Option<&'static dyn Source> {
     SOURCES.into_iter().find(|s| s.name() == name)
@@ -142,6 +161,43 @@ impl<'a> Follow<'a> {
     pub fn known(&self) -> Option<&'static Competition> {
         self.source.catalogue().iter().find(|c| c.id == self.id)
     }
+
+    /// Its sport, the hub's section (sports hub ticket 19): the source's
+    /// ([`Source::sport`]), else [`OTHER`].
+    pub fn sport(&self) -> &'static str {
+        self.source.sport(self.id).unwrap_or(OTHER)
+    }
+}
+
+/// The hub's section for a competition of no known sport.
+pub const OTHER: &str = "Other";
+
+/// The sport of a `follow` entry, [`OTHER`] when it is not valid.
+pub fn sport_of(entry: &str) -> &'static str {
+    Follow::parse(entry).map_or(OTHER, |f| f.sport())
+}
+
+/// The hub's badge for a `follow` entry (sports hub ticket 19): its
+/// catalogue entry's short code; else the abbreviation its answer gave
+/// (`fetched`), when one word of at most 5 letters; else the first
+/// letters of `name`'s words, at most 5 (`UEFA Champions League`: `UCL`).
+pub fn short_code(entry: &str, fetched: Option<&str>, name: &str) -> String {
+    if let Some(c) = Follow::parse(entry).ok().and_then(|f| f.known()) {
+        return c.short.to_owned();
+    }
+    if let Some(s) = fetched
+        .map(str::trim)
+        .filter(|s| (1..=5).contains(&s.chars().count()) && !s.contains(char::is_whitespace))
+    {
+        return s.to_uppercase();
+    }
+    let short: String = name
+        .split(|c: char| c.is_whitespace() || c == '-' || c == '/')
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .flat_map(char::to_uppercase)
+        .take(5)
+        .collect();
+    if short.is_empty() { "?".into() } else { short }
 }
 
 /// The valid entries of `follow`, invalid ones dropped (the config check
@@ -241,6 +297,10 @@ pub async fn pass(
         if let Err(e) = store::prune_listed(&conn, &keys, now - BACK_DAYS * DAY) {
             log::error!("pruning schedules: {e}");
         }
+        let sports: Vec<(String, &str)> = follows.iter().map(|f| (f.key(), f.sport())).collect();
+        if let Err(e) = store::set_followed_sports(&conn, &sports) {
+            log::error!("saving schedules: {e}");
+        }
         for (i, f) in follows.iter().enumerate() {
             for r in f.source.requests(f.id, days.clone()) {
                 let fetched = store::listed_fetched(&conn, &r.url).unwrap_or_else(|e| {
@@ -314,7 +374,7 @@ pub async fn pass(
         let saved = match outcome {
             Ok(listing) => {
                 changed = true;
-                store::save_listing(&conn, &f.key(), &r.url, &listing, at)
+                store::save_listing(&conn, &f.key(), f.sport(), &r.url, &listing, at)
                     .map_err(|e| format!("saving schedule: {e}"))
             }
             Err(e) => {
@@ -380,6 +440,7 @@ pub mod fake {
 
     pub const CATALOGUE: [Competition; 1] = [Competition {
         id: "cup",
+        short: "HC",
         name: "Harbour Cup",
         sport: "Football",
     }];
@@ -406,6 +467,7 @@ pub mod fake {
                 serde_json::from_slice(body).map_err(|e| e.to_string())?;
             Ok(Listing {
                 name: Some("Harbour Cup".into()),
+                short: None,
                 events: events
                     .into_iter()
                     .map(|(id, start, home, away)| Event {
@@ -424,6 +486,55 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sports hub ticket 19: a catalogue entry's short code is its own;
+    /// a hand-added one's is its answer's abbreviation when short, else
+    /// its name's first letters, at most 5.
+    #[test]
+    fn short_codes() {
+        assert_eq!(short_code("espn:soccer/uefa.champions", None, "x"), "UCL");
+        assert_eq!(
+            short_code(
+                "espn:basketball/mens-college-basketball",
+                Some("NCAAM"),
+                "x"
+            ),
+            "NCAAM"
+        );
+        assert_eq!(
+            short_code("espn:soccer/hbr.2", Some("hcl"), "Harbour"),
+            "HCL"
+        );
+        // ESPN's football abbreviations are mostly names.
+        assert_eq!(
+            short_code(
+                "espn:soccer/hbr.cup",
+                Some("Harbour Cup"),
+                "Northern Harbour Challenge Cup"
+            ),
+            "NHCC"
+        );
+        assert_eq!(
+            short_code(
+                "espn:soccer/hbr.3",
+                None,
+                "Coast and Isles Northern Premier League"
+            ),
+            "CAINP"
+        );
+        assert_eq!(short_code("espn:soccer/hbr.4", None, "soccer/hbr.4"), "SH");
+    }
+
+    /// Sports hub ticket 19: a hand-added entry's sport comes from its
+    /// id's first segment, else it is `Other`.
+    #[test]
+    fn sports_of_entries() {
+        assert_eq!(sport_of("espn:hockey/nhl"), "Ice hockey");
+        assert_eq!(sport_of("espn:soccer/hbr.1"), "Football");
+        assert_eq!(sport_of("espn:football/hbr-league"), "American football");
+        assert_eq!(sport_of("espn:rugby/hbr"), OTHER);
+        assert_eq!(sport_of("nowhere:x"), OTHER);
+    }
 
     #[test]
     fn entries_name_a_source_and_its_id() {
@@ -487,8 +598,22 @@ mod tests {
             ("fake:cup", 1, &None)
         );
         assert_eq!(s.name.as_deref(), Some("Harbour Cup"));
+        // Its sport, the hub's section (ticket 19).
+        let sport = |w: &Writer| -> Option<String> {
+            w.lock()
+                .unwrap()
+                .query_row("SELECT sport FROM followed", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(sport(&writer).as_deref(), Some("Football"));
 
-        // Due again; the source is down.
+        // Due again; the source is down. A sport not stored (a database
+        // from before migration 41) is set all the same.
+        writer
+            .lock()
+            .unwrap()
+            .execute_batch("UPDATE followed SET sport = NULL")
+            .unwrap();
         writer
             .lock()
             .unwrap()
@@ -499,6 +624,7 @@ mod tests {
             .unwrap();
         let down = |_: String| -> Got { Box::pin(async { Err("connection refused".into()) }) };
         pass(&writer, &follows, &down, &|| false, &mut gate, &limits, &tx).await;
+        assert_eq!(sport(&writer).as_deref(), Some("Football"));
         let s = &status(&writer)[0];
         assert_eq!(s.events, 1);
         let (error, _) = s.error.as_ref().unwrap();

@@ -1,6 +1,6 @@
 # 19: Sport sections and competition badges in the schedule-first hub
 
-Status: open. Blocked by: 16 (done).
+Status: done (2026-12-13). Blocked by: 16 (done).
 
 ## Goal
 
@@ -85,10 +85,10 @@ and → switch variants). Settled with the user:
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Page budget met on the stress guide; recorded.
-- [ ] Screenshot against the demo; checked by the user.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Page budget met on the stress guide; recorded.
+- [x] Screenshot against the demo; checked by the user.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 ## Out of scope
 

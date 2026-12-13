@@ -1934,6 +1934,24 @@ struct Hub {
     listed: Cell<bool>,
     /// Each followed competition's name, by its `follow` entry.
     names: RefCell<HashMap<String, String>>,
+    /// Each followed competition's badge, by its `follow` entry: its
+    /// short code and its tint, its place among the followed of its sport
+    /// (ticket 19).
+    badges: RefCell<HashMap<String, (String, i32)>>,
+    /// The schedule-first hub's sections for the window (ticket 19), in
+    /// order; none in the guide-first hub.
+    all_sections: RefCell<Vec<store::ListedSection>>,
+    /// The sections shown: `all_sections`, or the filter's. Each is a
+    /// heading item in the model before its rows.
+    sections: RefCell<Vec<store::ListedSection>>,
+}
+
+/// A hub model item (ticket 19): the `n`th match shown, or the heading
+/// of section `k`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum HubEntry {
+    Match(usize),
+    Heading(usize),
 }
 
 impl Hub {
@@ -1944,15 +1962,64 @@ impl Hub {
         let until = now + HUB_AHEAD;
         self.window.set((now, until));
         self.pages.borrow_mut().clear();
+        let sections = if self.listed.get() {
+            store::listed_sections(&self.conn, provider_id, now, until)
+        } else {
+            Ok(Vec::new())
+        };
+        self.all_sections
+            .replace(sections.as_ref().cloned().unwrap_or_default());
         self.unfilter();
         let count = if self.listed.get() {
-            store::listed_count(&self.conn, provider_id, now, until, None)
+            sections.map(|s| s.iter().map(|s| s.rows).sum())
         } else {
             store::fixture_count(&self.conn, provider_id, now, until, None)
         };
         self.count.set(*count.as_ref().unwrap_or(&0));
         self.notify.reset();
         count.map(|_| ())
+    }
+
+    /// What model item `i` is (ticket 19).
+    fn item(&self, i: usize) -> HubEntry {
+        let (mut at, mut before) = (0, 0);
+        for (k, s) in self.sections.borrow().iter().enumerate() {
+            if i == at {
+                return HubEntry::Heading(k);
+            }
+            if i <= at + s.rows {
+                return HubEntry::Match(before + i - at - 1);
+            }
+            at += s.rows + 1;
+            before += s.rows;
+        }
+        HubEntry::Match(i - (at - before))
+    }
+
+    /// The item to select for item `i`, within the items: `i`, or for a
+    /// section's heading, which is never selected, the match after it, or
+    /// going up (`down` false) the one before (ticket 19).
+    fn snap(&self, i: usize, down: bool) -> usize {
+        let i = i.min(self.row_count().saturating_sub(1));
+        match self.item(i) {
+            HubEntry::Match(_) => i,
+            HubEntry::Heading(_) if down || i == 0 => i + 1,
+            HubEntry::Heading(_) => i - 1,
+        }
+    }
+
+    /// The model item of the `n`th match shown: after the headings of its
+    /// section and those before it.
+    fn index_of(&self, n: usize) -> usize {
+        let sections = self.sections.borrow();
+        let mut before = 0;
+        for (k, s) in sections.iter().enumerate() {
+            if n < before + s.rows {
+                return n + k + 1;
+            }
+            before += s.rows;
+        }
+        n + sections.len()
     }
 
     /// Whether its rows are `provider_id`'s.
@@ -1964,6 +2031,7 @@ impl Hub {
     fn close(&self) {
         self.count.set(0);
         self.pages.borrow_mut().clear();
+        self.all_sections.borrow_mut().clear();
         self.unfilter();
         self.notify.reset();
     }
@@ -1983,16 +2051,42 @@ impl Hub {
     }
 
     /// Shows the rows matching `query`, best first, or with an empty one
-    /// the pages again. The texts must be read.
+    /// the pages again. The texts must be read. In the schedule-first hub
+    /// the rows stay in sections per sport (ticket 19): each section
+    /// where its best row falls, its rows best first.
     fn match_query(&self, search: &mut search::Search, query: &str) {
-        let shown = match query {
+        let texts = self.texts.borrow();
+        let mut shown = match query {
             "" => None,
-            _ => self
-                .texts
-                .borrow()
-                .as_ref()
-                .map(|t| t.matching(search, query)),
+            _ => texts.as_ref().map(|t| t.matching(search, query)),
         };
+        let mut sections = Vec::new();
+        if let (Some(shown), Some(texts), true) = (&mut shown, &*texts, self.listed.get()) {
+            let sport = |at: usize| texts.rows[at].sport.as_deref().unwrap_or_default();
+            for &at in shown.iter() {
+                let start = texts.rows[at].start;
+                match sections
+                    .iter_mut()
+                    .find(|s: &&mut store::ListedSection| s.sport == sport(at))
+                {
+                    Some(s) => {
+                        s.first = s.first.min(start);
+                        s.rows += 1;
+                    }
+                    None => sections.push(store::ListedSection {
+                        sport: sport(at).to_owned(),
+                        first: start,
+                        rows: 1,
+                    }),
+                }
+            }
+            shown.sort_by_key(|&at| sections.iter().position(|s| s.sport == sport(at)));
+        }
+        drop(texts);
+        if shown.is_none() {
+            sections = self.all_sections.borrow().clone();
+        }
+        self.sections.replace(sections);
         self.shown.replace(shown);
         self.found.borrow_mut().clear();
         self.notify.reset();
@@ -2002,6 +2096,7 @@ impl Hub {
     fn unfilter(&self) {
         self.texts.replace(None);
         self.shown.replace(None);
+        self.sections.replace(self.all_sections.borrow().clone());
         self.found.borrow_mut().clear();
         self.notify.reset();
     }
@@ -2011,15 +2106,18 @@ impl Hub {
         self.shown.borrow().as_ref().map(Vec::len)
     }
 
-    /// Where the filter shows the row keyed `(start, key)`, if it does.
+    /// The model item where the filter shows the row keyed `(start, key)`,
+    /// if it does.
     fn shown_position(&self, start: i64, key: &str) -> Option<usize> {
         let texts = self.texts.borrow();
         let rows = &texts.as_ref()?.rows;
-        self.shown
+        let n = self
+            .shown
             .borrow()
             .as_ref()?
             .iter()
-            .position(|&at| rows[at].start == start && rows[at].key == key)
+            .position(|&at| rows[at].start == start && rows[at].key == key)?;
+        Some(self.index_of(n))
     }
 
     /// The filter's row at position `at` in the texts, with its best
@@ -2046,25 +2144,41 @@ impl Hub {
             competition: t.competition,
             channels,
             best: best.pop()?,
+            sport: t.sport,
         };
         self.found.borrow_mut().insert(at, row.clone());
         Some(row)
     }
 
-    /// Where the row keyed `(start, key)` is now, or the row after it if it
-    /// has gone.
-    fn position(&self, start: i64, key: &str) -> usize {
+    /// Where row `r` is now as a model item, or the row after it if it has
+    /// gone.
+    fn position(&self, r: &store::FixtureRow) -> usize {
         let (now, until) = self.window.get();
         let id = self.provider_id.borrow();
-        if self.listed.get() {
-            store::listed_count(&self.conn, &id, now, until, Some((start, key)))
-        } else {
-            store::fixture_count(&self.conn, &id, now, until, Some((start, key)))
+        let n = match self.listed_at(r) {
+            Some(at) => store::listed_count(&self.conn, &id, now, until, Some(at)),
+            None if self.listed.get() => Ok(0),
+            None => store::fixture_count(&self.conn, &id, now, until, Some((r.start, &r.key))),
         }
         .unwrap_or_else(|e| {
             log::error!("reading fixtures: {e}");
             0
-        })
+        });
+        self.index_of(n)
+    }
+
+    /// Where listed row `r` is in the schedule-first hub's order: its
+    /// section's first start, its sport, its start and key; `None` for the
+    /// guide's rows, or a sport no longer in the window.
+    fn listed_at<'a>(&self, r: &'a store::FixtureRow) -> Option<store::ListedAt<'a>> {
+        let sport = r.sport.as_deref()?;
+        let first = self
+            .all_sections
+            .borrow()
+            .iter()
+            .find(|s| s.sport == sport)?
+            .first;
+        Some((first, sport, r.start, &r.key))
     }
 
     /// Page `n`, read after the nearest page before it that is held, or
@@ -2075,21 +2189,23 @@ impl Hub {
         }
         let pages = self.pages.borrow();
         let before = pages.keys().filter(|&&k| k < n).max().copied();
-        let after = before.and_then(|k| pages[&k].last().map(|r| (r.start, r.key.clone())));
+        let after = before.and_then(|k| pages[&k].last().cloned());
         let skip = match (before, &after) {
             (Some(k), Some(_)) => (n - k - 1) * HUB_PAGE,
             _ => n * HUB_PAGE,
         };
         drop(pages);
         let (now, until) = self.window.get();
-        let (id, after) = (
-            self.provider_id.borrow(),
-            after.as_ref().map(|(s, k)| (*s, k.as_str())),
-        );
+        let id = self.provider_id.borrow();
         let rows = if self.listed.get() {
             let names = self.names.borrow();
+            let (after, skip) = match after.as_ref().map(|r| self.listed_at(r)) {
+                Some(None) => (None, n * HUB_PAGE),
+                at => (at.flatten(), skip),
+            };
             store::listed_fixtures(&self.conn, &id, now, until, after, skip, HUB_PAGE, &names)
         } else {
+            let after = after.as_ref().map(|r| (r.start, r.key.as_str()));
             store::fixtures(&self.conn, &id, now, until, after, skip, HUB_PAGE)
         }
         .inspect_err(|e| log::error!("reading fixtures: {e}"))
@@ -2104,7 +2220,11 @@ impl Hub {
         Some(page)
     }
 
+    /// Model item `i`'s match, `None` for a heading.
     fn row(&self, i: usize) -> Option<store::FixtureRow> {
+        let HubEntry::Match(i) = self.item(i) else {
+            return None;
+        };
         let at = self.shown.borrow().as_ref().map(|s| s.get(i).copied());
         match at {
             Some(at) => self.found_row(at?),
@@ -2133,30 +2253,32 @@ impl Model for Hub {
     type Data = HubItem;
 
     fn row_count(&self) -> usize {
-        self.shown_count().unwrap_or(self.count.get())
+        self.shown_count().unwrap_or(self.count.get()) + self.sections.borrow().len()
     }
 
     fn row_data(&self, i: usize) -> Option<HubItem> {
         let now = import::unix_now();
+        if let HubEntry::Heading(k) = self.item(i) {
+            return self.sections.borrow().get(k).map(|s| hub_heading(s, now));
+        }
         let r = self.row(i)?;
         // The first row of its day says the day; live rows say minutes
-        // played instead, so the first row after them says `Today`. Rows
-        // the filter shows, best match first, each say theirs.
+        // played instead, so the first row after them says `Today`, as
+        // does a section's first. Rows the filter shows, best match
+        // first, each say theirs.
         let first = self.shown_count().is_some()
             || i.checked_sub(1)
                 .and_then(|p| self.row(p))
                 .is_none_or(|p| p.start <= now || hub_day(p.start, now) != hub_day(r.start, now));
         let mut item = hub_item(&r, first, now);
-        // A listed row's sport is its competition's (ticket 16).
-        if self.listed.get()
-            && let Some(sport) = r
-                .key
-                .split_once('\t')
-                .and_then(|(f, _)| crate::schedule::Follow::parse(f).ok()?.known())
-                .map(|c| c.sport.to_lowercase())
-            && let Some(i) = SPORT_ICONS.iter().position(|&s| s == sport)
-        {
-            item.sport = i as i32 + 1;
+        // A listed row's badge is its competition's, in its icon's place
+        // (ticket 19).
+        if self.listed.get() {
+            let follow = r.key.split_once('\t').map_or(r.key.as_str(), |(f, _)| f);
+            if let Some((short, tint)) = self.badges.borrow().get(follow) {
+                item.badge = short.as_str().into();
+                item.tint = *tint;
+            }
         }
         Some(item)
     }
@@ -2215,6 +2337,35 @@ fn hub_mode(
     } else {
         (false, format!("No schedules, so every match{failures}"))
     }
+}
+
+/// Each followed competition's badge in the schedule-first hub (ticket
+/// 19): its [`crate::schedule::short_code`], and its tint, its place
+/// among the followed of its sport in `follow`'s order, so two of one
+/// section differ.
+fn follow_badges(
+    follow: &[String],
+    status: &[store::FollowedStatus],
+    names: &HashMap<String, String>,
+) -> HashMap<String, (String, i32)> {
+    let mut of_sport: HashMap<&str, i32> = HashMap::new();
+    follow
+        .iter()
+        .map(|entry| {
+            let n = of_sport
+                .entry(crate::schedule::sport_of(entry))
+                .or_default();
+            let tint = *n;
+            *n += 1;
+            let fetched = status
+                .iter()
+                .find(|s| &s.follow == entry)
+                .and_then(|s| s.short.as_deref());
+            let name = names.get(entry).map_or(entry.as_str(), String::as_str);
+            let short = crate::schedule::short_code(entry, fetched, name);
+            (entry.clone(), (short, tint))
+        })
+        .collect()
 }
 
 /// Each followed competition's name: the source's catalogue's, else the
@@ -2278,6 +2429,38 @@ fn hub_item(r: &store::FixtureRow, first: bool, now: i64) -> HubItem {
             Default::default()
         },
         sport: sport_icon(r),
+        ..Default::default()
+    }
+}
+
+/// A section's heading in the schedule-first hub (ticket 19): its sport's
+/// icon and name, its matches, and its next kick-off: `Live now`, `Next
+/// 22:15`, `Next 00:30 tomorrow` or the weekday after.
+fn hub_heading(s: &store::ListedSection, now: i64) -> HubItem {
+    let next = if s.first <= now {
+        "Live now".to_owned()
+    } else {
+        match days_between(s.first, now) {
+            0 => format!("Next {}", clock(s.first)),
+            1 => format!("Next {} tomorrow", clock(s.first)),
+            _ => format!("Next {} {}", clock(s.first), hub_day(s.first, now)),
+        }
+    };
+    let sport = s.sport.to_lowercase();
+    HubItem {
+        heading: true,
+        title: s.sport.as_str().into(),
+        count: if s.rows == 1 {
+            "1 match".into()
+        } else {
+            format!("{} matches", s.rows).into()
+        },
+        next: next.into(),
+        sport: SPORT_ICONS
+            .iter()
+            .position(|&i| i == sport)
+            .map_or(0, |i| i as i32 + 1),
+        ..Default::default()
     }
 }
 
@@ -6389,6 +6572,9 @@ impl Screen {
             return self.load_hub(true);
         }
         self.hub.listed.set(listed);
+        self.hub
+            .badges
+            .replace(follow_badges(&self.settings.follow, &status, &names));
         self.hub.names.replace(names);
         self.window().set_hub_note(note.into());
         self.window().set_hub_listed(listed);
@@ -6400,7 +6586,6 @@ impl Screen {
             self.read_hub_texts();
             self.hub.match_query(&mut self.search, &self.hub_query);
         }
-        let n = self.hub.row_count();
         // The schedule-first hub does not use the marks.
         let every = !listed
             && !store::any_sport(&self.conn, &id).unwrap_or_else(|e| {
@@ -6417,13 +6602,13 @@ impl Screen {
             // Not scrolled to: the minute tick leaves a view the wheel moved.
             let at = match (&kept, self.hub.shown_count()) {
                 (None, _) => 0,
-                (Some(r), None) => self.hub.position(r.start, &r.key),
+                (Some(r), None) => self.hub.position(r),
                 (Some(r), Some(_)) => self
                     .hub
                     .shown_position(r.start, &r.key)
                     .unwrap_or(self.hub_selected),
             };
-            self.hub_selected = at.min(n.saturating_sub(1));
+            self.hub_selected = self.hub.snap(at, true);
             w.set_hub_selected(self.hub_selected as i32);
             // Another match selected, as the last one ended: its list closes.
             let same = kept
@@ -6435,7 +6620,11 @@ impl Screen {
             }
             self.hub_detail();
         }
-        log::debug!("sports hub: {n} fixtures in {} µs", t.elapsed().as_micros());
+        log::debug!(
+            "sports hub: {} fixtures in {} µs",
+            self.hub.count.get(),
+            t.elapsed().as_micros()
+        );
     }
 
     /// The header's count: the window's fixtures, or how many of them the
@@ -6498,7 +6687,7 @@ impl Screen {
                 // Stay on the selected fixture among them all.
                 let kept = self.hub.row(self.hub_selected);
                 self.drop_hub_filter();
-                let at = kept.map_or(0, |r| self.hub.position(r.start, &r.key));
+                let at = kept.map_or(0, |r| self.hub.position(&r));
                 self.hub_select(at);
                 return;
             }
@@ -6519,8 +6708,13 @@ impl Screen {
     }
 
     fn hub_select(&mut self, i: usize) {
+        self.hub_select_toward(i, true);
+    }
+
+    /// Selects item `i`, or the match [`Hub::snap`] gives for a heading.
+    fn hub_select_toward(&mut self, i: usize, down: bool) {
         self.hub_channels_open = false;
-        self.hub_selected = i.min(self.hub.row_count().saturating_sub(1));
+        self.hub_selected = self.hub.snap(i, down);
         let w = self.window();
         w.set_hub_selected(self.hub_selected as i32);
         w.invoke_show_hub_selected();
@@ -6749,9 +6943,9 @@ impl Screen {
         let page = self.window().get_page_rows().max(1) as isize;
         let at = |d: isize| self.hub_selected.saturating_add_signed(d);
         match action {
-            Action::Move(d) => self.hub_select(at(d)),
-            Action::HalfPage(d) => self.hub_select(at(d * (page / 2).max(1))),
-            Action::Page(d) => self.hub_select(at(d * page)),
+            Action::Move(d) => self.hub_select_toward(at(d), d > 0),
+            Action::HalfPage(d) => self.hub_select_toward(at(d * (page / 2).max(1)), d > 0),
+            Action::Page(d) => self.hub_select_toward(at(d * page), d > 0),
             Action::Top => self.hub_select(0),
             Action::Bottom => self.hub_select(usize::MAX),
             Action::Play => self.hub_play(self.hub_selected),
@@ -13167,6 +13361,9 @@ pub fn run(
         found: RefCell::default(),
         listed: Cell::new(false),
         names: RefCell::default(),
+        badges: RefCell::default(),
+        all_sections: RefCell::default(),
+        sections: RefCell::default(),
     });
     window.set_hub_rows(ModelRc::from(hub.clone() as Rc<dyn Model<Data = HubItem>>));
     let (index_tx, mut index_rx) = mpsc::unbounded_channel();
@@ -13944,8 +14141,98 @@ mod tests {
         // Cleared: every row, the fixture at its place among them.
         hub.unfilter();
         assert_eq!(hub.row_count(), 2);
-        assert_eq!(hub.position(row.start, &row.key), 0);
+        assert_eq!(hub.position(&row), 0);
         assert_eq!(hub.row(1).unwrap().key, "quarry v ridge");
+    }
+
+    /// Ticket 19: the schedule-first hub's items are a heading per sport
+    /// and its matches, sections in order of first start; moves skip the
+    /// headings, and the count is matches only.
+    #[test]
+    fn hub_sections_and_moves() {
+        use super::*;
+        use crate::import::tests::{NOW, SECTIONED, sectioned_hub};
+        let (_dir, conn) = sectioned_hub(&SECTIONED);
+        let hub = test_hub(conn);
+        hub.listed.set(true);
+        hub.badges.replace(HashMap::from([(
+            "fake:hoops".to_string(),
+            ("CBA".to_string(), 1),
+        )]));
+        hub.load("p", NOW).unwrap();
+        assert_eq!(hub.count.get(), 6);
+        assert_eq!(hub.row_count(), 9);
+        let items: Vec<String> = (0..9)
+            .map(|i| {
+                let item = hub.row_data(i).unwrap();
+                match item.heading {
+                    true => format!("# {} ({})", item.title, item.count),
+                    false => format!("{} [{}]", item.title, item.badge),
+                }
+            })
+            .collect();
+        assert_eq!(
+            items,
+            [
+                "# Ice hockey (2 matches)",
+                "Halcyon Foxes v Mariner Lions []",
+                "Cascade Owls v Willow Bears []",
+                "# Basketball (2 matches)",
+                "Pinnacle Comets v Vantage Pines [CBA]",
+                "Redwood Hawks v Bluefin Kings [CBA]",
+                "# Football (2 matches)",
+                "Quarry United v Lodestar Town []",
+                "Harbour Rovers v Summit City []",
+            ]
+        );
+        assert_eq!(hub.row_data(4).unwrap().tint, 1);
+        assert_eq!(hub.row(0), None);
+        // `j` from a section's last row: the next section's first; `k`
+        // back; `g` and `G` land on matches.
+        assert_eq!(hub.snap(3, true), 4);
+        assert_eq!(hub.snap(3, false), 2);
+        assert_eq!(hub.snap(0, true), 1);
+        assert_eq!(hub.snap(0, false), 1);
+        assert_eq!(hub.snap(usize::MAX, true), 8);
+        // A row's place after a reload is its item.
+        let row = hub.row(5).unwrap();
+        assert_eq!(hub.position(&row), 5);
+        assert_eq!(hub.row(hub.position(&row)), Some(row));
+    }
+
+    /// Ticket 19: a filter keeps the sections that still have a match,
+    /// each with its heading; the guide-first hub has none.
+    #[test]
+    fn hub_filter_keeps_sections_with_matches() {
+        use super::*;
+        use crate::import::tests::{NOW, SECTIONED, sectioned_hub};
+        let (_dir, conn) = sectioned_hub(&SECTIONED);
+        let hub = test_hub(conn);
+        hub.listed.set(true);
+        hub.load("p", NOW).unwrap();
+        let mut search = search::Search::new();
+        hub.read_texts().unwrap();
+        hub.match_query(&mut search, "bluefin");
+        assert_eq!(hub.shown_count(), Some(1));
+        assert_eq!(hub.row_count(), 2);
+        let heading = hub.row_data(0).unwrap();
+        assert!(heading.heading);
+        assert_eq!(
+            (heading.title.as_str(), heading.count.as_str()),
+            ("Basketball", "1 match")
+        );
+        let row = hub.row(1).unwrap();
+        assert_eq!(row.title, "Redwood Hawks v Bluefin Kings");
+        assert_eq!(hub.shown_position(row.start, &row.key), Some(1));
+        hub.unfilter();
+        assert_eq!(hub.row_count(), 9);
+
+        // The guide-first hub: one kick-off order, no headings.
+        hub.listed.set(false);
+        hub.load("p", NOW).unwrap();
+        assert_eq!(hub.row_count(), hub.count.get());
+        assert!(hub.row_count() > 0);
+        assert!((0..hub.row_count()).all(|i| !hub.row_data(i).unwrap().heading));
     }
 
     /// Sports hub ticket 05: `o` lists every shown channel airing the
@@ -14169,6 +14456,7 @@ mod tests {
             vec![FollowedStatus {
                 follow: "espn:x".into(),
                 name: None,
+                short: None,
                 ok_at: Some(1),
                 error: error.map(|e| (e.to_owned(), 2)),
                 events,
@@ -14224,6 +14512,7 @@ mod tests {
         let status = [FollowedStatus {
             follow: "espn:soccer/eng.1".into(),
             name: Some("Premier".into()),
+            short: None,
             ok_at: Some(100),
             error: Some(("ESPN answered 503".into(), 200)),
             events: 12,
@@ -14262,6 +14551,9 @@ mod tests {
             found: RefCell::default(),
             listed: Cell::new(false),
             names: RefCell::default(),
+            badges: RefCell::default(),
+            all_sections: RefCell::default(),
+            sections: RefCell::default(),
         }
     }
 
@@ -14294,6 +14586,7 @@ mod tests {
                         category: None,
                         fixture: String::new(),
                     },
+                    sport: None,
                 },
                 first,
                 now,
@@ -14388,6 +14681,7 @@ mod tests {
                     category: category.map(Into::into),
                     fixture: String::new(),
                 },
+                sport: None,
             })
         };
         let at =

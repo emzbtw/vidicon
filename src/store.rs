@@ -522,6 +522,12 @@ const MIGRATIONS: &[&str] = &[
          event_id TEXT NOT NULL,
          PRIMARY KEY (provider_id, fixture, kickoff)) WITHOUT ROWID;
      CREATE INDEX listed_airing_event ON listed_airing (provider_id, follow, event_id);",
+    // 41: each followed competition's sport, the schedule-first hub's
+    // section, so its rows are ordered by section in SQL; and the
+    // abbreviation its answer gave, for its badge (sports hub ticket 19).
+    // The fetch sets the sport on every pass; NULL reads as `Other`.
+    "ALTER TABLE followed ADD COLUMN sport TEXT;
+     ALTER TABLE followed ADD COLUMN short TEXT;",
 ];
 
 mod listed;
@@ -2719,6 +2725,9 @@ pub struct FixtureRow {
     pub channels: i64,
     /// The best of them, as [`fixture_channels`] orders them.
     pub best: FixtureChannel,
+    /// A listed row's sport, its section in the schedule-first hub
+    /// (sports hub ticket 19); `None` for the guide's rows.
+    pub sport: Option<String>,
 }
 
 /// A shown channel airing a match.
@@ -2807,6 +2816,7 @@ pub fn fixtures(
                 title,
                 competition,
                 channels,
+                sport: None,
             })
         })
         .collect()
@@ -2913,6 +2923,8 @@ pub struct FixtureText {
     /// The names of the shown channels airing it, as [`fixture_channels`]
     /// finds them, sorted and without repeats.
     pub channels: Vec<String>,
+    /// As [`FixtureRow::sport`].
+    pub sport: Option<String>,
 }
 
 /// Every row [`fixtures`] reads for the window, in its order, with the
@@ -2956,6 +2968,7 @@ pub fn fixture_texts(
                     title: r.get(3)?,
                     competition: r.get(4)?,
                     channels: Vec::new(),
+                    sport: None,
                 })
             },
         )?

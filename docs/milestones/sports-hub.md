@@ -95,6 +95,9 @@ matching: a guide programme already belongs to its channel.
   (told on 48 and 65 % of rows that day). Grouping stays out: the
   untold rows would be the largest group on Xtream, and groups break
   the hub's kick-off order. Filtering by sport is parked under Later.
+  The schedule-first hub groups (ticket 19, 2026-12-13): every listed
+  row has its competition's sport, and the user chose sections over
+  one kick-off order there. The guide-first hub keeps one order.
 
 - **No outside fixtures source (ticket 11, 2026-12-08):** the free
   sources with no sign-up (ESPN, fixturedownload.com, openfootball)

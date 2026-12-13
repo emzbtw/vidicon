@@ -412,7 +412,8 @@ channel_rule      (provider_id, pattern, PK (provider_id, pattern))
 listed_event  (follow, event_id, start INTEGER, title, home_keys, away_keys,
                request, PK (follow, event_id))   -- not provider data (6.5)
 listed_fetch  (url TEXT PK, follow, fetched INTEGER)
-followed      (follow TEXT PK, name NULL, ok_at NULL, error NULL, error_at NULL)
+followed      (follow TEXT PK, name NULL, ok_at NULL, error NULL, error_at NULL,
+               sport NULL, short NULL)
 listed_airing (provider_id, fixture, kickoff INTEGER, follow, event_id,
                PK (provider_id, fixture, kickoff))
 kept_tag          (provider_id, tag, PK (provider_id, tag))
@@ -1449,8 +1450,12 @@ competition and dates: no provider, channel or guide data leaves. Each
 is a module behind `schedule::Source`: its catalogue of competitions,
 the requests for a competition and a span of days, and how to read an
 answer into events (an id, the start in UTC, a title, each side's names,
-fullest first). A new source is a new module and one entry in
-`schedule::SOURCES`.
+fullest first). A catalogue entry has a sport and a short code of at
+most 5 letters for the hub's badge (sports hub ticket 19); a source can
+tell an entry no catalogue has a sport from its id. A new source is a
+new module and one entry in `schedule::SOURCES`. Builds with the
+`devtools` feature also have `demo`, invented competitions served by
+`tools/demo/` for screenshots.
 
 - **ESPN** (`espn`, `research/fixtures-sources.md`): unofficial and
   keyless, `site.api.espn.com/apis/site/v2/sports/<id>/scoreboard
@@ -1465,7 +1470,13 @@ fullest first). A new source is a new module and one entry in
   (`Los Angeles` is two teams) nor `abbreviation`. Football's title is
   `Home v Away`, other sports' `Away @ Home`. The competition's name
   is the catalogue's, else the answer's `abbreviation`. An answer that
-  does not read is a failure (`ESPN's answer changed: …`).
+  does not read is a failure (`ESPN's answer changed: …`). Short codes
+  are ESPN's `abbreviation` where it is one (`NBA`, `NCAAF`, `NCAAM`,
+  `MLS`), else the usual initials (`PL`, `UCL`): most of its football
+  `abbreviation`s are names (`UEFA Champions League`), checked
+  2026-12-13. An entry no catalogue has takes its sport from its id's
+  first segment (`soccer` football, `football` American football,
+  `basketball`, `hockey` ice hockey, `baseball`), else `Other`.
 
 ## 7. Import and refresh
 
@@ -2175,9 +2186,30 @@ branch).
 - **Schedule-first hub** (sports hub ticket 16): with competitions
   followed (4.2) and any of their events stored, the hub's rows are the
   listed events (6.5) live or starting in the next 48 h with an airing
-  on a shown channel, one row each at the listed start, in kick-off
-  order, titled as the source lists them, the competition its name; a
-  row's sport icon is its competition's. Categories marked sport
+  on a shown channel, one row each at the listed start, titled as the
+  source lists them, the competition its name. The rows are in sections
+  per sport, the competition's (sports hub ticket 19): sections ordered
+  by their earliest start, so a sport with a live match comes first,
+  ties by name; within one, kick-off order. Live matches stay in their
+  sport's section. Each section starts with a heading as tall as a row:
+  the sport's icon, its name in Inter Display 17 px, `8 matches`, and on
+  the right its next kick-off, `Live now`, `Next 22:15`, `Next 00:30
+  tomorrow` or `Next 13:30 Tue`. A section's first row says its day. A
+  row has no sport icon (the heading has it): in its place, a badge, 44
+  by 26 px, with the competition's short code (6.5, else the first
+  letters of its name, at most 5) on a tint of it, one per competition
+  within a section, by the competitions' order in `follow`: the accent,
+  then its hue turned 120, 240, 60, 180 and 300 degrees, so it follows
+  the theme; a sport with more than six followed repeats them.
+  The competition's full name stays on the line below. `j`/`k`, page
+  keys, `g`/`G` and the mouse skip headings: the selection is always a
+  match, `k` from a section's first row going to the previous section's
+  last. The header's count is matches only. With the filter, the
+  matching rows stay in sections, each section where its best row
+  falls, its rows best match first; a section with no match left has
+  no heading. Rows are ordered in SQL, `(first start, sport, start,
+  key)` the row value pages seek after; a competition's sport is stored
+  on `followed` by every fetch pass. Categories marked sport
   (ticket 10) do not apply: the listing already says it is a match, and
   9 of 22 and 9 of 46 rows aired only on channels whose category and
   name have no sport word (`--probe-listed`, 2026-12-13), so marking
@@ -2637,7 +2669,7 @@ shows it in the panel, a double click plays its best channel, and the
 wheel and a drag scroll the list. A click on a channel in the panel
 plays it, the list `o` opens included, which the wheel and a drag
 scroll (ticket 05). Recording and catch-up have keys only, as in the
-guide grid.
+guide grid. A click on a section's heading does nothing (ticket 19).
 
 ### 8.5 Search
 

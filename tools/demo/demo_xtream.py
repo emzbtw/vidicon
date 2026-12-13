@@ -3,7 +3,7 @@
 
 `demo_xtream.py <port> [channels]`: with a channel count, generated categories
 are added after the screenshot set, for the performance pass (docs/perf/)."""
-import base64, gzip, json, lzma, os, random, struct, subprocess, sys, tempfile, threading, time, zlib
+import base64, calendar, gzip, json, lzma, os, random, struct, subprocess, sys, tempfile, threading, time, zlib
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, quote
 from xml.sax.saxutils import escape
@@ -235,10 +235,18 @@ GENERATED = {s["epg_channel_id"] for s in streams if s["epg_channel_id"]
              and categories[int(s["category_id"]) - 1]["category_name"].startswith("GEN|")}
 GENERATED_FIXTURES = {"Football Tonight", "Rugby Weekly", "Boxing Night", "Racing Replay"}
 
+# The screenshot set's matches, `(start, home, away)`, for the schedule
+# source (sports hub ticket 19); not those with a kick-off in the title,
+# which can fall far from the start.
+SCHEDULE = set()
+
 def fixture_title(epg, start):
     gen = random.Random(f"{start} {int(epg[2:-5]) // 2}" if epg in GENERATED else start)
     a, b = teams(gen)
-    title = gen.choice(SHAPES).format(a=a, b=b)
+    shape = gen.choice(SHAPES)
+    if epg not in GENERATED and "19:45" not in shape:
+        SCHEDULE.add((start, a, b))
+    title = shape.format(a=a, b=b)
     title = title.replace(" v ", " vs ") if zlib.crc32(epg.encode()) % 2 else title
     # One match in five all in capitals, as one real feed writes them
     # (sports hub ticket 12), chosen by its teams so every channel airing
@@ -590,9 +598,47 @@ FIXTURES = fixtures_feed()
 FIXTURES_MODIFIED = time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(now))
 PLAYLIST = playlist()
 
+# Invented competitions for the app's demo schedule source (sports hub
+# ticket 19, `src/schedule/demo.rs`): a third of the screenshot set's
+# matches, each in one of them by its teams, so the schedule-first hub
+# shows several sections on one screen; answered in ESPN's scoreboard
+# shape. A slug with a dot is football's, `Home v Away`; others `Away @
+# Home`.
+COMPETITIONS = {"coast-league": ("Coast League", "demo.coast"),
+                "continental": ("Continental Champions", "demo.champions"),
+                "basketball": ("Continental Basketball", "cba"),
+                "hockey": ("Northern Hockey Cup", "nhc"),
+                "rugby": ("Coast Rugby League", "crl")}
+
+def scoreboard(competition, date):
+    name, slug = COMPETITIONS[competition]
+    day = calendar.timegm(time.strptime(date, "%Y%m%d"))
+    ids = list(COMPETITIONS) + [None] * 2 * len(COMPETITIONS)
+    side = lambda home, team: {"homeAway": "home" if home else "away", "team": {"displayName": team}}
+    events = [{"id": f"{start}-{zlib.crc32(f'{a} {b}'.encode())}",
+               "date": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(start)),
+               "competitions": [{"status": {"type": {"name": "STATUS_SCHEDULED"}},
+                                 "competitors": [side(True, a), side(False, b)]}]}
+              for start, a, b in sorted(SCHEDULE)
+              if day <= start < day + 86400 and ids[zlib.crc32(f"{a} {b}".encode()) % len(ids)] == competition]
+    return {"leagues": [{"name": name, "abbreviation": name, "slug": slug}], "events": events}
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
+        parts = u.path.split("/")
+        if len(parts) == 4 and parts[1] == "schedule" and parts[3] == "scoreboard":
+            date = parse_qs(u.query).get("dates", [""])[0]
+            if parts[2] not in COMPETITIONS or len(date) != 8 or not date.isdigit():
+                self.send_error(404)
+                return
+            body = json.dumps(scoreboard(parts[2], date)).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         action = parse_qs(u.query).get("action", ["account"])[0]
         if u.path.startswith("/logo/"):
             name = u.path[len("/logo/"):-len(".png")]

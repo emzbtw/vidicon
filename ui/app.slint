@@ -93,10 +93,15 @@ export struct GuideTick { label: string, x: float }
 // with `progress` under it; `day` the day on the first row of each day;
 // `title` the match; the competition, the best channel and `+2` when two
 // more carry it; `sport` the match's sport icon, a place in
-// `SportTile`'s icons, 0 the neutral one (sports hub ticket 13).
+// `SportTile`'s icons, 0 the neutral one (sports hub ticket 13). In the
+// schedule-first hub a row's `badge` is its competition's short code, in
+// the icon's place, tinted by `tint`, a place in `Palette.tints`; and a
+// `heading` item starts each sport's section: its icon (`sport`), name
+// (`title`), `count` and `next` kick-off (sports hub ticket 19).
 export struct HubItem {
     when: string, day: string, live: bool, progress: float, title: string, competition: string,
-    channel: string, more: string, sport: int,
+    channel: string, more: string, sport: int, badge: string, tint: int,
+    heading: bool, count: string, next: string,
 }
 // A channel airing the hub's selected match, and its airing's start when
 // that is not the row's.
@@ -201,6 +206,17 @@ export global Palette {
     out property <color> pressed: highlight.with-alpha(26 / 255);
     out property <color> initials: highlight.with-alpha(230 / 255);
     out property <color> scrim: shade.with-alpha(153 / 255);
+    // The hub's competition badges (sports hub ticket 19): the accent and
+    // turns of its hue, so they follow the theme; saturated enough that a
+    // muted accent's turns do not all read as grey. Six, so a section
+    // repeats one only past six competitions.
+    out property <[color]> tints: [
+        accent, tint(120), tint(240), tint(60), tint(180), tint(300),
+    ];
+    property <float> tint-saturation: max(accent.to-hsv().saturation, 0.5);
+    pure function tint(turn: float) -> color {
+        hsv(accent.to-hsv().hue + turn, tint-saturation, accent.to-hsv().value)
+    }
     out property <color> shadow: shade.with-alpha(136 / 255);
 }
 
@@ -3164,11 +3180,48 @@ export component AppWindow inherits Window {
                         background: i == hub-selected ? Palette.accent-dim : transparent;
                         border-width: i == hub-selected ? 1px : 0px;
                         border-color: Palette.accent;
-                        TouchArea {
+                        // A section's heading (ticket 19), as tall as a row
+                        // so the scrolling stays a row's height a step. A
+                        // click on it does nothing.
+                        if r.heading : HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 10px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                SportTile {
+                                    size: 30px;
+                                    sport: r.sport;
+                                }
+                            }
+                            Text {
+                                text: r.title;
+                                font-family: "Inter Display";
+                                font-size: 17px;
+                                font-weight: 600;
+                                color: Palette.text;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: r.count;
+                                font-size: 12px;
+                                color: Palette.dim;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: r.next;
+                                font-size: 12px;
+                                color: Palette.dim;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if !r.heading : TouchArea {
                             clicked => { hub-select(i); }
                             double-clicked => { hub-play(i); }
                         }
-                        HorizontalLayout {
+                        if !r.heading : HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
                             spacing: 14px;
@@ -3194,11 +3247,29 @@ export component AppWindow inherits Window {
                                     overflow: elide;
                                 }
                             }
-                            VerticalLayout {
+                            if r.badge == "" : VerticalLayout {
                                 alignment: center;
                                 SportTile {
                                     size: 30px;
                                     sport: r.sport;
+                                }
+                            }
+                            // The competition's badge in the icon's place.
+                            if r.badge != "" : VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    property <color> tint: Palette.tints[mod(r.tint, Palette.tints.length)];
+                                    width: 44px;
+                                    height: 26px;
+                                    border-radius: 5px;
+                                    background: tint.with-alpha(0.16);
+                                    Text {
+                                        text: r.badge;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.4px;
+                                        color: tint;
+                                    }
                                 }
                             }
                             VerticalLayout {

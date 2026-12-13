@@ -1034,7 +1034,7 @@ impl Read for ChunkReader {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fake_xtream::xmltv_stamp;
     use std::alloc::{GlobalAlloc, Layout, System};
@@ -1783,7 +1783,7 @@ mod tests {
         assert!(large < small + 64 * 1024, "5k: {small} B, 50k: {large} B");
     }
 
-    const NOW: i64 = 1_700_000_000;
+    pub(crate) const NOW: i64 = 1_700_000_000;
 
     /// Generates an XMLTV document on the fly: `channels` channels, each with
     /// hour-long programmes from two days before [`NOW`] to five days after,
@@ -2335,6 +2335,7 @@ mod tests {
         let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let listing = crate::schedule::Listing {
             name: Some("Harbour Cup".into()),
+            short: None,
             events: vec![crate::schedule::Event {
                 id: "1".into(),
                 start: NOW + listed * 3600,
@@ -2343,7 +2344,7 @@ mod tests {
                 away: names(away),
             }],
         };
-        store::save_listing(&conn, "fake:cup", "fake://cup/1", &listing, NOW).unwrap();
+        store::save_listing(&conn, "fake:cup", "Football", "fake://cup/1", &listing, NOW).unwrap();
         store::match_listed(&conn, "p", NOW).unwrap();
         (dir, conn)
     }
@@ -2357,6 +2358,183 @@ mod tests {
             .into_iter()
             .map(|r| ((r.start - NOW) / 3600, r.title, r.channels, r.best.name))
             .collect()
+    }
+
+    /// A provider with channels `e1` to `e3` and listed events of several
+    /// followed competitions (sports hub ticket 19): each `(follow, sport,
+    /// hours from NOW, home, away)` is listed and airs 2 h from its start,
+    /// on the channels in turn, matched.
+    pub(crate) fn sectioned_hub(
+        events: &[(&str, &str, i64, &str, &str)],
+    ) -> (tempfile::TempDir, Connection) {
+        let (dir, mut conn) = db();
+        let chans: Vec<String> = (1..=3)
+            .map(|id| {
+                format!(
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
+                )
+            })
+            .collect();
+        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
+        let body: String = events
+            .iter()
+            .enumerate()
+            .map(|(i, (_, _, at, home, away))| {
+                let start = NOW + at * 3600;
+                format!(
+                    r#"<programme start="{}" stop="{}" channel="e{}"><title>{home} v {away}</title></programme>"#,
+                    xmltv_stamp(start, 0),
+                    xmltv_stamp(start + 7200, 0),
+                    i % 3 + 1,
+                )
+            })
+            .collect();
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        let mut follows: Vec<(&str, &str)> = events.iter().map(|e| (e.0, e.1)).collect();
+        follows.sort_unstable();
+        follows.dedup();
+        for (follow, sport) in follows {
+            let listing = crate::schedule::Listing {
+                name: None,
+                short: None,
+                events: events
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.0 == follow)
+                    .map(|(i, (_, _, at, home, away))| crate::schedule::Event {
+                        id: i.to_string(),
+                        start: NOW + at * 3600,
+                        title: format!("{home} v {away}"),
+                        home: vec![home.to_string()],
+                        away: vec![away.to_string()],
+                    })
+                    .collect(),
+            };
+            let url = format!("fake://{follow}");
+            store::save_listing(&conn, follow, sport, &url, &listing, NOW).unwrap();
+        }
+        store::match_listed(&conn, "p", NOW).unwrap();
+        (dir, conn)
+    }
+
+    /// Three sports' matches, a hockey one live.
+    pub(crate) const SECTIONED: [(&str, &str, i64, &str, &str); 6] = [
+        ("fake:cup", "Football", 10, "Harbour Rovers", "Summit City"),
+        (
+            "fake:hoops",
+            "Basketball",
+            20,
+            "Redwood Hawks",
+            "Bluefin Kings",
+        ),
+        ("fake:ice", "Ice hockey", 30, "Cascade Owls", "Willow Bears"),
+        ("fake:cup", "Football", 3, "Quarry United", "Lodestar Town"),
+        (
+            "fake:hoops",
+            "Basketball",
+            2,
+            "Pinnacle Comets",
+            "Vantage Pines",
+        ),
+        (
+            "fake:ice",
+            "Ice hockey",
+            -1,
+            "Halcyon Foxes",
+            "Mariner Lions",
+        ),
+    ];
+
+    /// Ticket 19: the schedule-first hub's rows are in sections per sport,
+    /// ordered by their first start, so the sport of a live match comes
+    /// first; each section's rows in start order.
+    #[test]
+    fn listed_rows_are_in_sections_by_first_start() {
+        let (_dir, conn) = sectioned_hub(&SECTIONED);
+        let until = NOW + 48 * 3600;
+        let names = std::collections::HashMap::new();
+        let rows: Vec<(String, i64)> =
+            store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.sport.unwrap(), (r.start - NOW) / 3600))
+                .collect();
+        let row = |sport: &str, h| (sport.to_string(), h);
+        assert_eq!(
+            rows,
+            [
+                row("Ice hockey", -1),
+                row("Ice hockey", 30),
+                row("Basketball", 2),
+                row("Basketball", 20),
+                row("Football", 3),
+                row("Football", 10),
+            ]
+        );
+        let sections = store::listed_sections(&conn, "p", NOW, until).unwrap();
+        let section = |sport: &str, h: i64, rows| store::ListedSection {
+            sport: sport.into(),
+            first: NOW + h * 3600,
+            rows,
+        };
+        assert_eq!(
+            sections,
+            [
+                section("Ice hockey", -1, 2),
+                section("Basketball", 2, 2),
+                section("Football", 3, 2),
+            ]
+        );
+        // The filter's texts are in the same order, with their sport.
+        let texts = store::listed_texts(&conn, "p", NOW, until, &names).unwrap();
+        let sports: Vec<&str> = texts.iter().map(|t| t.sport.as_deref().unwrap()).collect();
+        assert_eq!(
+            sports,
+            [
+                "Ice hockey",
+                "Ice hockey",
+                "Basketball",
+                "Basketball",
+                "Football",
+                "Football"
+            ]
+        );
+    }
+
+    /// Ticket 19: pages of 3 seek across a section's end with no row
+    /// twice or lost, and a row's place counts the rows before it.
+    #[test]
+    fn listed_pages_cross_sections() {
+        let (_dir, conn) = sectioned_hub(&SECTIONED);
+        let until = NOW + 48 * 3600;
+        let names = std::collections::HashMap::new();
+        let all = store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names).unwrap();
+        let sections = store::listed_sections(&conn, "p", NOW, until).unwrap();
+        let first = |sport: &str| sections.iter().find(|s| s.sport == sport).unwrap().first;
+        let mut read = Vec::new();
+        loop {
+            let after = read.last().map(|r: &store::FixtureRow| {
+                let sport = r.sport.as_deref().unwrap();
+                (first(sport), sport, r.start, r.key.as_str())
+            });
+            let page = store::listed_fixtures(&conn, "p", NOW, until, after, 0, 3, &names).unwrap();
+            if page.is_empty() {
+                break;
+            }
+            read.extend(page);
+        }
+        assert_eq!(read, all);
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW, until, None).unwrap(),
+            6
+        );
+        let r = &all[3];
+        let sport = r.sport.as_deref().unwrap();
+        let at = (first(sport), sport, r.start, r.key.as_str());
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW, until, Some(at)).unwrap(),
+            3
+        );
     }
 
     /// Ticket 16: a listed match with a live airing and a rerun 6 h later
@@ -3146,6 +3324,8 @@ mod tests {
     /// Sports hub ticket 16, for `docs/perf/sports-hub.md`: the stress
     /// guide above, sides in letters, with 400 listed events made from
     /// fixtures spread over the window (a sixth with one side respelled),
+    /// in three competitions of three sports, so the rows are in sections
+    /// (ticket 19),
     /// the match, and the
     /// schedule-first hub read by pages of 100, three times:
     /// `cargo test --release listed_read_time -- --ignored --nocapture`.
@@ -3174,7 +3354,7 @@ mod tests {
         // 400 spread over the window, as followed competitions would be.
         let step = (pairs.len() / 400).max(1);
         let pairs: Vec<(String, i64)> = pairs.into_iter().step_by(step).take(400).collect();
-        let events = pairs
+        let events: Vec<crate::schedule::Event> = pairs
             .iter()
             .enumerate()
             .map(|(i, (key, kickoff))| {
@@ -3193,14 +3373,34 @@ mod tests {
                 }
             })
             .collect();
-        let listing = crate::schedule::Listing { name: None, events };
-        store::save_listing(&conn, "fake:cup", "fake://cup", &listing, NOW).unwrap();
+        for (n, (follow, sport)) in [
+            ("fake:cup", "Football"),
+            ("fake:hoops", "Basketball"),
+            ("fake:ice", "Ice hockey"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let listing = crate::schedule::Listing {
+                name: None,
+                short: None,
+                events: events
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| i % 3 == n)
+                    .map(|(_, e)| e.clone())
+                    .collect(),
+            };
+            let url = format!("fake://{follow}");
+            store::save_listing(&conn, follow, sport, &url, &listing, NOW).unwrap();
+        }
         let plan: Vec<String> = conn
             .prepare(&format!("EXPLAIN QUERY PLAN {}", store::listed_query()))
             .unwrap()
-            .query_map(rusqlite::params!["p", NOW, until, 0, "", 100, 0], |r| {
-                r.get(3)
-            })
+            .query_map(
+                rusqlite::params!["p", NOW, until, 0, "", 0, "", 100, 0],
+                |r| r.get(3),
+            )
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
@@ -3213,7 +3413,10 @@ mod tests {
             let t = std::time::Instant::now();
             let count = store::listed_count(&conn, "p", NOW, until, None).unwrap();
             let counted = t.elapsed().as_secs_f64() * 1000.0;
-            let (mut pages, mut after) = (Vec::new(), None::<(i64, String)>);
+            let (mut pages, mut after) = (Vec::new(), None::<(i64, String, i64, String)>);
+            let t = std::time::Instant::now();
+            let sections = store::listed_sections(&conn, "p", NOW, until).unwrap();
+            let sectioned = t.elapsed().as_secs_f64() * 1000.0;
             loop {
                 let p = std::time::Instant::now();
                 let page = store::listed_fixtures(
@@ -3221,7 +3424,9 @@ mod tests {
                     "p",
                     NOW,
                     until,
-                    after.as_ref().map(|(s, k)| (*s, k.as_str())),
+                    after
+                        .as_ref()
+                        .map(|(f, sp, s, k)| (*f, sp.as_str(), *s, k.as_str())),
                     0,
                     100,
                     &names,
@@ -3229,7 +3434,11 @@ mod tests {
                 .unwrap();
                 pages.push(p.elapsed().as_secs_f64() * 1000.0);
                 match page.last() {
-                    Some(r) => after = Some((r.start, r.key.clone())),
+                    Some(r) => {
+                        let sport = r.sport.clone().unwrap();
+                        let first = sections.iter().find(|s| s.sport == sport).unwrap().first;
+                        after = Some((first, sport, r.start, r.key.clone()))
+                    }
                     None => break,
                 }
             }
@@ -3239,7 +3448,9 @@ mod tests {
             pages.sort_by(f64::total_cmp);
             eprintln!(
                 "match: {n} airings in {matched:.1} ms; {count} rows, counted in {counted:.1} ms; \
+                 {} sections in {sectioned:.1} ms; \
                  pages median {:.2} ms, max {:.2} ms; filter texts {} in {filter:.1} ms",
+                sections.len(),
                 pages[pages.len() / 2],
                 pages[pages.len() - 1],
                 texts.len()

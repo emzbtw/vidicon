@@ -53,11 +53,12 @@ pub fn listed_fetched(conn: &Connection, url: &str) -> rusqlite::Result<Option<i
         .optional()
 }
 
-/// Stores what request `url` for competition `follow` listed at `at`, in
-/// place of what it listed before.
+/// Stores what request `url` for competition `follow`, of `sport`, listed
+/// at `at`, in place of what it listed before.
 pub fn save_listing(
     conn: &Connection,
     follow: &str,
+    sport: &str,
     url: &str,
     listing: &Listing,
     at: i64,
@@ -101,11 +102,22 @@ pub fn save_listing(
         params![url, follow, at],
     )?;
     tx.execute(
-        "INSERT INTO followed (follow, name, ok_at) VALUES (?1, ?2, ?3)
-         ON CONFLICT (follow) DO UPDATE SET name = coalesce(?2, name), ok_at = ?3",
-        params![follow, listing.name, at],
+        "INSERT INTO followed (follow, name, ok_at, sport, short) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (follow) DO UPDATE
+             SET name = coalesce(?2, name), ok_at = ?3, sport = ?4, short = coalesce(?5, short)",
+        params![follow, listing.name, at, sport, listing.short],
     )?;
     tx.commit()
+}
+
+/// Sets each stored competition's sport, `(follow, sport)`: a database
+/// from before migration 41 has none.
+pub fn set_followed_sports(conn: &Connection, sports: &[(String, &str)]) -> rusqlite::Result<()> {
+    let mut update = conn.prepare_cached("UPDATE followed SET sport = ?2 WHERE follow = ?1")?;
+    for (follow, sport) in sports {
+        update.execute(params![follow, sport])?;
+    }
+    Ok(())
 }
 
 /// Notes that request `url` was answered at `at` without events (a 4xx),
@@ -155,6 +167,8 @@ pub struct FollowedStatus {
     pub follow: String,
     /// As its source names it, once fetched.
     pub name: Option<String>,
+    /// The abbreviation its source gave, once fetched (ticket 19).
+    pub short: Option<String>,
     /// Its last request that answered.
     pub ok_at: Option<i64>,
     /// Why a request failed, and when, until a pass in which all its
@@ -168,7 +182,7 @@ pub struct FollowedStatus {
 pub fn followed_status(conn: &Connection) -> rusqlite::Result<Vec<FollowedStatus>> {
     conn.prepare_cached(
         "SELECT f.follow, f.name, f.ok_at, f.error, f.error_at,
-             (SELECT count(*) FROM listed_event e WHERE e.follow = f.follow)
+             (SELECT count(*) FROM listed_event e WHERE e.follow = f.follow), f.short
          FROM followed f ORDER BY f.follow",
     )?
     .query_map([], |r| {
@@ -178,6 +192,7 @@ pub fn followed_status(conn: &Connection) -> rusqlite::Result<Vec<FollowedStatus
         Ok(FollowedStatus {
             follow: r.get(0)?,
             name: r.get(1)?,
+            short: r.get(6)?,
             ok_at,
             error: error.zip(error_at),
             events: r.get(5)?,
@@ -293,78 +308,102 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
     Ok(matched.len())
 }
 
-/// The schedule-first hub's rows (SPEC 8.2): listed events starting
-/// before `?3` with an airing on a shown channel not yet ended at `?2`,
-/// one row each, at the event's start. Categories marked sport (ticket
-/// 10) do not apply: the listing already says it is a match, and on the
-/// user's providers 9 of 22 and 9 of 46 rows aired only on channels no
-/// sport word names (`--probe-listed`, 2026-12-13). `and` is the caller's condition.
-fn listed_from(and: &str) -> String {
+/// The schedule-first hub's rows (SPEC 8.2) as `r`: listed events
+/// starting before `?3` with an airing on a shown channel not yet ended at
+/// `?2`, one row each, at the event's start, with its competition's name
+/// and sport (`Other` when not stored), and `first`, the earliest start
+/// of its sport's rows: the rows are in sections per sport, ordered by
+/// `(first, sport, start, key)` (ticket 19). Categories marked sport
+/// (ticket 10) do not apply: the listing already says it is a match, and
+/// on the user's providers 9 of 22 and 9 of 46 rows aired only on
+/// channels no sport word names (`--probe-listed`, 2026-12-13).
+fn listed_rows() -> String {
     format!(
-        "FROM listed_event e
-         -- CROSS JOIN keeps this order: from the few listed events out,
-         -- not a scan of the provider's fixtures (75 ms on the stress
-         -- guide with no event listed).
-         CROSS JOIN listed_airing m
-         CROSS JOIN programme p INDEXED BY programme_teams
-         CROSS JOIN channel c
-         WHERE m.provider_id = ?1 AND m.follow = e.follow AND m.event_id = e.event_id
-           AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
-           AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
-           AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
-           AND {MATCH_STOP} > ?2 AND {AIRING}
-           AND {and}
-           AND {NOT_HIDDEN} AND {NOT_RULED}
-         GROUP BY e.follow, e.event_id",
+        "WITH g AS (
+           SELECT e.start AS start, max({MATCH_STOP}) AS stop, {KEY} AS key, e.title AS title,
+               (SELECT f.name FROM followed f WHERE f.follow = e.follow) AS name,
+               coalesce((SELECT f.sport FROM followed f WHERE f.follow = e.follow),
+                        '{OTHER}') AS sport
+           FROM listed_event e
+           -- CROSS JOIN keeps this order: from the few listed events out,
+           -- not a scan of the provider's fixtures (75 ms on the stress
+           -- guide with no event listed).
+           CROSS JOIN listed_airing m
+           CROSS JOIN programme p INDEXED BY programme_teams
+           CROSS JOIN channel c
+           WHERE m.provider_id = ?1 AND m.follow = e.follow AND m.event_id = e.event_id
+             AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
+             AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+             AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
+             AND {MATCH_STOP} > ?2 AND {AIRING}
+             AND {NOT_HIDDEN} AND {NOT_RULED}
+           GROUP BY e.follow, e.event_id),
+         r AS (SELECT g.*, min(g.start) OVER (PARTITION BY g.sport) AS first FROM g)",
         AIRING = airing("p"),
+        OTHER = crate::schedule::OTHER,
     )
 }
 
 /// [`listed_fixtures`]' query, public to the benchmark that prints its plan.
 pub(crate) fn listed_query() -> String {
     format!(
-        "SELECT e.start, max({MATCH_STOP}), {KEY}, e.title,
-             (SELECT f.name FROM followed f WHERE f.follow = e.follow)
-         {FROM}
-         ORDER BY e.start, {KEY}
-         LIMIT ?6 OFFSET ?7",
-        FROM = listed_from(&format!("(e.start, {KEY}) > (?4, ?5)"))
+        "{ROWS}
+         SELECT start, stop, key, title, name, sport FROM r
+         WHERE (first, sport, start, key) > (?4, ?5, ?6, ?7)
+         ORDER BY first, sport, start, key
+         LIMIT ?8 OFFSET ?9",
+        ROWS = listed_rows()
     )
 }
 
+/// Where a listed row is in the hub's order (ticket 19): its section's
+/// first start, its sport, its start and key.
+pub type ListedAt<'a> = (i64, &'a str, i64, &'a str);
+
 /// [`super::fixtures`] for the schedule-first hub: up to `limit` listed
-/// events with an airing, in start and key order, after `after` and then
-/// `skip` more. A row's competition is its source's name for it; its
-/// channels are its matched airings' ([`listed_channels`]).
+/// events with an airing, in section, start and key order, after `after`
+/// and then `skip` more. A row's competition is its source's name for it;
+/// its channels are its matched airings' ([`listed_channels`]).
 #[allow(clippy::too_many_arguments)]
 pub fn listed_fixtures(
     conn: &Connection,
     provider_id: &str,
     now: i64,
     until: i64,
-    after: Option<(i64, &str)>,
+    after: Option<ListedAt>,
     skip: usize,
     limit: usize,
     names: &HashMap<String, String>,
 ) -> rusqlite::Result<Vec<FixtureRow>> {
-    let (start, key) = after.unwrap_or((now - LONGEST_MATCH - 1, ""));
-    let rows: Vec<(i64, i64, String, String, Option<String>)> = conn
+    let (first, sport, start, key) = after.unwrap_or((i64::MIN, "", i64::MIN, ""));
+    let rows: Vec<(i64, i64, String, String, Option<String>, String)> = conn
         .prepare_cached(&listed_query())?
         .query_map(
             params![
                 provider_id,
                 now,
                 until,
+                first,
+                sport,
                 start,
                 key,
                 limit as i64,
                 skip as i64
             ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )?
         .collect::<rusqlite::Result<_>>()?;
     rows.into_iter()
-        .map(|(start, stop, key, title, name)| {
+        .map(|(start, stop, key, title, name, sport)| {
             let (mut best, channels) = listed_channels(conn, provider_id, now, &key, 1)?;
             Ok(FixtureRow {
                 start,
@@ -374,9 +413,41 @@ pub fn listed_fixtures(
                 key,
                 title,
                 channels,
+                sport: Some(sport),
             })
         })
         .collect()
+}
+
+/// A section of the schedule-first hub (ticket 19): a sport, the earliest
+/// start of its rows, and how many rows it has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListedSection {
+    pub sport: String,
+    pub first: i64,
+    pub rows: usize,
+}
+
+/// The schedule-first hub's sections for the window, in order.
+pub fn listed_sections(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+) -> rusqlite::Result<Vec<ListedSection>> {
+    conn.prepare_cached(&format!(
+        "{ROWS}
+         SELECT sport, first, count(*) FROM r GROUP BY sport ORDER BY first, sport",
+        ROWS = listed_rows()
+    ))?
+    .query_map(params![provider_id, now, until], |r| {
+        Ok(ListedSection {
+            sport: r.get(0)?,
+            first: r.get(1)?,
+            rows: r.get::<_, i64>(2)? as usize,
+        })
+    })?
+    .collect()
 }
 
 /// A listed row's competition: the name Settings gives it, else its
@@ -395,22 +466,24 @@ fn competition(
 }
 
 /// How many rows [`listed_fixtures`] reads for the window, or with
-/// `before`, how many come before that `(start, key)`.
+/// `before`, how many come before that place.
 pub fn listed_count(
     conn: &Connection,
     provider_id: &str,
     now: i64,
     until: i64,
-    before: Option<(i64, &str)>,
+    before: Option<ListedAt>,
 ) -> rusqlite::Result<usize> {
-    let (start, key) = before.unwrap_or((i64::MAX, ""));
+    let (first, sport, start, key) = before.unwrap_or((i64::MAX, "", i64::MAX, ""));
     conn.prepare_cached(&format!(
-        "SELECT count(*) FROM (SELECT 1 {})",
-        listed_from(&format!("(e.start, {KEY}) < (?4, ?5)"))
+        "{ROWS}
+         SELECT count(*) FROM r WHERE (first, sport, start, key) < (?4, ?5, ?6, ?7)",
+        ROWS = listed_rows()
     ))?
-    .query_row(params![provider_id, now, until, start, key], |r| {
-        r.get::<_, i64>(0)
-    })
+    .query_row(
+        params![provider_id, now, until, first, sport, start, key],
+        |r| r.get::<_, i64>(0),
+    )
     .map(|n| n as usize)
 }
 
@@ -511,7 +584,7 @@ pub fn listed_texts(
     }
     conn.prepare_cached(&listed_query())?
         .query_map(
-            params![provider_id, now, until, now - LONGEST_MATCH - 1, "", -1, 0],
+            params![provider_id, now, until, i64::MIN, "", i64::MIN, "", -1, 0],
             |r| {
                 let key: String = r.get(2)?;
                 let mut names_of = channels.remove(&key).unwrap_or_default();
@@ -524,6 +597,7 @@ pub fn listed_texts(
                     key,
                     title: r.get(3)?,
                     channels: names_of,
+                    sport: r.get(5)?,
                 })
             },
         )?

@@ -105,6 +105,21 @@ channel pair: about 38k hub rows at 50,000 channels before sports hub
 ticket 09, fewer now, as the same pair of teams within 48 h reads as a
 rerun. The teams are 12 places with club words (`Harbour Rovers`).
 
+`/schedule/<competition>/scoreboard?dates=YYYYMMDD` is a schedule
+source for the schedule-first hub (sports hub ticket 19), in ESPN's
+scoreboard shape: a third of the screenshot set's `Football Tonight`
+matches, each in one of five invented competitions by its teams, those
+with a kick-off in the title left out. Builds with the `devtools`
+feature have a `demo` source that asks it on port 47811, so follow its
+competitions in `config.toml`:
+
+```toml
+follow = ["demo:coast-league", "demo:continental", "demo:basketball", "demo:hockey", "demo:rugby"]
+```
+
+The first run fetches the days ahead within about 30 s (one request
+every 2 s), the hub then in sections per sport: `--keys "b"`.
+
 `/epg/fixtures.xml` is an invented feed of fixtures on the sport
 channels' guide ids (sports hub ticket 01), in the title shapes
 `--probe-fixtures` counts, some with `<category>`, about one in five

@@ -11,65 +11,114 @@ use std::ops::Range;
 pub struct Espn;
 
 /// The competitions Settings offers (ids checked 2026-12-13). ESPN lists
-/// no Turkish cup.
+/// no Turkish cup. The short codes are ESPN's `leagues[].abbreviation`
+/// where it is one (`NBA`, `NCAAF`, `MLS`); most of its football ones
+/// are names (`UEFA Champions League`), so those are the usual initials
+/// (sports hub ticket 19, checked 2026-12-13).
 const CATALOGUE: [Competition; 32] = [
-    c("soccer/eng.1", "Premier League", "Football"),
-    c("soccer/esp.1", "LaLiga", "Football"),
-    c("soccer/ita.1", "Serie A", "Football"),
-    c("soccer/ger.1", "Bundesliga", "Football"),
-    c("soccer/fra.1", "Ligue 1", "Football"),
-    c("soccer/tur.1", "Süper Lig", "Football"),
-    c("soccer/uefa.champions", "Champions League", "Football"),
-    c("soccer/uefa.europa", "Europa League", "Football"),
-    c("soccer/uefa.europa.conf", "Conference League", "Football"),
-    c("soccer/eng.fa", "FA Cup", "Football"),
-    c("soccer/eng.league_cup", "EFL Cup", "Football"),
-    c("soccer/esp.copa_del_rey", "Copa del Rey", "Football"),
-    c("soccer/ita.coppa_italia", "Coppa Italia", "Football"),
-    c("soccer/ger.dfb_pokal", "DFB-Pokal", "Football"),
-    c("soccer/fra.coupe_de_france", "Coupe de France", "Football"),
-    c("soccer/fifa.world", "World Cup", "Football"),
+    c("soccer/eng.1", "PL", "Premier League", "Football"),
+    c("soccer/esp.1", "LL", "LaLiga", "Football"),
+    c("soccer/ita.1", "SA", "Serie A", "Football"),
+    c("soccer/ger.1", "BL", "Bundesliga", "Football"),
+    c("soccer/fra.1", "L1", "Ligue 1", "Football"),
+    c("soccer/tur.1", "SL", "Süper Lig", "Football"),
+    c(
+        "soccer/uefa.champions",
+        "UCL",
+        "Champions League",
+        "Football",
+    ),
+    c("soccer/uefa.europa", "UEL", "Europa League", "Football"),
+    c(
+        "soccer/uefa.europa.conf",
+        "UECL",
+        "Conference League",
+        "Football",
+    ),
+    c("soccer/eng.fa", "FAC", "FA Cup", "Football"),
+    c("soccer/eng.league_cup", "EFL", "EFL Cup", "Football"),
+    c("soccer/esp.copa_del_rey", "CDR", "Copa del Rey", "Football"),
+    c("soccer/ita.coppa_italia", "CI", "Coppa Italia", "Football"),
+    c("soccer/ger.dfb_pokal", "DFB", "DFB-Pokal", "Football"),
+    c(
+        "soccer/fra.coupe_de_france",
+        "CDF",
+        "Coupe de France",
+        "Football",
+    ),
+    c("soccer/fifa.world", "WC", "World Cup", "Football"),
     c(
         "soccer/fifa.worldq.uefa",
+        "WCQ",
         "World Cup qualifying, UEFA",
         "Football",
     ),
-    c("soccer/uefa.nations", "Nations League", "Football"),
-    c("soccer/uefa.euro", "European Championship", "Football"),
+    c("soccer/uefa.nations", "UNL", "Nations League", "Football"),
+    c(
+        "soccer/uefa.euro",
+        "EURO",
+        "European Championship",
+        "Football",
+    ),
     c(
         "soccer/uefa.euroq",
+        "EUROQ",
         "European Championship qualifying",
         "Football",
     ),
     c(
         "soccer/fifa.friendly",
+        "INTL",
         "International friendlies",
         "Football",
     ),
-    c("soccer/eng.2", "Championship", "Football"),
-    c("soccer/sco.1", "Scottish Premiership", "Football"),
-    c("soccer/ned.1", "Eredivisie", "Football"),
-    c("soccer/por.1", "Primeira Liga", "Football"),
-    c("soccer/usa.1", "MLS", "Football"),
-    c("football/nfl", "NFL", "American football"),
+    c("soccer/eng.2", "ELC", "Championship", "Football"),
+    c("soccer/sco.1", "SPFL", "Scottish Premiership", "Football"),
+    c("soccer/ned.1", "ERE", "Eredivisie", "Football"),
+    c("soccer/por.1", "LP", "Primeira Liga", "Football"),
+    c("soccer/usa.1", "MLS", "MLS", "Football"),
+    c("football/nfl", "NFL", "NFL", "American football"),
     c(
         "football/college-football",
+        "NCAAF",
         "College football",
         "American football",
     ),
-    c("basketball/nba", "NBA", "Basketball"),
+    c("basketball/nba", "NBA", "NBA", "Basketball"),
     c(
         "basketball/mens-college-basketball",
+        "NCAAM",
         "College basketball",
         "Basketball",
     ),
-    c("hockey/nhl", "NHL", "Ice hockey"),
-    c("baseball/mlb", "MLB", "Baseball"),
+    c("hockey/nhl", "NHL", "NHL", "Ice hockey"),
+    c("baseball/mlb", "MLB", "MLB", "Baseball"),
 ];
 
-const fn c(id: &'static str, name: &'static str, sport: &'static str) -> Competition {
-    Competition { id, name, sport }
+/// A catalogue entry (also the demo source's).
+pub(super) const fn c(
+    id: &'static str,
+    short: &'static str,
+    name: &'static str,
+    sport: &'static str,
+) -> Competition {
+    Competition {
+        id,
+        short,
+        name,
+        sport,
+    }
 }
+
+/// The sport of a competition by its id's first segment, ESPN's own
+/// (`soccer/eng.1`), for an entry no catalogue has.
+const SEGMENTS: [(&str, &str); 5] = [
+    ("soccer", "Football"),
+    ("football", "American football"),
+    ("basketball", "Basketball"),
+    ("hockey", "Ice hockey"),
+    ("baseball", "Baseball"),
+];
 
 /// ESPN's day is the league's own (US Eastern for US leagues): a day's
 /// games can start up to this long after the UTC day ends.
@@ -86,6 +135,17 @@ impl Source for Espn {
 
     fn catalogue(&self) -> &'static [Competition] {
         &CATALOGUE
+    }
+
+    fn sport(&self, competition: &str) -> Option<&'static str> {
+        let known = CATALOGUE.iter().find(|c| c.id == competition);
+        let segment = competition.split('/').next()?;
+        known.map(|c| c.sport).or_else(|| {
+            SEGMENTS
+                .iter()
+                .find(|(s, _)| *s == segment)
+                .map(|(_, s)| *s)
+        })
     }
 
     fn requests(&self, competition: &str, days: Range<i64>) -> Vec<Request> {
@@ -117,12 +177,10 @@ impl Source for Espn {
             .into_iter()
             .filter_map(|e| event(e, soccer))
             .collect();
+        let league = board.leagues.into_iter().next();
         Ok(Listing {
-            name: board
-                .leagues
-                .into_iter()
-                .next()
-                .and_then(|l| l.abbreviation.or(l.name)),
+            short: league.as_ref().and_then(|l| l.abbreviation.clone()),
+            name: league.and_then(|l| l.abbreviation.or(l.name)),
             events,
         })
     }
@@ -288,6 +346,7 @@ mod tests {
     fn events_have_both_sides_names_and_start() {
         let l = Espn.parse(BOARD.as_bytes()).unwrap();
         assert_eq!(l.name.as_deref(), Some("Premier"));
+        assert_eq!(l.short.as_deref(), Some("Premier"));
         // The postponed one is left out.
         assert_eq!(l.events.len(), 1);
         let e = &l.events[0];

@@ -446,3 +446,24 @@ and name `channel_by_guide`: with a plain `JOIN`, SQLite scanned every
 fixture (105 ms a row), and once ordered it still took the channel's
 primary key and read all 15k channels per airing (5.2 ms a row, 520 ms
 a page).
+
+## Ticket 19: sections per sport
+
+Measured 2026-12-13, with ticket 16's run (`cargo test --release
+listed_read_time -- --ignored --nocapture`), its 400 listed events now
+in three competitions of three sports, so the rows are in three
+sections and pages seek after `(first start, sport, start, key)`. The
+rows' query reads the window's rows in a CTE and each section's first
+start by a window function, so every page reads all of the window's
+rows before its 100. Three runs, release:
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| Match, 400 events against 120k fixtures | | 16.6 to 17.3 ms, 400 airings | |
+| Count of the window's rows | | 3.1 to 3.4 ms, 400 rows | |
+| The sections (read on each load, in place of the count) | | 3.0 to 3.2 ms, 3 sections | |
+| A page of 100 rows | < 16 ms | median 5.20 to 5.34 ms, max 5.36 to 5.73 ms | met |
+| The filter's texts, all rows | | 6.2 to 6.4 ms | |
+
+A page takes about 1.5 ms more than ticket 16's, as the order needs
+every row of the window first.
