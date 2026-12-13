@@ -57,6 +57,27 @@ from tickets 15 and 16 caused it.
 - SPEC 6.1 (the numbers), 8.2 (the rules); `docs/perf/sports-hub.md` if
   the match or a page slows.
 
+## Decided
+
+Measured 2026-12-13 at 23:15 UTC (`--probe-listed`, both providers,
+events started in the last 24 h): of about 1,340 matched airings, about 100
+kick off over 30 min before the listed start, about 1,200 within
+30 min, 4 from 30 to 90 min after, 34 from 90 to 180 min after. 21 of
+29 rows were still live over 2 h 30 min after their start. With the
+user:
+
+- **Cutoff:** 30 min after the listed start (`store::AFTER`).
+- **Lengths** (`store::SPORT_LENGTHS`): football 2 h 15 min,
+  basketball 2 h 30 min, ice hockey 2 h 45 min, baseball 3 h 15 min,
+  American football 3 h 30 min, any other `MATCH_LENGTH` (2 h).
+- **A row lasts its length:** it stays until its sport's length even
+  when its airings end sooner, and those airings stay in the panel
+  until then (so `R` and `S` still have a best channel). Otherwise a
+  match whose airings are 2 h, from a title's kick-off or a 2 h slot,
+  went at 2 h.
+- **Sample of the late airings:** checked by the user on a match day,
+  with the acceptance check below.
+
 ## Tests
 
 - A listed match with an airing at its start and one 2 h after: one
@@ -70,12 +91,12 @@ from tickets 15 and 16 caused it.
 
 ## Acceptance
 
-- [ ] Measured on both providers; the cutoff and lengths decided with
+- [x] Measured on both providers; the cutoff and lengths decided with
   the user and recorded here; rounded numbers in SPEC 6.1.
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
 - [ ] Checked by the user on a match day: rows stop being live when
   the match ends, and no other match's airings in the panel.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 No new fetch or untrusted input: no `security-audit` box.
 

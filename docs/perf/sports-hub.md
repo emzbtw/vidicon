@@ -498,3 +498,24 @@ snooker followed): about 0.45M to 1.15M programmes a provider, the scan
 80 to 230 ms a provider once the file is in the page cache, 0.9 to 6 s
 on its first read of a freshly copied file. In the app the guide import
 has just written those pages, so the warm times are the usual ones.
+
+## Ticket 21: listed matches end on time
+
+Measured 2026-12-13, with ticket 17's run (`cargo test --release
+listed_read_time -- --ignored --nocapture`). Each row's end is now its
+listed start plus its sport's length (a `CASE` on the competition's
+sport), and an ended row is left out before the sections are counted.
+The match also reads every listed event's sides once, for the one-side
+rule. Three runs of three, release:
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| Match, 400 events and the session scan | | 159 to 176 ms, 400 airings | |
+| Count of the window's rows | | 3.5 to 4.4 ms, 400 rows | |
+| The sections | | 3.3 to 4.4 ms, 3 sections | |
+| A page of 100 rows | < 16 ms | median 5.76 to 6.34 ms, max 5.97 to 7.13 ms | met |
+| The filter's texts, all rows | | 6.8 to 7.6 ms | |
+
+A page takes about 0.5 ms more than ticket 17's. Keeping a row's ended
+airings until the row ends (an `OR` on the row's end, read once per
+row's channels) measured the same: page medians 5.91 to 6.46 ms.

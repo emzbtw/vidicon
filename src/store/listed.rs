@@ -3,8 +3,8 @@
 //! and the schedule-first hub's rows.
 
 use super::{
-    FixtureChannel, FixtureRow, FixtureText, LONGEST_MATCH, MATCH_STOP, NOT_HIDDEN, NOT_RULED,
-    airing,
+    FixtureChannel, FixtureRow, FixtureText, LONGEST_MATCH, MATCH_LENGTH, MATCH_STOP, NOT_HIDDEN,
+    NOT_RULED, airing,
 };
 use crate::schedule::Listing;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,8 +12,31 @@ use std::collections::HashMap;
 
 /// An airing from this long before a listed start (the build-up)...
 pub const BEFORE: i64 = 2 * 3600;
-/// ...to this long after it is the match (ticket 15); later is a rerun.
-pub const AFTER: i64 = 3 * 3600;
+/// ...to this long after it is the match (ticket 15); later is a rerun
+/// or a delayed showing. Of the airings matched over a day with 3 h
+/// here, 4 of about 1,340 started from 30 to 90 min after (ticket 21).
+pub const AFTER: i64 = 30 * 60;
+
+/// How long a listed match of each sport lasts from its listed start, a
+/// usual length and a margin (ticket 21): its row ends then, whatever its
+/// airings' ends. A sport not here takes [`MATCH_LENGTH`].
+pub const SPORT_LENGTHS: [(&str, i64); 5] = [
+    ("Football", 2 * 3600 + 15 * 60),
+    ("Basketball", 2 * 3600 + 30 * 60),
+    ("Ice hockey", 2 * 3600 + 45 * 60),
+    ("Baseball", 3 * 3600 + 15 * 60),
+    ("American football", 3 * 3600 + 30 * 60),
+];
+
+/// The length of a match of `sport`, an SQL expression, as
+/// [`SPORT_LENGTHS`].
+fn length_of(sport: &str) -> String {
+    let whens: String = SPORT_LENGTHS
+        .iter()
+        .map(|(s, n)| format!(" WHEN '{s}' THEN {n}"))
+        .collect();
+    format!("CASE {sport}{whens} ELSE {MATCH_LENGTH} END")
+}
 
 /// A listed row's key: its competition and the source's event id.
 const KEY: &str = "e.follow || char(9) || e.event_id";
@@ -235,10 +258,12 @@ pub fn provider_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
 /// Matches `provider_id`'s guide to the listed events (ticket 16, SPEC
 /// 8.2): a fixture airing whose key has a side named exactly as a listed
 /// event's side, and whose kick-off falls from [`BEFORE`] before to
-/// [`AFTER`] after that event's start, is that match. Both sides named
-/// beat one, then the nearer start. Events from a day back are read, so
-/// live ones stay matched; their airings are read by `programme_fixture`
-/// in that span only. Returns the airings matched.
+/// [`AFTER`] after that event's start, is that match. With one side
+/// named, the other must be no other listed event's team
+/// ([`other_listed_team`], ticket 21). Both sides named beat one, then
+/// the nearer start. Events from a day back are read, so live ones stay
+/// matched; their airings are read by `programme_fixture` in that span
+/// only. Returns the airings matched.
 pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<usize> {
     struct Listed {
         follow: String,
@@ -268,6 +293,7 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let teams = listed_sides(conn)?;
     let mut by_side: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, e) in events.iter().enumerate() {
         for k in e.home.iter().chain(&e.away) {
@@ -293,23 +319,28 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
             let Some((a, b)) = fixture.split_once(" v ") else {
                 continue;
             };
-            let has = |side: &[String], k: &str| side.iter().any(|s| s == k);
+            let fixture = fixture.as_str();
+            let both = |e: &Listed| both_named(&e.home, &e.away, fixture);
+            let other_team = |e: &Listed| {
+                let key = format!("{}\t{}", e.follow, e.id);
+                other_listed_team(&e.home, &e.away, fixture, &key, &teams)
+            };
             let best = [a, b]
                 .iter()
                 .filter_map(|k| by_side.get(k))
                 .flatten()
                 .filter(|&&i| {
                     let e = &events[i];
-                    kickoff >= e.start - BEFORE && kickoff <= e.start + AFTER
+                    kickoff >= e.start - BEFORE
+                        && kickoff <= e.start + AFTER
+                        && (both(e) || !other_team(e))
                 })
                 .min_by_key(|&&i| {
                     let e = &events[i];
-                    let both =
-                        has(&e.home, a) && has(&e.away, b) || has(&e.home, b) && has(&e.away, a);
-                    (!both, (kickoff - e.start).abs())
+                    (!both(e), (kickoff - e.start).abs())
                 });
             if let Some(&i) = best {
-                matched.push((fixture, kickoff, i));
+                matched.push((fixture.to_owned(), kickoff, i));
             }
         }
     }
@@ -453,19 +484,22 @@ fn sessions_from() -> String {
 }
 
 /// The schedule-first hub's rows (SPEC 8.2) as `r`: listed events
-/// starting before `?3` with an airing on a shown channel not yet ended at
-/// `?2`, one row each, at the event's start, with its competition's name
-/// and sport (`Other` when not stored), and `first`, the earliest start
-/// of its sport's rows: the rows are in sections per sport, ordered by
+/// starting before `?3` with an airing on a shown channel, one row each.
+/// A row starts at the event's start and ends its sport's length after
+/// it ([`SPORT_LENGTHS`], ticket 21), whether its airings end before or
+/// after; a session ends with its programmes. An ended row is left out. Each has its
+/// competition's name and sport (`Other` when not stored), and `first`,
+/// the earliest start of its sport's rows: the rows are in sections per sport, ordered by
 /// `(first, sport, start, key)` (ticket 19). A session from the guide
 /// (ticket 17) is read through its programmes. Categories marked sport
 /// (ticket 10) do not apply: the listing already says it is a match, and
 /// on the user's providers 9 of 22 and 9 of 46 rows aired only on
 /// channels no sport word names (`--probe-listed`, 2026-12-13).
 fn listed_rows() -> String {
+    let sport = sport_of_event();
     format!(
         "WITH g AS (
-           SELECT e.start AS start, max({MATCH_STOP}) AS stop, {KEY} AS key, e.title AS title,
+           SELECT e.start AS start, {END} AS stop, {KEY} AS key, e.title AS title,
                {NAME} AS name, {SPORT} AS sport
            FROM listed_event e
            -- CROSS JOIN keeps this order: from the few listed events out,
@@ -478,7 +512,7 @@ fn listed_rows() -> String {
              AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
              AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
              AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
-             AND {MATCH_STOP} > ?2 AND {AIRING}
+             AND {LISTED} AND {AIRING}
              AND {NOT_HIDDEN} AND {NOT_RULED}
            GROUP BY e.follow, e.event_id
            UNION ALL
@@ -486,14 +520,14 @@ fn listed_rows() -> String {
            SELECT e.start, max(p.stop), {KEY}, e.title, {NAME}, {SPORT}
            {SESSIONS}
            GROUP BY e.follow, e.event_id),
-         r AS (SELECT g.*, min(g.start) OVER (PARTITION BY g.sport) AS first FROM g)",
+         r AS (SELECT g.*, min(g.start) OVER (PARTITION BY g.sport) AS first FROM g
+               WHERE g.stop > ?2)",
         AIRING = airing("p"),
+        END = row_end(),
+        LISTED = still_listed(),
         SESSIONS = sessions_from(),
         NAME = "(SELECT f.name FROM followed f WHERE f.follow = e.follow)",
-        SPORT = format!(
-            "coalesce((SELECT f.sport FROM followed f WHERE f.follow = e.follow), '{}')",
-            crate::schedule::OTHER
-        ),
+        SPORT = sport,
     )
 }
 
@@ -641,8 +675,9 @@ pub fn listed_count(
 }
 
 /// [`super::fixture_channels`] for a listed row `key`: the shown channels
-/// with one of its matched airings not yet ended, live first, then by
-/// start, a favourite first at one start.
+/// with one of its matched airings not yet ended, or any while the row
+/// has not ended (ticket 21), live first, then by start, a favourite
+/// first at one start.
 pub fn listed_channels(
     conn: &Connection,
     provider_id: &str,
@@ -672,7 +707,10 @@ pub fn listed_channels(
                    CROSS JOIN channel c INDEXED BY channel_by_guide ON c.provider_id = p.provider_id
                                  AND c.guide_id = p.epg_channel_id
                    WHERE m.provider_id = ?1 AND m.follow = ?3 AND m.event_id = ?4
-                     AND {MATCH_STOP} > ?2 AND {AIRING} AND c.shown
+                     AND ({MATCH_STOP} > ?2
+                          OR (SELECT {END} FROM listed_event e
+                              WHERE e.follow = ?3 AND e.event_id = ?4) > ?2)
+                     AND {AIRING} AND c.shown
                      AND NOT EXISTS (SELECT 1 FROM category k
                                      WHERE k.provider_id = ?1 AND k.kind = 'live'
                                        AND k.category_id = c.category_id AND NOT k.shown)
@@ -700,6 +738,7 @@ pub fn listed_channels(
                       c.num, c.category_id, c.rowid
              LIMIT {limit}",
             AIRING = airing("p"),
+            END = row_end(),
         ))?
         .query_map(params![provider_id, now, follow, event_id], |r| {
             total = r.get(6)?;
@@ -738,12 +777,13 @@ pub fn listed_texts(
            AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
            AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
            AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
-           AND {MATCH_STOP} > ?2 AND {AIRING}
+           AND {LISTED} AND {AIRING}
            AND {NOT_HIDDEN} AND {NOT_RULED}
          UNION
          SELECT {KEY}, c.name
          {SESSIONS}",
         AIRING = airing("p"),
+        LISTED = still_listed(),
         SESSIONS = sessions_from(),
     ))?;
     let rows = stmt.query_map(params![provider_id, now, until], |r| {
@@ -782,7 +822,11 @@ pub struct ListedAiring {
     /// The row's key, as [`listed_fixtures`] gives it.
     pub key: String,
     pub listed_start: i64,
+    /// The competition's sport, [`crate::schedule::OTHER`] when not stored.
+    pub sport: String,
     pub start: i64,
+    /// The airing's kick-off, what [`match_listed`] compares.
+    pub kickoff: i64,
     pub stop: i64,
     pub title: String,
     /// The airing's teams key, and the event's sides' keys.
@@ -797,12 +841,14 @@ pub struct ListedAiring {
 
 /// Every airing the schedule-first hub would show for `provider_id` from
 /// `now` to `until`, without the sport-category filter (`--probe-listed`).
+/// With `ended`, those that ended before `now` too.
 #[cfg(feature = "devtools")]
 pub fn listed_airings(
     conn: &Connection,
     provider_id: &str,
     now: i64,
     until: i64,
+    ended: bool,
 ) -> rusqlite::Result<Vec<ListedAiring>> {
     let split = |s: String| -> Vec<String> {
         s.split('\n')
@@ -816,7 +862,8 @@ pub fn listed_airings(
              c.category_id IN ({MARKED}),
              (SELECT k.name FROM category k
               WHERE k.provider_id = ?1 AND k.kind = 'live' AND k.category_id = c.category_id),
-             c.name
+             c.name, p.kickoff,
+             {SPORT}
          FROM listed_event e
          CROSS JOIN listed_airing m
          CROSS JOIN programme p INDEXED BY programme_teams
@@ -825,13 +872,14 @@ pub fn listed_airings(
            AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
            AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
            AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
-           AND {MATCH_STOP} > ?2 AND {AIRING}
+           AND ({MATCH_STOP} > ?2 OR ?4) AND {AIRING}
            AND {NOT_HIDDEN} AND {NOT_RULED}
          ORDER BY e.start, {KEY}",
         AIRING = airing("p"),
         MARKED = super::MARKED,
+        SPORT = sport_of_event(),
     ))?
-    .query_map(params![provider_id, now, until], |r| {
+    .query_map(params![provider_id, now, until, ended], |r| {
         Ok(ListedAiring {
             key: r.get(0)?,
             listed_start: r.get(1)?,
@@ -844,7 +892,76 @@ pub fn listed_airings(
             marked: r.get::<_, Option<bool>>(8)?.unwrap_or(false),
             category: r.get(9)?,
             channel: r.get(10)?,
+            kickoff: r.get(11)?,
+            sport: r.get(12)?,
         })
     })?
     .collect()
+}
+
+/// A listed event `e`'s sport, an SQL expression: its competition's,
+/// [`crate::schedule::OTHER`] when not stored.
+fn sport_of_event() -> String {
+    format!(
+        "coalesce((SELECT f.sport FROM followed f WHERE f.follow = e.follow), '{}')",
+        crate::schedule::OTHER
+    )
+}
+
+/// The end of listed event `e`'s row, an SQL expression: its start and
+/// its sport's length (ticket 21).
+fn row_end() -> String {
+    format!("e.start + {}", length_of(&sport_of_event()))
+}
+
+/// A matched airing `p` of listed event `e` that the hub still lists at
+/// `?2`: not ended, or its row not ended (ticket 21). A match whose
+/// airings are 2 h (a title's kick-off, a 2 h slot) keeps them until its
+/// row ends.
+fn still_listed() -> String {
+    format!("({MATCH_STOP} > ?2 OR {} > ?2)", row_end())
+}
+
+/// Whether the teams key `fixture` (`a v b`) names both of a listed
+/// event's sides, `home` and `away`, exactly.
+pub fn both_named(home: &[String], away: &[String], fixture: &str) -> bool {
+    let (a, b) = fixture.split_once(" v ").unwrap_or((fixture, ""));
+    let has = |side: &[String], k: &str| side.iter().any(|s| s == k);
+    has(home, a) && has(away, b) || has(home, b) && has(away, a)
+}
+
+/// Whether the side of `fixture` that the listed event `key` does not
+/// name (its sides `home` and `away`) is a side of another listed event,
+/// by `teams` from [`listed_sides`] (ticket 21): then the airing is that
+/// team's match, not this one.
+pub fn other_listed_team(
+    home: &[String],
+    away: &[String],
+    fixture: &str,
+    key: &str,
+    teams: &HashMap<String, Vec<String>>,
+) -> bool {
+    let (a, b) = fixture.split_once(" v ").unwrap_or((fixture, ""));
+    let named = |k: &str| home.iter().chain(away).any(|s| s == k);
+    let unnamed = if named(a) { b } else { a };
+    teams
+        .get(unnamed)
+        .is_some_and(|keys| keys.iter().any(|k| k != key))
+}
+
+/// Every stored listed event's sides, `side key -> event keys`: whether
+/// an airing's other side is another listed team (ticket 21).
+pub fn listed_sides(conn: &Connection) -> rusqlite::Result<HashMap<String, Vec<String>>> {
+    let mut sides: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {KEY}, home_keys || char(10) || away_keys FROM listed_event e"
+    ))?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (key, keys) = row?;
+        for k in keys.split('\n').filter(|k| !k.is_empty()) {
+            sides.entry(k.to_owned()).or_default().push(key.clone());
+        }
+    }
+    Ok(sides)
 }

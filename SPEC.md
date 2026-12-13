@@ -1303,6 +1303,24 @@ of reach.
 - The probe reads both providers in about 1 s. Findings and sources:
   `research/fixtures-sources.md`.
 
+**Listed matches' airings over a day, counted 2026-12-13 (sports hub
+ticket 21)** with `vidicon --probe-listed`, events that started in the
+last 24 h, while airings counted from 2 h before to 3 h after the
+listed start and a row ended with its last airing. Xtream, then M3U:
+about 140 and 1,200 airings on 15 and 27 rows.
+
+- **Kick-off against the listed start:** over 30 min before 32 and 71
+  (build-up), within 30 min 98 and about 1,100, 30 to 90 min after none
+  and 4, 90 to 180 min after 10 and 24 (delayed showings, event
+  channels' later slots). So an airing is the match up to 30 min after.
+- **Rows still live at 23:15 UTC:** 10 and 19, of which 7 and 14 had
+  started over 2 h 30 min before. Airings at the start were mostly 6 h
+  event-channel slots on Xtream and 2 h on M3U (up to 20 h), so a row
+  ends at its sport's length (8.2), not its airings'.
+- **One side named exactly,** 88 and about 610 airings; the other side
+  another listed event's team, none and 23 on 2 rows. Earlier the same
+  evening, 31 airings on 15 rows.
+
 ### 6.2 Politeness
 
 All three reference players have reports of provider IP bans.
@@ -2239,10 +2257,19 @@ branch).
   followed, and guide matches no listed event names, are not shown. An
   airing is a listed event's when a side of its teams key is exactly one
   of that event's sides' folded names, and it starts from 2 h before to
-  3 h after the listed start (the build-up to a late finish); both sides
-  named beat one, then the nearer start. One side is enough, as a short
-  name or a city for the club is common (6.1); youth and women's sides
-  are named otherwise. Later airings are reruns and not the match's. A
+  30 min after the listed start (the build-up to a late kick-off; sports
+  hub ticket 21); both sides named beat one, then the nearer start. One
+  side is enough, as a short name or a city for the club is common
+  (6.1), unless the other side is a side of another listed event, any
+  day stored: then it is that other team's match. Youth and women's
+  sides are named otherwise. Later airings are reruns or delayed
+  showings and not the match's. A match's row ends its sport's length
+  after the listed start, a usual length with a margin: football
+  2 h 15 min, basketball 2 h 30 min, ice hockey 2 h 45 min, baseball
+  3 h 15 min, American football 3 h 30 min, any other 2 h. Until then
+  the row stays, with its airings in the panel even once they have
+  ended (a title's kick-off gives an airing 2 h); an airing still on
+  then does not keep it. A
   session from the guide (sports hub ticket 17, 6.5) is a row the same
   way, its airings its programmes; its section's heading counts
   `3 sessions`, and darts and snooker have their own icons. `R` and `S`

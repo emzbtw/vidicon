@@ -2311,6 +2311,22 @@ pub(crate) mod tests {
         home: &[&str],
         away: &[&str],
     ) -> (tempfile::TempDir, Connection) {
+        let progs: Vec<_> = progs
+            .iter()
+            .map(|&(ch, at, title)| (ch, at * 60, 120, title))
+            .collect();
+        listed_hub_with(&progs, "Football", &[(listed * 60, home, away)])
+    }
+
+    /// [`listed_hub`] in minutes: the guide `progs`, each `(channel,
+    /// minutes from NOW, length in minutes, title)`, and `events` of
+    /// `fake:cup`, of `sport`, each `(minutes from NOW, home, away)`, with
+    /// ids from 1.
+    fn listed_hub_with(
+        progs: &[(i64, i64, i64, &str)],
+        sport: &str,
+        events: &[(i64, &[&str], &[&str])],
+    ) -> (tempfile::TempDir, Connection) {
         let (dir, mut conn) = db();
         let chans: Vec<String> = (1..=3)
             .map(|id| {
@@ -2322,12 +2338,12 @@ pub(crate) mod tests {
         import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
         let body: String = progs
             .iter()
-            .map(|(ch, at, title)| {
-                let start = NOW + at * 3600;
+            .map(|(ch, at, len, title)| {
+                let start = NOW + at * 60;
                 format!(
                     r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
                     xmltv_stamp(start, 0),
-                    xmltv_stamp(start + 7200, 0),
+                    xmltv_stamp(start + len * 60, 0),
                 )
             })
             .collect();
@@ -2336,15 +2352,18 @@ pub(crate) mod tests {
         let listing = crate::schedule::Listing {
             name: Some("Harbour Cup".into()),
             short: None,
-            events: vec![crate::schedule::Event {
-                id: "1".into(),
-                start: NOW + listed * 3600,
-                title: format!("{} v {}", home[0], away[0]),
-                home: names(home),
-                away: names(away),
-            }],
+            events: (1..)
+                .zip(events)
+                .map(|(id, (at, home, away))| crate::schedule::Event {
+                    id: id.to_string(),
+                    start: NOW + at * 60,
+                    title: format!("{} v {}", home[0], away[0]),
+                    home: names(home),
+                    away: names(away),
+                })
+                .collect(),
         };
-        store::save_listing(&conn, "fake:cup", "Football", "fake://cup/1", &listing, NOW).unwrap();
+        store::save_listing(&conn, "fake:cup", sport, "fake://cup/1", &listing, NOW).unwrap();
         store::match_listed(&conn, "p", NOW).unwrap();
         (dir, conn)
     }
@@ -2688,6 +2707,129 @@ pub(crate) mod tests {
                 "Channel 1".into()
             )]
         );
+    }
+
+    /// The schedule-first hub's rows at `now`: `(minutes from NOW, minutes
+    /// long, channels)`.
+    fn listed_rows_at(conn: &Connection, now: i64) -> Vec<(i64, i64, i64)> {
+        let names = std::collections::HashMap::new();
+        store::listed_fixtures(conn, "p", now, now + 48 * 3600, None, 0, 10, &names)
+            .unwrap()
+            .into_iter()
+            .map(|r| ((r.start - NOW) / 60, (r.stop - r.start) / 60, r.channels))
+            .collect()
+    }
+
+    /// Ticket 21: an airing 2 h after the listed start is a delayed
+    /// showing, not the match; the row ends at the sport's length, not at
+    /// an airing still on then.
+    #[test]
+    fn a_listed_match_ends_on_time() {
+        let title = "Northwind Rovers v Juniper Athletic";
+        let (_dir, conn) = listed_hub_with(
+            &[(1, 0, 360, title), (2, 120, 165, title)],
+            "Football",
+            &[(0, &["Northwind Rovers"], &["Juniper Athletic"])],
+        );
+        let (channels, n) = store::listed_channels(&conn, "p", NOW, "fake:cup\t1", 8).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(channels[0].name, "Channel 1");
+        assert_eq!(listed_rows_at(&conn, NOW + 2 * 3600), [(0, 135, 1)]);
+        // Channel 1's slot still runs: the row has ended.
+        assert!(listed_rows_at(&conn, NOW + 150 * 60).is_empty());
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW + 150 * 60, NOW + 48 * 3600, None).unwrap(),
+            0
+        );
+    }
+
+    /// Ticket 21: a row stays until its sport's length when its airings
+    /// end sooner, the ended airing still its best channel.
+    #[test]
+    fn a_listed_row_outlasts_a_shorter_airing() {
+        let (_dir, conn) = listed_hub_with(
+            &[(1, 0, 120, "Northwind Rovers v Juniper Athletic")],
+            "American football",
+            &[(0, &["Northwind Rovers"], &["Juniper Athletic"])],
+        );
+        let at = NOW + 150 * 60;
+        assert_eq!(listed_rows_at(&conn, at), [(0, 210, 1)]);
+        let (channels, n) = store::listed_channels(&conn, "p", at, "fake:cup\t1", 8).unwrap();
+        assert_eq!((n, channels[0].name.as_str()), (1, "Channel 1"));
+        let texts = store::listed_texts(
+            &conn,
+            "p",
+            at,
+            at + 48 * 3600,
+            &std::collections::HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(texts[0].channels, ["Channel 1"]);
+        assert!(listed_rows_at(&conn, NOW + 210 * 60).is_empty());
+    }
+
+    /// Ticket 21: an event channel's slot from 2 h after the start, titled
+    /// live, is not the match.
+    #[test]
+    fn a_late_event_channel_slot_is_not_the_match() {
+        let (_dir, conn) = listed_hub_with(
+            &[
+                (1, 0, 120, "Northwind Rovers v Juniper Athletic"),
+                (2, 120, 360, "LIVE: Northwind Rovers v Juniper Athletic"),
+            ],
+            "Football",
+            &[(0, &["Northwind Rovers"], &["Juniper Athletic"])],
+        );
+        let (channels, n) = store::listed_channels(&conn, "p", NOW, "fake:cup\t1", 8).unwrap();
+        assert_eq!((n, channels[0].name.as_str()), (1, "Channel 1"));
+        assert!(listed_rows_at(&conn, NOW + 135 * 60).is_empty());
+    }
+
+    /// Ticket 21: one side named exactly with the other another listed
+    /// event's team is neither match; with the other spelled otherwise it
+    /// is the match, as before.
+    #[test]
+    fn one_side_named_and_another_listed_team_is_no_match() {
+        let (_dir, conn) = listed_hub_with(
+            &[
+                (1, 0, 120, "Northwind Rovers v Harbour Town"),
+                (2, 0, 120, "Northwind Rovers v J. Athletic"),
+            ],
+            "Football",
+            &[
+                (0, &["Northwind Rovers"], &["Juniper Athletic"]),
+                (0, &["Harbour Town"], &["Summit City"]),
+            ],
+        );
+        let (channels, n) = store::listed_channels(&conn, "p", NOW, "fake:cup\t1", 8).unwrap();
+        assert_eq!((n, channels[0].name.as_str()), (1, "Channel 2"));
+        let (_, n) = store::listed_channels(&conn, "p", NOW, "fake:cup\t2", 8).unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(listed_rows_at(&conn, NOW), [(0, 135, 1)]);
+    }
+
+    /// Ticket 21: each sport's row ends at its own length; a sport with
+    /// none at `MATCH_LENGTH`.
+    #[test]
+    fn listed_rows_end_at_their_sport_length() {
+        for (sport, minutes) in [
+            ("Football", 135),
+            ("Basketball", 150),
+            ("Ice hockey", 165),
+            ("Baseball", 195),
+            ("American football", 210),
+            ("Rugby", store::MATCH_LENGTH / 60),
+        ] {
+            let (_dir, conn) = listed_hub_with(
+                &[(1, 0, 360, "Northwind Rovers v Juniper Athletic")],
+                sport,
+                &[(0, &["Northwind Rovers"], &["Juniper Athletic"])],
+            );
+            assert_eq!(listed_rows_at(&conn, NOW), [(0, minutes, 1)], "{sport}");
+            let end = NOW + minutes * 60;
+            assert_eq!(listed_rows_at(&conn, end - 60).len(), 1, "{sport}");
+            assert!(listed_rows_at(&conn, end).is_empty(), "{sport}");
+        }
     }
 
     /// Ticket 16: a guide match between other sides, in a followed
