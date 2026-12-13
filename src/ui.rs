@@ -2401,8 +2401,9 @@ fn follow_names(follow: &[String], status: &[store::FollowedStatus]) -> HashMap<
 }
 
 /// A sports hub row (SPEC 8.2): the start, or `LIVE` with a progress bar
-/// under it; under the start its day, on the first row of each day (`first`); its sport's icon; the match; the competition, the best channel and `+2` when two
-/// more carry it.
+/// under it; under the start its day, on the first row of each day
+/// (`first`); its sport's icon; the match. The competition and channels
+/// are the detail panel's.
 fn hub_item(r: &store::FixtureRow, first: bool, now: i64) -> HubItem {
     let live = r.start <= now;
     let day = if live {
@@ -2430,13 +2431,6 @@ fn hub_item(r: &store::FixtureRow, first: bool, now: i64) -> HubItem {
             home.as_ref().into()
         } else {
             format!("{home} {sep} {away}").into()
-        },
-        competition: r.competition.as_deref().unwrap_or_default().into(),
-        channel: r.best.name.as_str().into(),
-        more: if r.channels > 1 {
-            format!("+{}", r.channels - 1).into()
-        } else {
-            Default::default()
         },
         sport: sport_icon(r),
         ..Default::default()
@@ -14673,14 +14667,7 @@ mod tests {
         );
         // 34 min 20 s of 2 h.
         assert!((live.progress - 2060.0 / 7200.0).abs() < 1e-6);
-        assert_eq!(
-            (live.title.as_str(), live.competition.as_str()),
-            ("Harbour v Summit", "Coast League")
-        );
-        assert_eq!(
-            (live.channel.as_str(), live.more.as_str()),
-            ("Northwind Sport", "+2")
-        );
+        assert_eq!(live.title.as_str(), "Harbour v Summit");
         // No sport word in any source: the neutral icon.
         assert_eq!(live.sport, 0);
 
@@ -14689,11 +14676,7 @@ mod tests {
             (later.when.as_str(), later.day.as_str(), later.live),
             (super::clock(now + 3600).as_str(), "Today", false)
         );
-        assert_eq!(
-            (later.title.as_str(), later.competition.as_str()),
-            ("Harbour v Summit", "")
-        );
-        assert_eq!(later.more.as_str(), "");
+        assert_eq!(later.title.as_str(), "Harbour v Summit");
         assert_eq!(row(now + 3600, "A v B", None, 1, false).day.as_str(), "");
         assert_eq!(
             row(now + 86_400, "A v B", None, 2, true).day.as_str(),

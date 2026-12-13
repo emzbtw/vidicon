@@ -2114,9 +2114,8 @@ branch).
   `Tomorrow` or the weekday under it in accent on the first row of each
   day), or `LIVE` in accent with a progress bar under it (the guide gives the
   match's start, not its clock); the match's sport icon (ticket 13); the
-  match, then a line with the competition when the
-  import found one, the best channel's name, and `+2` when two more
-  carry it. The match is its two teams (ticket 12): the sides the key
+  match, on one line: the competition and the channels are the detail
+  panel's (the user's call, 2026-12-13). The match is its two teams (ticket 12): the sides the key
   finds, as the title spells them and in its order, joined by `v`
   (`Coastal League | Northwind @ Juniper Dec 8 7:30 PM ET` is
   `Northwind v Juniper`), so dates, times, labels, ranks and tags are
@@ -2141,7 +2140,7 @@ branch).
   with its airing's start (`20:15`) when that is not the row's. The best
   channel is one airing it live, else the next to start; at one start a
   favourite first (by its place in Favourites), then the provider's
-  order. `+2` and the heading count these channels. Channels hidden by category rules, overrides, channel rules or
+  order. The heading counts these channels. Channels hidden by category rules, overrides, channel rules or
   kept tags are left out, and a fixture with none left is not shown.
   Once any live category is marked sport (5, ticket 10), channels
   outside the marked ones are left out too (this hub only, not the
@@ -2224,7 +2223,7 @@ branch).
   within a section, by the competitions' order in `follow`: the accent,
   then its hue turned 120, 240, 60, 180 and 300 degrees, so it follows
   the theme; a sport with more than six followed repeats them.
-  The competition's full name stays on the line below. `j`/`k`, page
+  The competition's full name is the detail panel's. `j`/`k`, page
   keys, `g`/`G` and the mouse skip headings: the selection is always a
   match, `k` from a section's first row going to the previous section's
   last. The header's count is matches only. With the filter, the

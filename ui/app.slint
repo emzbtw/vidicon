@@ -91,16 +91,17 @@ export struct GuideDetail { channel: string, title: string, times: string, repla
 export struct GuideTick { label: string, x: float }
 // A sports hub row (sports hub ticket 04): `when` the start, or LIVE
 // with `progress` under it; `day` the day on the first row of each day;
-// `title` the match; the competition, the best channel and `+2` when two
-// more carry it; `sport` the match's sport icon, a place in
+// `title` the match, its competition and channels left to the detail
+// panel (the badge or icon and the panel say them); `sport` the match's
+// sport icon, a place in
 // `SportTile`'s icons, 0 the neutral one (sports hub ticket 13). In the
 // schedule-first hub a row's `badge` is its competition's short code, in
 // the icon's place, tinted by `tint`, a place in `Palette.tints`; and a
 // `heading` item starts each sport's section: its icon (`sport`), name
 // (`title`), `count` and `next` kick-off (sports hub ticket 19).
 export struct HubItem {
-    when: string, day: string, live: bool, progress: float, title: string, competition: string,
-    channel: string, more: string, sport: int, badge: string, tint: int,
+    when: string, day: string, live: bool, progress: float, title: string,
+    sport: int, badge: string, tint: int,
     heading: bool, count: string, next: string,
 }
 // A channel airing the hub's selected match, and its airing's start when
@@ -3283,12 +3284,6 @@ export component AppWindow inherits Window {
                                     font-size: 14px;
                                     font-weight: 600;
                                     color: Palette.text;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: (r.competition != "" ? r.competition + "  ·  " : "") + r.channel + (r.more != "" ? "  " + r.more : "");
-                                    font-size: 11px;
-                                    color: Palette.dim;
                                     overflow: elide;
                                 }
                             }
