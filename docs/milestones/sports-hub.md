@@ -128,16 +128,23 @@ matching: a guide programme already belongs to its channel.
 ## Later
 
 - Live scores, after a research ticket on a stable source.
-- Formula 1 sessions in the hub: not `A v B` titles, so a detection of
-  its own, sessions and UTC times from a free source (ESPN, Jolpica-F1),
-  the guide programme found by time and words on the channels airing
-  it (`research/fixtures-sources.md`, "Motorsport").
 - Followed teams: fixtures of starred teams first.
 - Reminders when a fixture starts. The app has no notifications yet.
 - A setting to open the hub on a chosen provider.
-- Filtering by sport (parked 2026-12-09, after ticket 13): the sport's
-  name, and perhaps its league words, in the `/` filter's text, so
-  `/hockey` matches the rows told ice hockey; a picker (a key cycling
-  the sports shown, or header pills) only if `/` proves hard to find.
-  Keeps the kick-off order, unlike grouping. A filter leaves out the
-  rows whose sport is not told, about half on Xtream (SPEC 6.1).
+
+## Schedule-first for followed competitions (2026-12-13)
+
+The user's check before ticket 08: too many hub rows look like reruns
+or highlights. The guide cannot tell them (ticket 09), so the hub turns
+schedule-first for the competitions the user follows (football, NFL,
+NBA, F1, darts, snooker, more later): a schedule source lists the real
+events, the guide says where they air, and a later airing is a rerun.
+This reverses ticket 11 for followed competitions only, where coverage
+is higher; the guide-first hub stays one key away.
+
+- **Ticket 15:** sources (ESPN, Jolpica-F1, darts and snooker to find)
+  and coverage on both providers; the user decides.
+- **Ticket 16:** sources as modules, followed competitions in
+  Settings, fetch, matching, the hub's rows for matches.
+- **Ticket 17:** sessions (F1, darts, snooker) on the same shape. The
+  Later entry for F1 and the parked filter by sport moved here.

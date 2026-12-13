@@ -1,0 +1,76 @@
+# 16: Schedule-first hub for followed matches
+
+Status: open. Blocked by: 15.
+
+## Goal
+
+For the competitions the user follows that are played as matches
+(football, NFL, NBA, per ticket 15), the hub shows the listed matches,
+each with the airings at its start, and no reruns, highlights or shows.
+
+## Context
+
+Ticket 15 picks the sources and competitions and measures them. This
+ticket builds the shape every later sport plugs into; ticket 17 adds
+sessions (F1, darts, snooker) on it. What the hub has stays: the
+screen, paging, `S`, `R` from the kick-off (ticket 14), catch-up, the
+team keys (ticket 09) and sport icons (ticket 13).
+
+## Scope
+
+- **ADR 0001 amended:** a schedule source beside the provider, for
+  followed competitions only; what it is told (league and dates, no
+  provider or guide data).
+- **Sources as modules behind one interface:** given a competition and
+  a date range, return events (id, start in UTC, the competition, two
+  sides with their names, or a session name for ticket 17). One module
+  per source from ticket 15. A new source is a new module; nothing else
+  changes.
+- **Followed competitions** (Settings, SPEC 4.2, `config.toml`): a list
+  of entries naming a source and its competition. None by default: the
+  hub is as today until the user follows one. Adding a competition from
+  a supported source is one entry.
+- **Fetch** on the refresh timer: followed competitions, from 10 days
+  back (to know what has been played) to 48 h ahead, conditional where
+  the source allows, rate-limited as provider requests are (SPEC 6.2).
+  Stored in a table of listed events (migration), each side's names
+  folded as the team keys are; past 10 days dropped on each fetch.
+- **Match** after each guide import and each fetch, the hub's window
+  only: an airing whose teams match a listed event and that starts from
+  2 h before to 3 h after its start is that match and takes its start;
+  later is a rerun. Thresholds from ticket 15's numbers.
+- **The hub's rows** with competitions followed: one per listed event in
+  the window that has an airing, in kick-off order; its airings in the
+  panel. Rows from competitions not followed, and guide rows matching
+  no listed event, are not shown. One key shows the guide-first hub
+  (as today) again, and the header says which is on (key decided with
+  the user, SPEC 8.3).
+- **Failure:** a source down, late, or changed: the hub says so in its
+  header and shows the last fetched events; with none stored, that
+  competition's guide rows as today. Never an empty hub without a
+  reason.
+- SPEC 6.1, 6.2, 7.1, 7.2, 8.2; `docs/perf/sports-hub.md` for the fetch
+  and the match against the page budget.
+
+## Tests
+
+- A listed match with a live airing and a rerun 6 h later: one row, the
+  rerun not an airing of it.
+- A guide `A v B` in a followed competition that is not listed: no row.
+- No competitions followed: the hub's rows are unchanged.
+- A source that fails: the header says so; stored events still show.
+- The key toggles between the two hubs.
+- A fake source module in tests, so no test fetches.
+
+## Acceptance
+
+- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [ ] Checked by the user on both providers for a match day.
+- [ ] `security-audit` (guidance mode) of the fetch (untrusted input,
+  network); findings fixed.
+- [ ] `code-review` of the ticket's diff; findings fixed.
+
+## Out of scope
+
+- Sessions: ticket 17.
+- Followed teams, live scores, an alias table.
