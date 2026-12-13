@@ -162,3 +162,8 @@ is higher; the guide-first hub stays one key away.
   3.6 ms on the stress guide (`docs/perf/sports-hub.md`).
 - **Ticket 17:** sessions (F1, darts, snooker) on the same shape. The
   Later entry for F1 and the parked filter by sport moved here.
+- **Ticket 19 (planned 2026-12-13):** the schedule-first hub in
+  sections per sport, ordered by first kick-off, each row with a short
+  competition badge, picked by the user from a mockup. Grouping stays
+  out of the guide-first hub (ticket 13's reasons); listed rows all
+  have a sport.

@@ -14,7 +14,7 @@ tickets, 03 on, follow 01's numbers.
 | 05 | Other channels, record and catch-up in the hub | 04 |
 | 06 | Filter the hub | 04 |
 | 07 | One hub row per match | 04 |
-| 08 | Screenshot, docs and milestone review | 05, 06, 07, 09, 10, 12, 13, 14, 15, 16, 17, 18 |
+| 08 | Screenshot, docs and milestone review | 05, 06, 07, 09, 10, 12, 13, 14, 15, 16, 17, 18, 19 |
 | 09 | One row per match across airings, no replays | 07 |
 | 10 | Sport categories | 09 |
 | 11 | Research an outside fixtures source | none |
@@ -25,3 +25,4 @@ tickets, 03 on, follow 01's numbers.
 | 16 | Schedule-first hub for followed matches | 15 |
 | 17 | Sessions in the schedule-first hub (F1, darts, snooker) | 16 |
 | 18 | Pick followed competitions from the hub | 16 |
+| 19 | Sport sections and competition badges | 16 |
