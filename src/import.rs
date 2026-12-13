@@ -1793,6 +1793,10 @@ mod tests {
         /// Every ninth programme a fixture (about 11 %, SPEC 6.1), each on
         /// two channels: [`Self::with_fixtures`].
         fixtures: bool,
+        /// Fixture sides named in letters (`Team Bc v Side Bc Bd`), not
+        /// digits, so they have a team key, and no away side twice (sports
+        /// hub ticket 16): [`Self::lettered`].
+        lettered: bool,
         next: usize,
         buf: Vec<u8>,
         pos: usize,
@@ -1809,6 +1813,7 @@ mod tests {
             Self {
                 channels,
                 fixtures: false,
+                lettered: false,
                 next: 0,
                 buf: br#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE tv SYSTEM "xmltv.dtd">
@@ -1826,6 +1831,13 @@ mod tests {
             }
         }
 
+        fn lettered(self) -> Self {
+            Self {
+                lettered: true,
+                ..self
+            }
+        }
+
         /// Programmes a correct import keeps.
         fn expected(&self) -> usize {
             let kept = (0..PER_CHANNEL)
@@ -1833,6 +1845,17 @@ mod tests {
                 .count();
             kept * self.channels
         }
+    }
+
+    /// `n` in base 26 as lowercase letters after a capital `B`, so no two
+    /// numbers share a name: 0 is `B`, 1 is `Bb`, 27 is `Bbb`.
+    fn letters(mut n: usize) -> String {
+        let mut s = String::from("B");
+        while n > 0 {
+            s.push((b'a' + (n % 26) as u8) as char);
+            n /= 26;
+        }
+        s
     }
 
     impl Read for Xmltv {
@@ -1853,7 +1876,15 @@ mod tests {
                 } else if i < channels + programmes {
                     let (c, k) = ((i - channels) % channels, (i - channels) / channels);
                     let start = slot_start(k);
-                    let title = if self.fixtures && k % 9 == 0 {
+                    let title = if self.fixtures && k % 9 == 0 && self.lettered {
+                        format!(
+                            "League {}: Team {} v Side {} {} (HD)",
+                            c / 2 % 40,
+                            letters(c / 2),
+                            letters(c / 2),
+                            letters(k)
+                        )
+                    } else if self.fixtures && k % 9 == 0 {
                         format!("League {}: Team {} v Team {k} (HD)", c / 2 % 40, c / 2)
                     } else {
                         format!("Show {c}/{k} &amp; friends")
@@ -2268,6 +2299,181 @@ mod tests {
             rows[0].title
         );
         assert_eq!(rows[0].competition, league);
+    }
+
+    /// A provider with channels `e1` to `e3` and the guide `progs`, each
+    /// `(channel, hours from NOW, title)`, 2 h long, and one listed event
+    /// of a followed competition, `fake:cup`, at `listed` hours with
+    /// sides `home` and `away` (sports hub ticket 16), matched.
+    fn listed_hub(
+        progs: &[(i64, i64, &str)],
+        listed: i64,
+        home: &[&str],
+        away: &[&str],
+    ) -> (tempfile::TempDir, Connection) {
+        let (dir, mut conn) = db();
+        let chans: Vec<String> = (1..=3)
+            .map(|id| {
+                format!(
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
+                )
+            })
+            .collect();
+        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
+        let body: String = progs
+            .iter()
+            .map(|(ch, at, title)| {
+                let start = NOW + at * 3600;
+                format!(
+                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
+                    xmltv_stamp(start, 0),
+                    xmltv_stamp(start + 7200, 0),
+                )
+            })
+            .collect();
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let listing = crate::schedule::Listing {
+            name: Some("Harbour Cup".into()),
+            events: vec![crate::schedule::Event {
+                id: "1".into(),
+                start: NOW + listed * 3600,
+                title: format!("{} v {}", home[0], away[0]),
+                home: names(home),
+                away: names(away),
+            }],
+        };
+        store::save_listing(&conn, "fake:cup", "fake://cup/1", &listing, NOW).unwrap();
+        store::match_listed(&conn, "p", NOW).unwrap();
+        (dir, conn)
+    }
+
+    /// The schedule-first hub's rows: `(hours from NOW, title, channels,
+    /// best channel)`.
+    fn listed_rows(conn: &Connection) -> Vec<(i64, String, i64, String)> {
+        let names = std::collections::HashMap::new();
+        store::listed_fixtures(conn, "p", NOW, NOW + 48 * 3600, None, 0, 10, &names)
+            .unwrap()
+            .into_iter()
+            .map(|r| ((r.start - NOW) / 3600, r.title, r.channels, r.best.name))
+            .collect()
+    }
+
+    /// Ticket 16: a listed match with a live airing and a rerun 6 h later
+    /// is one row at the listed start; the rerun is not one of its
+    /// airings.
+    #[test]
+    fn a_listed_match_leaves_its_rerun_out() {
+        let title = "Coast League: Northwind Rovers v Juniper Athletic";
+        let (_dir, conn) = listed_hub(
+            &[(1, 0, title), (2, 6, title)],
+            0,
+            &["Northwind Rovers", "Northwind"],
+            &["Juniper Athletic"],
+        );
+        let row = |h, ch: &str| {
+            (
+                h,
+                "Northwind Rovers v Juniper Athletic".to_string(),
+                1,
+                ch.to_string(),
+            )
+        };
+        assert_eq!(listed_rows(&conn), [row(0, "Channel 1")]);
+        let key = "fake:cup\t1";
+        let (channels, n) = store::listed_channels(&conn, "p", NOW, key, 8).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(channels[0].fixture, "juniper athletic v northwind rovers");
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW, NOW + 48 * 3600, None).unwrap(),
+            1
+        );
+        // The guide-first hub also has one row: ticket 09 folds a rerun
+        // into the earlier airing it can see.
+        assert_eq!(
+            store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    /// Ticket 16: one side spelled otherwise and the other exact, at the
+    /// listed start, is the match; the same airing at another time is no
+    /// row.
+    #[test]
+    fn one_exact_side_at_the_listed_start_is_the_match() {
+        let title = "N. Rovers v Juniper Athletic";
+        let (_dir, conn) = listed_hub(
+            &[(1, 1, title), (2, 30, title)],
+            2,
+            &["Northwind Rovers"],
+            &["Juniper Athletic", "Juniper"],
+        );
+        assert_eq!(
+            listed_rows(&conn),
+            [(
+                2,
+                "Northwind Rovers v Juniper Athletic".into(),
+                1,
+                "Channel 1".into()
+            )]
+        );
+    }
+
+    /// Ticket 16: a guide match between other sides, in a followed
+    /// competition's words, is not a row of the schedule-first hub.
+    #[test]
+    fn a_guide_match_not_listed_is_no_row() {
+        let (_dir, conn) = listed_hub(
+            &[(1, 2, "Coast League: Harbour Town v Summit")],
+            2,
+            &["Northwind Rovers"],
+            &["Juniper Athletic"],
+        );
+        assert!(listed_rows(&conn).is_empty());
+        assert_eq!(
+            store::listed_count(&conn, "p", NOW, NOW + 48 * 3600, None).unwrap(),
+            0
+        );
+        let texts = store::listed_texts(
+            &conn,
+            "p",
+            NOW,
+            NOW + 48 * 3600,
+            &std::collections::HashMap::new(),
+        )
+        .unwrap();
+        assert!(texts.is_empty());
+        // The guide-first hub has it.
+        assert_eq!(
+            store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    /// Ticket 16: both sides named beat one, and the filter's texts carry
+    /// the row's channels and competition name.
+    #[test]
+    fn listed_texts_carry_channels_and_competition() {
+        let (_dir, conn) = listed_hub(
+            &[
+                (1, 0, "Northwind Rovers v Juniper Athletic"),
+                (3, 0, "Cup: Northwind v Juniper Athletic"),
+            ],
+            0,
+            &["Northwind Rovers", "Northwind"],
+            &["Juniper Athletic"],
+        );
+        let names =
+            std::collections::HashMap::from([("fake:cup".to_string(), "Harbour Cup".to_string())]);
+        let texts = store::listed_texts(&conn, "p", NOW, NOW + 48 * 3600, &names).unwrap();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].channels, ["Channel 1", "Channel 3"]);
+        assert_eq!(texts[0].competition.as_deref(), Some("Harbour Cup"));
+        assert_eq!(listed_rows(&conn)[0].2, 2);
     }
 
     /// The sports hub's window (ticket 04): live and 48 h ahead, ended
@@ -2901,6 +3107,110 @@ mod tests {
             titles.len(),
             t.elapsed().as_millis()
         );
+    }
+
+    /// Sports hub ticket 16, for `docs/perf/sports-hub.md`: the stress
+    /// guide above, sides in letters, with 400 listed events made from
+    /// fixtures spread over the window (a sixth with one side respelled),
+    /// the match, and the
+    /// schedule-first hub read by pages of 100, three times:
+    /// `cargo test --release listed_read_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn listed_read_time() {
+        let (_dir, mut conn) = db();
+        bench_channels(&mut conn, BENCH_CHANNELS);
+        epg_import(
+            &mut conn,
+            Xmltv::new(BENCH_CHANNELS).with_fixtures().lettered(),
+        )
+        .unwrap();
+        let until = NOW + 48 * 3600;
+        let pairs: Vec<(String, i64)> = conn
+            .prepare(
+                "SELECT DISTINCT fixture, kickoff FROM programme
+                 WHERE fixture LIKE '% v %' AND kickoff >= ?1 AND kickoff < ?2
+                 ORDER BY kickoff, fixture",
+            )
+            .unwrap()
+            .query_map([NOW, until], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // 400 spread over the window, as followed competitions would be.
+        let step = (pairs.len() / 400).max(1);
+        let pairs: Vec<(String, i64)> = pairs.into_iter().step_by(step).take(400).collect();
+        let events = pairs
+            .iter()
+            .enumerate()
+            .map(|(i, (key, kickoff))| {
+                let (a, b) = key.split_once(" v ").unwrap();
+                let home = if i % 6 == 0 {
+                    format!("{a} x")
+                } else {
+                    a.to_owned()
+                };
+                crate::schedule::Event {
+                    id: i.to_string(),
+                    start: kickoff + 600,
+                    title: key.clone(),
+                    home: vec![home],
+                    away: vec![b.to_owned()],
+                }
+            })
+            .collect();
+        let listing = crate::schedule::Listing { name: None, events };
+        store::save_listing(&conn, "fake:cup", "fake://cup", &listing, NOW).unwrap();
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", store::listed_query()))
+            .unwrap()
+            .query_map(rusqlite::params!["p", NOW, until, 0, "", 100, 0], |r| {
+                r.get(3)
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        eprintln!("plan: {plan:#?}");
+        let names = std::collections::HashMap::new();
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let n = store::match_listed(&conn, "p", NOW).unwrap();
+            let matched = t.elapsed().as_secs_f64() * 1000.0;
+            let t = std::time::Instant::now();
+            let count = store::listed_count(&conn, "p", NOW, until, None).unwrap();
+            let counted = t.elapsed().as_secs_f64() * 1000.0;
+            let (mut pages, mut after) = (Vec::new(), None::<(i64, String)>);
+            loop {
+                let p = std::time::Instant::now();
+                let page = store::listed_fixtures(
+                    &conn,
+                    "p",
+                    NOW,
+                    until,
+                    after.as_ref().map(|(s, k)| (*s, k.as_str())),
+                    0,
+                    100,
+                    &names,
+                )
+                .unwrap();
+                pages.push(p.elapsed().as_secs_f64() * 1000.0);
+                match page.last() {
+                    Some(r) => after = Some((r.start, r.key.clone())),
+                    None => break,
+                }
+            }
+            let t = std::time::Instant::now();
+            let texts = store::listed_texts(&conn, "p", NOW, until, &names).unwrap();
+            let filter = t.elapsed().as_secs_f64() * 1000.0;
+            pages.sort_by(f64::total_cmp);
+            eprintln!(
+                "match: {n} airings in {matched:.1} ms; {count} rows, counted in {counted:.1} ms; \
+                 pages median {:.2} ms, max {:.2} ms; filter texts {} in {filter:.1} ms",
+                pages[pages.len() / 2],
+                pages[pages.len() - 1],
+                texts.len()
+            );
+        }
     }
 
     /// Sports hub ticket 03: the hub's window (live and 48 h) read by pages

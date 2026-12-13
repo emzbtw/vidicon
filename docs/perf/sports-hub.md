@@ -419,3 +419,30 @@ to 15.2 ms on M3U (about 1.3k rows); the last page from the top 33 and 28
 to 40 ms. The same spread as ticket 10's (8 to 16 ms, the first page
 17.4 to 17.7 ms every run), which the user accepted; the sports add
 about 0.1 ms a page on top, outside these times.
+
+## Ticket 16: the schedule-first hub
+
+Measured 2026-12-13. `cargo test --release listed_read_time -- --ignored
+--nocapture`: the generated guide of ticket 03 with sides in letters
+(`League 4: Team Bc v Side Bc Bd (HD)`, as digit-led sides give no team
+key), 400 listed events taken from its fixtures spread over the window,
+a sixth with the home side respelled, each listed 10 min after the
+guide's kick-off. Three runs, release:
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| Match, 400 events against 120k fixtures | | 16.2 to 16.5 ms, 400 airings | |
+| Count of the window's rows | | 2.3 to 2.5 ms, 400 rows | |
+| A page of 100 rows | < 16 ms | median 3.56 to 3.88 ms, max 4.6 to 4.7 ms | met |
+| The filter's texts, all rows | | 5.7 to 7.0 ms | |
+
+Every event matched its airing, the respelled ones by their exact side.
+
+Two join orders had to be pinned. The rows' query starts from
+`listed_event` (`CROSS JOIN`): left to itself SQLite scanned the
+provider's fixtures, 75 ms to count with nothing listed, against 0.2 ms.
+Each row's channels (`listed_channels`) start from the event's airings
+and name `channel_by_guide`: with a plain `JOIN`, SQLite scanned every
+fixture (105 ms a row), and once ordered it still took the channel's
+primary key and read all 15k channels per airing (5.2 ms a row, 520 ms
+a page).

@@ -404,6 +404,13 @@ impl Refresher {
                 Stage::Source { .. } => continue,
             };
             stages[i].1 = state.unwrap_or(StageState::Done(n));
+            if stage == Stage::Epg {
+                // The schedule-first hub's airings (sports hub ticket 16).
+                let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(e) = store::match_listed(&conn, &provider.id, import::unix_now()) {
+                    log::error!("matching schedules: {e}");
+                }
+            }
             self.send(Update::Stages(stages.clone()));
             self.send(match stage {
                 Stage::Channels => Update::Channels(n),

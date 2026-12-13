@@ -15,6 +15,7 @@ mod player;
 mod probe;
 mod recorder;
 mod refresh;
+mod schedule;
 mod search;
 mod store;
 mod tables;

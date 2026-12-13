@@ -68,11 +68,33 @@ team keys (ticket 09) and sport icons (ticket 13).
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
 - [ ] Checked by the user on both providers for a match day.
-- [ ] `security-audit` (guidance mode) of the fetch (untrusted input,
-  network); findings fixed.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `security-audit` (guidance mode) of the fetch (untrusted input,
+  network); findings fixed. 2026-12-13: the host is fixed per source
+  (`https://site.api.espn.com`); the competition id from `config.toml`
+  is letters, digits, `.`, `_`, `-` and `/`, with no empty, `.` or `..`
+  segment (added in review, so an id cannot climb to another path on
+  the host); the date is digits only; bodies capped at 4 MB, 20 s
+  timeout, errors without the URL; the request carries the league and
+  date only, no provider, guide or account data; responses are parsed
+  as JSON into typed fields and stored as text through bound
+  parameters.
+- [x] `code-review` of the ticket's diff; findings fixed. 2026-12-13,
+  since `73c37ef`. Fixed: an ESPN answer without `events` parsed as an
+  empty day and deleted the stored events (now an error; an empty day
+  sends `[]`, checked); a failed day was hidden once a later day
+  answered (the error now stays until a pass in which all of the
+  competition's due requests answer, which also covers a source that
+  stays late); side keys deduplicated across the whole list. Each
+  row's channels read every channel per airing (5 ms a row, found by
+  the bench), now 3.6 ms a page. Not changed: the claim that external
+  guide sources skip the rematch (they import inside the EPG stage,
+  which the rematch follows); per-competition guide rows when only some
+  competitions have events stored (whole-hub fallback, the user's call
+  in the hand-off); the `listed_*` and `fixture_*` dispatch in `Hub`
+  and the `follow\tevent_id` row key as plain strings (judgement calls,
+  left).
 
 ## Out of scope
 

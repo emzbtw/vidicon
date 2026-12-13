@@ -896,6 +896,9 @@ export component AppWindow inherits Window {
     // `b`: the sports hub (SPEC 8.2) in place of the three panes, its
     // fixtures, the selected one and `1204 fixtures`.
     in property <bool> hub-open;
+    // The header's line: which hub, Tab, failed schedules (ticket 16).
+    in property <string> hub-note: "Live now and the next 48 h";
+    in property <bool> hub-listed;
     in property <[HubItem]> hub-rows;
     in property <int> hub-selected;
     in property <string> hub-count;
@@ -3099,7 +3102,7 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
                 Text {
-                    text: "Live now and the next 48 h"
+                    text: hub-note
                         + (hub-every-category ? "  ·  every category: mark sport ones in the list with e, then Ctrl+S" : "");
                     font-size: 13px;
                     color: Palette.dim;
@@ -3221,6 +3224,7 @@ export component AppWindow inherits Window {
                 }
                 if hub-open && hub-rows.length == 0 : Text {
                     text: hub-query != "" ? "No fixtures match."
+                        : hub-listed ? "No followed match airs live or in the next 48 h. Tab shows every match."
                         : hub-every-category
                         ? "No fixtures in the guide, live or in the next 48 h."
                         : "No fixtures in the categories marked sport, live or in the next 48 h.";

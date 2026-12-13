@@ -171,15 +171,6 @@ pub fn teams(title: &str) -> Option<String> {
     let spaced = spaced(title);
     let words = words(&spaced);
     let (home, away) = sides(&words)?;
-    let fold = |side: &[&str]| -> String {
-        let lower: Vec<String> = side
-            .iter()
-            .map(|w| unaccented(&w.to_lowercase()).into_owned())
-            .collect();
-        let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
-        // Fillers first, so `The FC Coast` and `FC Coast` lose the tag alike.
-        unclubbed(&unfilled(&lower)).join(" ")
-    };
     let (home, away) = (fold(&words[home]), fold(&words[away]));
     let (a, b) = if home <= away {
         (home, away)
@@ -187,6 +178,30 @@ pub fn teams(title: &str) -> Option<String> {
         (away, home)
     };
     Some(format!("{a} v {b}"))
+}
+
+/// A side's words lowercased, accents folded, filler words and club tags
+/// dropped: one half of a [`teams`] key.
+fn fold(side: &[&str]) -> String {
+    let lower: Vec<String> = side
+        .iter()
+        .map(|w| unaccented(&w.to_lowercase()).into_owned())
+        .collect();
+    let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
+    // Fillers first, so `The FC Coast` and `FC Coast` lose the tag alike.
+    unclubbed(&unfilled(&lower)).join(" ")
+}
+
+/// A team's name as one side of a [`teams`] key (sports hub ticket 16):
+/// the name read as a title's home side would be, so a listed name and a
+/// guide title's side compare equal when they spell the team alike. None
+/// when nothing of the name is left.
+pub fn side_key(name: &str) -> Option<String> {
+    let title = format!("{name} v x");
+    let spaced = spaced(&title);
+    let words = words(&spaced);
+    let (home, _) = sides(&words)?;
+    Some(fold(&words[home])).filter(|k| !k.is_empty())
 }
 
 /// The match a fixture's title names, for the sports hub (ticket 12, SPEC

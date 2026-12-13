@@ -306,6 +306,8 @@ ffmpeg_path = "ffmpeg"      # records scheduled programmes (9.5)
 record_before = 2           # minutes a scheduled recording starts early
 record_after = 5            # and runs late
 theme = "default"           # "noctalia", a built-in or a user theme (8.1)
+follow = ["espn:soccer/eng.1", "espn:basketball/nba"]
+                            # followed competitions (6.5), none by default
 ```
 
 Missing file means defaults. Unknown keys are an error (catches typos).
@@ -347,6 +349,17 @@ recording or download the folders, `ffmpeg_path` and padding; the mpv,
 recordings and download running keep going, and schedules already made
 keep their padding. A value that passed but fails on use (a folder
 removed later) is reported where it is used.
+
+`follow` (sports hub ticket 16) lists followed competitions, each
+`<source>:<id>`: a schedule source (6.5) and its id for the competition.
+An unknown source is refused at load, naming the sources there are. It
+is edited in Settings › Sports: a switch per competition the sources'
+catalogues list (ESPN's 32, grouped by sport), and one per entry no
+catalogue has, added by hand, named as its source calls it with its id
+in the note. Each switch saves the whole list; the fetch (7.2) starts
+on it at once, and an open hub reads again. Each row's note gives the
+sport and source, and once followed `12 matches · fetched 14:02`, or
+`fetching`; a failed last fetch shows its reason under it.
 
 Start provider (ticket 10): `active_provider` if set, which pins it; else the
 provider last switched to with `p` (kept in the database, never written to
@@ -396,6 +409,12 @@ category_override (provider_id, kind, category_id TEXT, name, shown INTEGER,
 category_sport    (provider_id, kind, category_id TEXT, name,
                    PK (provider_id, kind, category_id))
 channel_rule      (provider_id, pattern, PK (provider_id, pattern))
+listed_event  (follow, event_id, start INTEGER, title, home_keys, away_keys,
+               request, PK (follow, event_id))   -- not provider data (6.5)
+listed_fetch  (url TEXT PK, follow, fetched INTEGER)
+followed      (follow TEXT PK, name NULL, ok_at NULL, error NULL, error_at NULL)
+listed_airing (provider_id, fixture, kickoff INTEGER, follow, event_id,
+               PK (provider_id, fixture, kickoff))
 kept_tag          (provider_id, tag, PK (provider_id, tag))
 recording  (id INTEGER PK, provider_id, stream_id INTEGER, channel, guide_id NULL,
             title NULL, start INTEGER, stop INTEGER, padded_start INTEGER,
@@ -626,6 +645,18 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   shows with ` vs ` titles (6.1). `kind` is always `live`, there so marks
   are re-pointed after an ID change and renamed by each import exactly
   as overrides are.
+- **Listed events** (sports hub ticket 16): the followed competitions'
+  matches from their schedule sources (6.5), not a provider's. `follow`
+  is the `config.toml` entry; `home_keys` and `away_keys` each side's
+  names folded as a fixture key's sides are (`fixture::side_key`), one
+  per line; `request` the URL that listed it, so a fetch replaces that
+  request's events. `listed_fetch` holds when each request last
+  answered, `followed` each competition's name as its source gives it
+  and its last success and failure. A competition no longer followed
+  goes, with its events, at the next fetch; events go 10 days after
+  they start. `listed_airing` is a provider's guide matched to them
+  (8.2): an airing `(fixture, kickoff)` belongs to one listed event,
+  written again whole after each guide import and each fetch.
 - **Channel rules** (ticket 25), per provider, none by default, live only: hide
   channels by name, for providers that file channels by format rather than
   region (an `8K|` category kept for its UK channels that also holds `FR:`
@@ -1292,6 +1323,12 @@ All three reference players have reports of provider IP bans.
   A failed one is asked again when the movie is selected again. A
   series' `get_series_info` (VOD ticket 05) goes the same way, in the
   same queue, each series once per import of the series list.
+- Schedule sources (sports hub ticket 16, 6.5) are not the provider's
+  but keep its limits: one request at a time, at least 2 s apart, the
+  same 429 and 5xx backoff (which ends that fetch; the rest waits for
+  the next), and the same `User-Agent`. A first fetch of about 25
+  competitions is about 325 requests, about 11 min, the days ahead
+  first.
 - Channel logos (ticket 13): a logo on the provider's own host goes through
   that provider's limiter, behind any API request. Most logos are on third
   party hosts (2026-09-29: 91% on one image host, 26 hosts, about
@@ -1403,6 +1440,32 @@ build.
   884 with an empty body, from a proxy in front of the panel, for any
   user agent, `type` and `output`, while `player_api.php` works. A
   panel's playlist cannot be assumed (M3U ticket 06).
+
+### 6.5 Schedule sources (sports hub ticket 16)
+
+Outside lists of the real matches for the competitions the user follows
+(4.2), beside the provider (ADR 0001, amended). A source is told only a
+competition and dates: no provider, channel or guide data leaves. Each
+is a module behind `schedule::Source`: its catalogue of competitions,
+the requests for a competition and a span of days, and how to read an
+answer into events (an id, the start in UTC, a title, each side's names,
+fullest first). A new source is a new module and one entry in
+`schedule::SOURCES`.
+
+- **ESPN** (`espn`, `research/fixtures-sources.md`): unofficial and
+  keyless, `site.api.espn.com/apis/site/v2/sports/<id>/scoreboard
+  ?dates=YYYYMMDD`, one request per competition and day. Ids are
+  ESPN's (`soccer/eng.1`, `football/nfl`, `basketball/nba`), 32 in the
+  catalogue, checked 2026-12-13; it has no Turkish cup. A day is the
+  league's own (US Eastern for US leagues), so a request is settled 12 h
+  after its UTC day ends. It sends no `ETag` or `Last-Modified`
+  (`max-age=10` only), so nothing is conditional. Events postponed or
+  cancelled are left out. Names taken: `displayName`,
+  `shortDisplayName` and `name` (a US team's nickname); not `location`
+  (`Los Angeles` is two teams) nor `abbreviation`. Football's title is
+  `Home v Away`, other sports' `Away @ Home`. The competition's name
+  is the catalogue's, else the answer's `abbreviation`. An answer that
+  does not read is a failure (`ESPN's answer changed: …`).
 
 ## 7. Import and refresh
 
@@ -1602,6 +1665,17 @@ build.
   stage is done.
 - An EPG import tells the recorder (9.5), which re-reads its schedules, as
   the import may have moved them.
+- **Schedules** (sports hub ticket 16, 6.5): one task for every
+  provider, at start, every 15 min and when `follow` is saved. It drops
+  competitions no longer followed and events 10 days old, then fetches
+  each request due: never answered, or not settled and answered 3 h ago
+  or more. A request is settled once answered 6 h after its last day
+  ends, and is not asked again. Days from 10 back (to know what has been
+  played) to 2 ahead, the days ahead first, soonest first, so the hub
+  fills early. A failure is noted against its competition and the events
+  stored stay. Each provider's guide is matched to the listed events
+  (8.2) after the days ahead, at the end of each pass, and after each
+  EPG import, so the hub's window moves with the clock.
 - A 429 or 5xx retries by itself when its backoff (6.2) ends, rather than at
   the next 15-minute check. The retry runs the stages that refresh had not
   done, stale or not, so one started with `r` finishes. An `r` pressed
@@ -2093,6 +2167,34 @@ branch).
   r refresh  p provider  ? keys  q quit`,
   and while something plays `b list` and the Player's, the playing
   channel compactly. Mouse: 8.4.
+- **Schedule-first hub** (sports hub ticket 16): with competitions
+  followed (4.2) and any of their events stored, the hub's rows are the
+  listed events (6.5) live or starting in the next 48 h with an airing
+  on a shown channel, one row each at the listed start, in kick-off
+  order, titled as the source lists them, the competition its name; a
+  row's sport icon is its competition's. Rows from competitions not
+  followed, and guide matches no listed event names, are not shown. An
+  airing is a listed event's when a side of its teams key is exactly one
+  of that event's sides' folded names, and it starts from 2 h before to
+  3 h after the listed start (the build-up to a late finish); both sides
+  named beat one, then the nearer start. One side is enough, as a short
+  name or a city for the club is common (6.1); youth and women's sides
+  are named otherwise. Later airings are reruns and not the match's. The
+  panel lists the event's airings, the best first as above; `R`
+  records the best channel's airing, a run's from its own kick-off
+  (ticket 14) following that channel's teams key; `S`, `o`, `/` and
+  paging work as in the guide-first hub. Tab and Shift-Tab switch to the
+  guide-first hub (every match, as above) and back; the header says
+  which is on: `Live now and the next 48 h, followed only · Tab: every
+  match`, or `…, every match · Tab: followed only`. With nothing
+  followed, Tab says to follow competitions in Settings › Sports and the
+  hub is as above. A competition whose last fetch failed is named in the
+  header with why (`Premier League: ESPN answered 503`, `and 2 more
+  failed`), its stored events still listed. With none of the followed
+  competitions' events stored, the guide-first rows show and the header
+  says why: `Fetching schedules, every match meanwhile`, or `No
+  schedules, so every match` with the failure. With no row: "No
+  followed match airs live or in the next 48 h. Tab shows every match."
 - **Account dashboard** (ticket 21): `i`, or a click on the status bar's
   dot or account, opens a 480 px card over everything, closed by Esc, `i`, `q`,
   the × button or a click outside. Top to bottom: the provider's name, with
@@ -2438,7 +2540,7 @@ configurable later.
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
-| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), Tab and Shift-Tab switch between followed competitions' matches and every match (ticket 16), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |

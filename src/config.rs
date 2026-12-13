@@ -337,6 +337,10 @@ pub struct Settings {
     /// Minutes it runs past the guide's stop.
     pub record_after: u32,
     pub theme: Theme,
+    /// Followed competitions (sports hub ticket 16): `<source>:<id>`
+    /// entries, `crate::schedule::Follow`. The hub turns schedule-first
+    /// with any.
+    pub follow: Vec<String>,
 }
 
 /// Where the palette comes from (themes ticket 02): a name in
@@ -396,6 +400,7 @@ impl Default for Settings {
             record_before: 2,
             record_after: 5,
             theme: Theme::Default,
+            follow: Vec::new(),
         }
     }
 }
@@ -417,7 +422,7 @@ pub fn themes_dir() -> PathBuf {
 
 /// The keys `config.toml` may hold (SPEC 4.2), and the only ones the app
 /// writes.
-pub const SETTING_KEYS: [&str; 10] = [
+pub const SETTING_KEYS: [&str; 11] = [
     "active_provider",
     "refresh_hours",
     "mpv_path",
@@ -428,6 +433,7 @@ pub const SETTING_KEYS: [&str; 10] = [
     "record_before",
     "record_after",
     "theme",
+    "follow",
 ];
 
 pub fn load_settings(path: &Path) -> Result<Settings, String> {
@@ -448,6 +454,9 @@ fn parse_settings(path: &Path, text: &str) -> Result<Settings, String> {
             path.display(),
             settings.refresh_hours
         ));
+    }
+    for entry in &settings.follow {
+        crate::schedule::Follow::parse(entry).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(settings)
 }

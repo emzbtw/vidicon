@@ -19,6 +19,16 @@ provider with a switcher.
   from the playlist's `url-tvg` feeds and external sources
   (`docs/milestones/m3u.md`). Catch-up, VOD and the account stay
   Xtream-only. Stalker portals are still out.
+- **Amended 2026-12-13:** beside the provider, a schedule source lists the
+  matches of the competitions the user follows (sports hub ticket 16,
+  SPEC 6.5), so the sports hub can tell a match from its reruns. It is
+  told only a competition and dates; no provider, channel or guide data
+  leaves, and the matching runs locally on the stored guide. Channels,
+  streams and guides still come only from providers and guide sources.
+  The first source is ESPN's unofficial scoreboards; a new one is a
+  module behind one interface. Reverses, for followed competitions only,
+  the 2026-12-08 decision to stay with the guide
+  (`research/fixtures-sources.md`).
 
 ## Why
 

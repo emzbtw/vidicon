@@ -379,7 +379,7 @@ const KEY_NOTES: [(&str, &str); 8] = [
     ),
     (
         "Sports hub",
-        "Enter plays the best channel · o lists the others · R records or cancels · S starts it over · / filters · b back",
+        "Enter plays the best channel · o lists the others · R records or cancels · S starts it over · / filters · Tab followed or every match · b back",
     ),
     (
         "Guide sources",
@@ -1339,7 +1339,7 @@ fn hub_programme(
     if !titled || (p.start <= start && stop <= p.stop) {
         return Ok((p, None));
     }
-    Ok((Programme { start, stop, ..p }, Some(r.key.clone())))
+    Ok((Programme { start, stop, ..p }, Some(r.best.fixture.clone())))
 }
 
 /// The scheduled or running recording `R` toggles on a hub row, on its best
@@ -1353,7 +1353,7 @@ fn hub_recording(
     r: &store::FixtureRow,
     start: i64,
 ) -> rusqlite::Result<Option<store::Recording>> {
-    match store::match_recording(conn, provider_id, stream_id, &r.key, r.best.start)? {
+    match store::match_recording(conn, provider_id, stream_id, &r.best.fixture, r.best.start)? {
         Some(rec) => Ok(Some(rec)),
         None => store::active_recording(conn, provider_id, stream_id, start),
     }
@@ -1929,6 +1929,11 @@ struct Hub {
     shown: RefCell<Option<Vec<usize>>>,
     /// Shown rows read so far, by position in `texts`.
     found: RefCell<HashMap<usize, store::FixtureRow>>,
+    /// Schedule-first (sports hub ticket 16): the rows are followed
+    /// competitions' listed events with an airing, not the guide's.
+    listed: Cell<bool>,
+    /// Each followed competition's name, by its `follow` entry.
+    names: RefCell<HashMap<String, String>>,
 }
 
 impl Hub {
@@ -1940,7 +1945,11 @@ impl Hub {
         self.window.set((now, until));
         self.pages.borrow_mut().clear();
         self.unfilter();
-        let count = store::fixture_count(&self.conn, provider_id, now, until, None);
+        let count = if self.listed.get() {
+            store::listed_count(&self.conn, provider_id, now, until, None)
+        } else {
+            store::fixture_count(&self.conn, provider_id, now, until, None)
+        };
         self.count.set(*count.as_ref().unwrap_or(&0));
         self.notify.reset();
         count.map(|_| ())
@@ -1962,7 +1971,13 @@ impl Hub {
     /// Reads the filter's texts for the window.
     fn read_texts(&self) -> rusqlite::Result<()> {
         let (now, until) = self.window.get();
-        let texts = search::Fixtures::read(&self.conn, &self.provider_id.borrow(), now, until)?;
+        let id = self.provider_id.borrow();
+        let texts = if self.listed.get() {
+            let names = self.names.borrow();
+            search::Fixtures::of(store::listed_texts(&self.conn, &id, now, until, &names)?)
+        } else {
+            search::Fixtures::read(&self.conn, &id, now, until)?
+        };
         self.texts.replace(Some(texts));
         Ok(())
     }
@@ -2015,13 +2030,12 @@ impl Hub {
         }
         let t = self.texts.borrow().as_ref()?.rows.get(at)?.clone();
         let (now, _) = self.window.get();
-        let (mut best, channels) = store::fixture_channels(
-            &self.conn,
-            &self.provider_id.borrow(),
-            now,
-            (t.start, t.stop, &t.key),
-            1,
-        )
+        let id = self.provider_id.borrow();
+        let (mut best, channels) = if self.listed.get() {
+            store::listed_channels(&self.conn, &id, now, &t.key, 1)
+        } else {
+            store::fixture_channels(&self.conn, &id, now, (t.start, t.stop, &t.key), 1)
+        }
         .inspect_err(|e| log::error!("reading fixture channels: {e}"))
         .ok()?;
         let row = store::FixtureRow {
@@ -2041,13 +2055,12 @@ impl Hub {
     /// has gone.
     fn position(&self, start: i64, key: &str) -> usize {
         let (now, until) = self.window.get();
-        store::fixture_count(
-            &self.conn,
-            &self.provider_id.borrow(),
-            now,
-            until,
-            Some((start, key)),
-        )
+        let id = self.provider_id.borrow();
+        if self.listed.get() {
+            store::listed_count(&self.conn, &id, now, until, Some((start, key)))
+        } else {
+            store::fixture_count(&self.conn, &id, now, until, Some((start, key)))
+        }
         .unwrap_or_else(|e| {
             log::error!("reading fixtures: {e}");
             0
@@ -2069,15 +2082,16 @@ impl Hub {
         };
         drop(pages);
         let (now, until) = self.window.get();
-        let rows = store::fixtures(
-            &self.conn,
-            &self.provider_id.borrow(),
-            now,
-            until,
+        let (id, after) = (
+            self.provider_id.borrow(),
             after.as_ref().map(|(s, k)| (*s, k.as_str())),
-            skip,
-            HUB_PAGE,
-        )
+        );
+        let rows = if self.listed.get() {
+            let names = self.names.borrow();
+            store::listed_fixtures(&self.conn, &id, now, until, after, skip, HUB_PAGE, &names)
+        } else {
+            store::fixtures(&self.conn, &id, now, until, after, skip, HUB_PAGE)
+        }
         .inspect_err(|e| log::error!("reading fixtures: {e}"))
         .ok()?;
         let page = Rc::new(rows);
@@ -2101,13 +2115,12 @@ impl Hub {
     /// Up to `limit` of the shown channels airing `r`, best first.
     fn channels(&self, r: &store::FixtureRow, limit: usize) -> Vec<store::FixtureChannel> {
         let (now, _) = self.window.get();
-        store::fixture_channels(
-            &self.conn,
-            &self.provider_id.borrow(),
-            now,
-            (r.start, r.stop, &r.key),
-            limit,
-        )
+        let id = self.provider_id.borrow();
+        if self.listed.get() {
+            store::listed_channels(&self.conn, &id, now, &r.key, limit)
+        } else {
+            store::fixture_channels(&self.conn, &id, now, (r.start, r.stop, &r.key), limit)
+        }
         .map(|(channels, _)| channels)
         .unwrap_or_else(|e| {
             log::error!("reading fixture channels: {e}");
@@ -2133,12 +2146,97 @@ impl Model for Hub {
             || i.checked_sub(1)
                 .and_then(|p| self.row(p))
                 .is_none_or(|p| p.start <= now || hub_day(p.start, now) != hub_day(r.start, now));
-        Some(hub_item(&r, first, now))
+        let mut item = hub_item(&r, first, now);
+        // A listed row's sport is its competition's (ticket 16).
+        if self.listed.get()
+            && let Some(sport) = r
+                .key
+                .split_once('\t')
+                .and_then(|(f, _)| crate::schedule::Follow::parse(f).ok()?.known())
+                .map(|c| c.sport.to_lowercase())
+            && let Some(i) = SPORT_ICONS.iter().position(|&s| s == sport)
+        {
+            item.sport = i as i32 + 1;
+        }
+        Some(item)
     }
 
     fn model_tracker(&self) -> &dyn ModelTracker {
         &self.notify
     }
+}
+
+/// Which hub shows, and what its header says (sports hub ticket 16, SPEC
+/// 8.2): schedule-first with competitions followed (`follow`) and any of
+/// them with listed events stored, unless Tab chose the guide-first one
+/// (`guide_first`). With none stored, the guide-first hub and why. A
+/// competition whose last fetch failed is named, with the reason.
+fn hub_mode(
+    follow: &[String],
+    guide_first: bool,
+    status: &[store::FollowedStatus],
+    names: &HashMap<String, String>,
+) -> (bool, String) {
+    const WINDOW: &str = "Live now and the next 48 h";
+    if follow.is_empty() {
+        return (false, WINDOW.into());
+    }
+    if guide_first {
+        return (
+            false,
+            format!("{WINDOW}, every match  ·  Tab: followed only"),
+        );
+    }
+    let of = |f: &str| status.iter().find(|s| s.follow == f);
+    let stored = follow.iter().any(|f| of(f).is_some_and(|s| s.events > 0));
+    let failed: Vec<String> = follow
+        .iter()
+        .filter_map(|f| {
+            let (error, _) = of(f)?.error.as_ref()?;
+            let name = names.get(f).map_or(f.as_str(), String::as_str);
+            Some(format!("{name}: {error}"))
+        })
+        .collect();
+    let failures = match failed.as_slice() {
+        [] => String::new(),
+        [one] => format!("  ·  {one}"),
+        [one, rest @ ..] => format!("  ·  {one}, and {} more failed", rest.len()),
+    };
+    if stored {
+        (
+            true,
+            format!("{WINDOW}, followed only  ·  Tab: every match{failures}"),
+        )
+    } else if failed.is_empty() {
+        (
+            false,
+            format!("Fetching schedules, every match meanwhile{failures}"),
+        )
+    } else {
+        (false, format!("No schedules, so every match{failures}"))
+    }
+}
+
+/// Each followed competition's name: the source's catalogue's, else the
+/// one its fetch gave, else the entry.
+fn follow_names(follow: &[String], status: &[store::FollowedStatus]) -> HashMap<String, String> {
+    follow
+        .iter()
+        .map(|entry| {
+            let known = crate::schedule::Follow::parse(entry)
+                .ok()
+                .and_then(|f| f.known())
+                .map(|c| c.name.to_owned());
+            let fetched = || {
+                status
+                    .iter()
+                    .find(|s| &s.follow == entry)
+                    .and_then(|s| s.name.clone())
+            };
+            let name = known.or_else(fetched).unwrap_or_else(|| entry.clone());
+            (entry.clone(), name)
+        })
+        .collect()
 }
 
 /// A sports hub row (SPEC 8.2): the start, or `LIVE` with a progress bar
@@ -3930,13 +4028,14 @@ impl RecView {
 }
 
 /// The Settings view's sections (settings ticket 01), in order.
-const SETTINGS_SECTIONS: [&str; 6] = [
+const SETTINGS_SECTIONS: [&str; 7] = [
     "Providers",
     "General",
     "Player",
     "Recording",
     "Downloads",
     "EPG",
+    "Sports",
 ];
 
 /// The Settings view (settings ticket 01): the section and field
@@ -4990,7 +5089,7 @@ fn setup_items(setup: &config::Setup) -> Vec<SettingItem> {
 }
 
 /// Each Settings section's keys in `config.toml`, field by field.
-const SETTING_FIELDS: [&[&str]; 6] = [
+const SETTING_FIELDS: [&[&str]; 7] = [
     &[],
     &["active_provider", "refresh_hours", "theme"],
     &["mpv_path", "extra_mpv_args"],
@@ -5001,6 +5100,7 @@ const SETTING_FIELDS: [&[&str]; 6] = [
         "record_after",
     ],
     &["downloads_dir"],
+    &[],
     &[],
 ];
 
@@ -5021,6 +5121,87 @@ fn theme_options(
         }
     };
     (themes, at)
+}
+
+/// Settings › Sports' rows (sports hub ticket 16): each followed
+/// competition no source's catalogue has, then each source's catalogue, as
+/// `(entry, name, sport)`.
+fn sports_entries(follow: &[String]) -> Vec<(String, String, &'static str)> {
+    let mut rows: Vec<(String, String, &'static str)> = follow
+        .iter()
+        .filter(|e| {
+            crate::schedule::Follow::parse(e)
+                .ok()
+                .and_then(|f| f.known())
+                .is_none()
+        })
+        .map(|e| (e.clone(), e.clone(), ""))
+        .collect();
+    for source in crate::schedule::SOURCES {
+        for c in source.catalogue() {
+            rows.push((
+                format!("{}:{}", source.name(), c.id),
+                c.name.into(),
+                c.sport,
+            ));
+        }
+    }
+    rows
+}
+
+/// Settings › Sports' fields: a switch per [`sports_entries`] row, its
+/// note the sport, the source and how its last fetch went.
+fn sports_items(follow: &[String], status: &[store::FollowedStatus], now: i64) -> Vec<SettingItem> {
+    let options: Vec<slint::SharedString> = vec!["Off".into(), "Follow".into()];
+    let options = ModelRc::new(VecModel::from(options));
+    sports_entries(follow)
+        .into_iter()
+        .map(|(entry, name, sport)| {
+            let followed = follow.contains(&entry);
+            let s = status
+                .iter()
+                .find(|s| s.follow == entry)
+                .filter(|_| followed);
+            let (source, id) = entry.split_once(':').unwrap_or(("", &entry));
+            let label = crate::schedule::source(source).map_or(source, |s| s.label());
+            // An entry no catalogue has: its source's name for it, and its id.
+            let (name, mut note) = if sport.is_empty() {
+                let fetched = s.and_then(|s| s.name.clone());
+                (fetched.unwrap_or(name), format!("{label} · {id}"))
+            } else {
+                (name, format!("{sport} · {label}"))
+            };
+            match s.and_then(|s| Some((s.ok_at?, s.events))) {
+                Some((at, events)) => {
+                    let when = if days_between(at, now) == 0 {
+                        clock(at)
+                    } else {
+                        hub_day(at, now)
+                    };
+                    let n = match events {
+                        1 => "1 match".to_owned(),
+                        n => format!("{n} matches"),
+                    };
+                    note.push_str(&format!(" · {n} · fetched {when}"));
+                }
+                _ if followed => note.push_str(" · fetching"),
+                _ => {}
+            }
+            SettingItem {
+                label: name.into(),
+                note: note.into(),
+                kind: SettingKind::Toggle,
+                options: options.clone(),
+                chosen: i32::from(followed),
+                error: s
+                    .and_then(|s| s.error.as_ref())
+                    .map(|(e, _)| e.as_str())
+                    .unwrap_or_default()
+                    .into(),
+                ..Default::default()
+            }
+        })
+        .collect()
 }
 
 /// What a Settings text field shows and is edited as: the value as typed,
@@ -5242,6 +5423,11 @@ struct Screen {
     /// The hub's filter (ticket 06), as the guide grid's.
     hub_query: String,
     hub_searching: bool,
+    /// Tab in the hub: the guide-first hub although competitions are
+    /// followed (sports hub ticket 16).
+    hub_guide_first: bool,
+    /// The followed list for the schedule fetch, sent on each save.
+    schedule_tx: mpsc::UnboundedSender<Vec<String>>,
     guide: Rc<Guide>,
     guide_selected: usize,
     /// The time `j`/`k` keep to in the grid; `None` is now, following the
@@ -6148,6 +6334,21 @@ impl Screen {
         }
     }
 
+    /// Schedules fetched or matched again (sports hub ticket 16): the hub
+    /// and Settings › Sports read them again.
+    fn on_schedules(&mut self) {
+        if self.hub_open {
+            self.load_hub(false);
+        }
+        if self
+            .settings_view
+            .as_ref()
+            .is_some_and(|v| SETTINGS_SECTIONS[v.section] == "Sports")
+        {
+            self.show_settings();
+        }
+    }
+
     /// `b`: opens the sports hub at its top, or goes back to the list as it
     /// was (SPEC 8.2).
     fn toggle_hub(&mut self) {
@@ -6177,6 +6378,20 @@ impl Screen {
             self.hub.row(self.hub_selected)
         };
         let id = self.provider().id.clone();
+        let status = store::followed_status(&self.conn).unwrap_or_else(|e| {
+            log::error!("reading schedules: {e}");
+            Vec::new()
+        });
+        let names = follow_names(&self.settings.follow, &status);
+        let (listed, note) = hub_mode(&self.settings.follow, self.hub_guide_first, &status, &names);
+        if listed != self.hub.listed.get() && !reset {
+            // The other hub's rows: its top, unfiltered.
+            return self.load_hub(true);
+        }
+        self.hub.listed.set(listed);
+        self.hub.names.replace(names);
+        self.window().set_hub_note(note.into());
+        self.window().set_hub_listed(listed);
         if let Err(e) = self.hub.load(&id, import::unix_now()) {
             log::error!("reading fixtures: {e}");
             self.set_error(&format!("reading fixtures: {e}"));
@@ -6539,6 +6754,13 @@ impl Screen {
             Action::Bottom => self.hub_select(usize::MAX),
             Action::Play => self.hub_play(self.hub_selected),
             Action::Hub => self.toggle_hub(),
+            Action::Cycle(_) if self.settings.follow.is_empty() => {
+                self.set_status("Follow competitions in Settings › Sports")
+            }
+            Action::Cycle(_) => {
+                self.hub_guide_first = !self.hub_guide_first;
+                self.load_hub(true);
+            }
             Action::Search => self.open_hub_search(),
             Action::ClearFilter if self.hub_searching || !self.hub_query.is_empty() => {
                 self.edit_hub_search(SearchKey::Clear)
@@ -9558,6 +9780,13 @@ impl Screen {
         if view.epg.is_some() {
             return self.epg_items();
         }
+        if SETTINGS_SECTIONS[view.section] == "Sports" {
+            let status = store::followed_status(&self.conn).unwrap_or_else(|e| {
+                log::error!("reading schedules: {e}");
+                Vec::new()
+            });
+            return sports_items(&self.settings.follow, &status, import::unix_now());
+        }
         let providers: Vec<(&str, &str)> = self
             .sources
             .iter()
@@ -9962,6 +10191,23 @@ impl Screen {
                 form.cut = false;
                 form.check = FormCheck::None;
                 view.error = None;
+            }
+            return self.show_settings();
+        }
+        if view.locked().is_none() && SETTINGS_SECTIONS[view.section] == "Sports" {
+            let entries = sports_entries(&self.settings.follow);
+            if let Some((entry, ..)) = entries.get(view.field) {
+                let mut follow = self.settings.follow.clone();
+                let followed = follow.contains(entry);
+                if option == 1 && !followed {
+                    follow.push(entry.clone());
+                } else if option == 0 && followed {
+                    follow.retain(|e| e != entry);
+                }
+                if follow != self.settings.follow {
+                    let value: toml_edit::Array = follow.iter().collect();
+                    self.save_setting("follow", Some(value.into()));
+                }
             }
             return self.show_settings();
         }
@@ -11463,9 +11709,16 @@ impl Screen {
         self.downloads_dir = settings.downloads_dir.clone();
         self.record_after = i64::from(settings.record_after) * 60;
         let theme_changed = settings.theme != self.settings.theme;
+        let follow_changed = settings.follow != self.settings.follow;
         self.settings = settings;
         if theme_changed {
             self.watch_theme();
+        }
+        if follow_changed {
+            let _ = self.schedule_tx.send(self.settings.follow.clone());
+            if self.hub_open {
+                self.load_hub(true);
+            }
         }
     }
 
@@ -12835,6 +13088,17 @@ pub fn run(
         info_filled_tx,
     ));
 
+    // Schedules for followed competitions (sports hub ticket 16).
+    let (schedule_tx, schedule_rx) = mpsc::unbounded_channel();
+    let (fetched_tx, mut fetched_rx) = mpsc::unbounded_channel();
+    rt.spawn(crate::schedule::run(
+        writer.clone(),
+        settings.follow.clone(),
+        schedule_rx,
+        fetched_tx,
+        refresh::CHECK_EVERY,
+    ));
+
     let (logo_tx, mut logo_rx) = mpsc::unbounded_channel();
     let logo_requests = {
         let _guard = rt.enter();
@@ -12899,6 +13163,8 @@ pub fn run(
         texts: RefCell::default(),
         shown: RefCell::default(),
         found: RefCell::default(),
+        listed: Cell::new(false),
+        names: RefCell::default(),
     });
     window.set_hub_rows(ModelRc::from(hub.clone() as Rc<dyn Model<Data = HubItem>>));
     let (index_tx, mut index_rx) = mpsc::unbounded_channel();
@@ -12982,6 +13248,8 @@ pub fn run(
             hub_channel: 0,
             hub_query: String::new(),
             hub_searching: false,
+            hub_guide_first: false,
+            schedule_tx,
             guide_selected: 0,
             guide_anchor: None,
             guide_on_now: true,
@@ -13077,6 +13345,18 @@ pub fn run(
                 let mut s = screen.borrow_mut();
                 if s.setup.is_none() {
                     s.on_table(filled);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    {
+        let screen = screen.clone();
+        slint::spawn_local(async move {
+            while let Some(crate::schedule::Fetched::Changed) = fetched_rx.recv().await {
+                let mut s = screen.borrow_mut();
+                if s.setup.is_none() {
+                    s.on_schedules();
                 }
             }
         })
@@ -13872,6 +14152,99 @@ mod tests {
         assert!(lacking(StartOver, config::Source::M3u.caps(), true));
     }
 
+    /// Ticket 16: which hub shows, and its header. No competitions
+    /// followed: the hub as before. Followed with events stored: the
+    /// schedule-first one, Tab giving the guide-first one back. A failed
+    /// source is named; with nothing stored, the guide-first rows and why.
+    #[test]
+    fn hub_mode_follows_the_schedules() {
+        use super::hub_mode;
+        use crate::store::FollowedStatus;
+        use std::collections::HashMap;
+        let names = HashMap::from([("espn:x".to_string(), "Harbour Cup".to_string())]);
+        let follow = vec!["espn:x".to_string()];
+        let stored = |events, error: Option<&str>| {
+            vec![FollowedStatus {
+                follow: "espn:x".into(),
+                name: None,
+                ok_at: Some(1),
+                error: error.map(|e| (e.to_owned(), 2)),
+                events,
+            }]
+        };
+        assert_eq!(
+            hub_mode(&[], false, &stored(3, None), &names),
+            (false, "Live now and the next 48 h".into())
+        );
+        let (listed, note) = hub_mode(&follow, false, &stored(3, None), &names);
+        assert!(listed);
+        assert!(
+            note.contains("followed only  ·  Tab: every match"),
+            "{note}"
+        );
+        // Tab.
+        let (listed, note) = hub_mode(&follow, true, &stored(3, None), &names);
+        assert!(!listed);
+        assert!(note.contains("Tab: followed only"), "{note}");
+        // A failed source: its stored events still show.
+        let (listed, note) = hub_mode(
+            &follow,
+            false,
+            &stored(3, Some("ESPN answered 503")),
+            &names,
+        );
+        assert!(listed);
+        assert!(note.ends_with("Harbour Cup: ESPN answered 503"), "{note}");
+        // Nothing stored: never an empty hub without a reason.
+        let (listed, note) = hub_mode(
+            &follow,
+            false,
+            &stored(0, Some("ESPN answered 503")),
+            &names,
+        );
+        assert!(!listed);
+        assert!(note.starts_with("No schedules, so every match"), "{note}");
+        let (listed, note) = hub_mode(&follow, false, &[], &names);
+        assert!(!listed);
+        assert!(note.starts_with("Fetching schedules"), "{note}");
+    }
+
+    /// Ticket 16: Settings › Sports has a switch per competition a source
+    /// lists, followed ones on, with how their fetch went; an entry no
+    /// catalogue has comes first.
+    #[test]
+    fn sports_settings_list_the_catalogue() {
+        use crate::store::FollowedStatus;
+        let follow = vec![
+            "espn:soccer/eng.1".to_string(),
+            "espn:soccer/hbr.9".to_string(),
+        ];
+        let status = [FollowedStatus {
+            follow: "espn:soccer/eng.1".into(),
+            name: Some("Premier".into()),
+            ok_at: Some(100),
+            error: Some(("ESPN answered 503".into(), 200)),
+            events: 12,
+        }];
+        let items = super::sports_items(&follow, &status, 100);
+        let entries = super::sports_entries(&follow);
+        assert_eq!(entries[0].0, "espn:soccer/hbr.9");
+        assert_eq!(items[0].chosen, 1);
+        assert_eq!(items[1].label, "Premier League");
+        assert_eq!(items[1].chosen, 1);
+        assert!(
+            items[1]
+                .note
+                .contains("Football · ESPN · 12 matches · fetched"),
+            "{}",
+            items[1].note
+        );
+        assert_eq!(items[1].error, "ESPN answered 503");
+        assert_eq!(items[2].chosen, 0);
+        assert_eq!(items[2].note, "Football · ESPN");
+        assert_eq!(items.len(), entries.len());
+    }
+
     /// A hub over `conn`, for its model's tests.
     fn test_hub(conn: rusqlite::Connection) -> super::Hub {
         use super::*;
@@ -13885,6 +14258,8 @@ mod tests {
             texts: RefCell::default(),
             shown: RefCell::default(),
             found: RefCell::default(),
+            listed: Cell::new(false),
+            names: RefCell::default(),
         }
     }
 
@@ -13915,6 +14290,7 @@ mod tests {
                         slot: start,
                         start,
                         category: None,
+                        fixture: String::new(),
                     },
                 },
                 first,
@@ -14008,6 +14384,7 @@ mod tests {
                     slot: 0,
                     start: 0,
                     category: category.map(Into::into),
+                    fixture: String::new(),
                 },
             })
         };

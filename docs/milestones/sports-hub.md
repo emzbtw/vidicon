@@ -151,7 +151,14 @@ is higher; the guide-first hub stays one key away.
   reruns, old matches and other sides. One side named exactly at a
   listed start is the match (5 and 31 rows otherwise lost to a
   spelling). SPEC 6.1.
-- **Ticket 16:** sources as modules, followed competitions in
-  Settings, fetch, matching, the hub's rows for matches.
+- **Ticket 16 (built 2026-12-13, awaiting the user's match-day
+  check):** sources as modules (ESPN, 32 competitions in a built-in
+  catalogue), followed competitions picked in Settings › Sports
+  (`follow` in `config.toml`), fetched on the refresh timer at 2 s a
+  request, matched after each guide import and fetch. With one
+  followed, the hub lists the listed matches with an airing; Tab
+  toggles the guide-first hub, and the header says which is on and
+  why when a source failed or nothing is stored. A page of 100 rows
+  3.6 ms on the stress guide (`docs/perf/sports-hub.md`).
 - **Ticket 17:** sessions (F1, darts, snooker) on the same shape. The
   Later entry for F1 and the parked filter by sport moved here.

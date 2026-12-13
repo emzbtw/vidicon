@@ -254,7 +254,16 @@ impl Fixtures {
         now: i64,
         until: i64,
     ) -> rusqlite::Result<Self> {
-        let rows = store::fixture_texts(conn, provider_id, now, until)?;
+        Ok(Self::of(store::fixture_texts(
+            conn,
+            provider_id,
+            now,
+            until,
+        )?))
+    }
+
+    /// The filter over `rows`, the hub's in its order.
+    pub fn of(rows: Vec<store::FixtureText>) -> Self {
         let index = Index::of(rows.iter().map(|r| {
             let mut text = r.title.clone();
             for part in r.competition.iter().chain(&r.channels) {
@@ -264,7 +273,7 @@ impl Fixtures {
             text
         }));
         let keys = (0..rows.len() as i64).collect();
-        Ok(Self { rows, index, keys })
+        Self { rows, index, keys }
     }
 
     /// The positions in `rows` of those matching `query`, best first;

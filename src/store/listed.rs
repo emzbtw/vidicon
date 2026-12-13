@@ -1,0 +1,531 @@
+//! Listed events for followed competitions (sports hub ticket 16): what
+//! the schedule fetch stores, how each provider's guide is matched to it,
+//! and the schedule-first hub's rows.
+
+use super::{
+    FixtureChannel, FixtureRow, FixtureText, LONGEST_MATCH, MATCH_STOP, NOT_HIDDEN, NOT_RULED,
+    airing, in_sport,
+};
+use crate::schedule::Listing;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
+
+/// An airing from this long before a listed start (the build-up)...
+pub const BEFORE: i64 = 2 * 3600;
+/// ...to this long after it is the match (ticket 15); later is a rerun.
+pub const AFTER: i64 = 3 * 3600;
+
+/// A listed row's key: its competition and the source's event id.
+const KEY: &str = "e.follow || char(9) || e.event_id";
+
+/// Drops what is not in `follow` (competitions no longer followed) and
+/// events that started before `before`, with their requests.
+pub fn prune_listed(conn: &Connection, follow: &[String], before: i64) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS kept (follow TEXT PRIMARY KEY); DELETE FROM kept;",
+    )?;
+    for f in follow {
+        tx.execute("INSERT OR IGNORE INTO kept VALUES (?1)", [f])?;
+    }
+    for table in ["listed_event", "listed_fetch", "followed", "listed_airing"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE follow NOT IN (SELECT follow FROM kept)"),
+            [],
+        )?;
+    }
+    tx.execute("DELETE FROM listed_event WHERE start < ?1", [before])?;
+    // A request's events all before `before`: its row goes, so the day is
+    // not kept as fetched forever.
+    tx.execute(
+        "DELETE FROM listed_fetch WHERE fetched < ?1
+           AND NOT EXISTS (SELECT 1 FROM listed_event e WHERE e.request = listed_fetch.url)",
+        [before],
+    )?;
+    tx.execute("DELETE FROM kept", [])?;
+    tx.commit()
+}
+
+/// When `url` last answered, if it has.
+pub fn listed_fetched(conn: &Connection, url: &str) -> rusqlite::Result<Option<i64>> {
+    conn.prepare_cached("SELECT fetched FROM listed_fetch WHERE url = ?1")?
+        .query_row([url], |r| r.get(0))
+        .optional()
+}
+
+/// Stores what request `url` for competition `follow` listed at `at`, in
+/// place of what it listed before.
+pub fn save_listing(
+    conn: &Connection,
+    follow: &str,
+    url: &str,
+    listing: &Listing,
+    at: i64,
+) -> rusqlite::Result<()> {
+    let keys = |names: &[String]| {
+        let mut keys: Vec<String> = names
+            .iter()
+            .filter_map(|n| crate::fixture::side_key(n))
+            .collect();
+        // Names folded alike anywhere in the list, not only side by side.
+        let mut seen = std::collections::HashSet::new();
+        keys.retain(|k| seen.insert(k.clone()));
+        keys.join("\n")
+    };
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM listed_event WHERE follow = ?1 AND request = ?2",
+        [follow, url],
+    )?;
+    {
+        let mut insert = tx.prepare_cached(
+            "INSERT OR REPLACE INTO listed_event
+                 (follow, event_id, start, title, home_keys, away_keys, request)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for e in &listing.events {
+            insert.execute(params![
+                follow,
+                e.id,
+                e.start,
+                e.title,
+                keys(&e.home),
+                keys(&e.away),
+                url
+            ])?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO listed_fetch (url, follow, fetched) VALUES (?1, ?2, ?3)
+         ON CONFLICT (url) DO UPDATE SET fetched = ?3",
+        params![url, follow, at],
+    )?;
+    tx.execute(
+        "INSERT INTO followed (follow, name, ok_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (follow) DO UPDATE SET name = coalesce(?2, name), ok_at = ?3",
+        params![follow, listing.name, at],
+    )?;
+    tx.commit()
+}
+
+/// Notes that request `url` was answered at `at` without events (a 4xx),
+/// so it waits until due again.
+pub fn listed_answered(
+    conn: &Connection,
+    follow: &str,
+    url: &str,
+    at: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO listed_fetch (url, follow, fetched) VALUES (?1, ?2, ?3)
+         ON CONFLICT (url) DO UPDATE SET fetched = ?3",
+        params![url, follow, at],
+    )
+    .map(drop)
+}
+
+/// Notes that a request for `follow` failed at `at`, saying why.
+pub fn listed_failed(
+    conn: &Connection,
+    follow: &str,
+    error: &str,
+    at: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO followed (follow, error, error_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (follow) DO UPDATE SET error = ?2, error_at = ?3",
+        params![follow, error, at],
+    )
+    .map(drop)
+}
+
+/// Forgets `follow`'s error: a pass asked all its due requests and each
+/// answered.
+pub fn listed_cleared(conn: &Connection, follow: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE followed SET error = NULL, error_at = NULL WHERE follow = ?1",
+        [follow],
+    )
+    .map(drop)
+}
+
+/// A followed competition's fetch, for the hub's header and Settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FollowedStatus {
+    pub follow: String,
+    /// As its source names it, once fetched.
+    pub name: Option<String>,
+    /// Its last request that answered.
+    pub ok_at: Option<i64>,
+    /// Why a request failed, and when, until a pass in which all its
+    /// due requests answer.
+    pub error: Option<(String, i64)>,
+    /// Its listed events stored.
+    pub events: i64,
+}
+
+/// Every followed competition's fetch as stored.
+pub fn followed_status(conn: &Connection) -> rusqlite::Result<Vec<FollowedStatus>> {
+    conn.prepare_cached(
+        "SELECT f.follow, f.name, f.ok_at, f.error, f.error_at,
+             (SELECT count(*) FROM listed_event e WHERE e.follow = f.follow)
+         FROM followed f ORDER BY f.follow",
+    )?
+    .query_map([], |r| {
+        let ok_at: Option<i64> = r.get(2)?;
+        let error_at: Option<i64> = r.get(4)?;
+        let error: Option<String> = r.get(3)?;
+        Ok(FollowedStatus {
+            follow: r.get(0)?,
+            name: r.get(1)?,
+            ok_at,
+            error: error.zip(error_at),
+            events: r.get(5)?,
+        })
+    })?
+    .collect()
+}
+
+/// Every provider's id, for matching each guide.
+pub fn provider_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare_cached("SELECT id FROM provider ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// Matches `provider_id`'s guide to the listed events (ticket 16, SPEC
+/// 8.2): a fixture airing whose key has a side named exactly as a listed
+/// event's side, and whose kick-off falls from [`BEFORE`] before to
+/// [`AFTER`] after that event's start, is that match. Both sides named
+/// beat one, then the nearer start. Events from a day back are read, so
+/// live ones stay matched; their airings are read by `programme_fixture`
+/// in that span only. Returns the airings matched.
+pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<usize> {
+    struct Listed {
+        follow: String,
+        id: String,
+        start: i64,
+        home: Vec<String>,
+        away: Vec<String>,
+    }
+    let events: Vec<Listed> = conn
+        .prepare_cached(
+            "SELECT follow, event_id, start, home_keys, away_keys FROM listed_event
+             WHERE start >= ?1 ORDER BY start",
+        )?
+        .query_map([now - LONGEST_MATCH], |r| {
+            let split = |s: String| -> Vec<String> {
+                s.split('\n')
+                    .filter(|k| !k.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            };
+            Ok(Listed {
+                follow: r.get(0)?,
+                id: r.get(1)?,
+                start: r.get(2)?,
+                home: split(r.get(3)?),
+                away: split(r.get(4)?),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut by_side: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, e) in events.iter().enumerate() {
+        for k in e.home.iter().chain(&e.away) {
+            let v = by_side.entry(k.as_str()).or_default();
+            if v.last() != Some(&i) {
+                v.push(i);
+            }
+        }
+    }
+    let mut matched: Vec<(String, i64, usize)> = Vec::new();
+    if let (Some(first), Some(last)) = (events.first(), events.last()) {
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT fixture, kickoff FROM programme INDEXED BY programme_fixture
+             WHERE provider_id = ?1 AND kickoff >= ?2 AND kickoff <= ?3
+               AND fixture IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(
+            params![provider_id, first.start - BEFORE, last.start + AFTER],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )?;
+        for row in rows {
+            let (fixture, kickoff) = row?;
+            let Some((a, b)) = fixture.split_once(" v ") else {
+                continue;
+            };
+            let has = |side: &[String], k: &str| side.iter().any(|s| s == k);
+            let best = [a, b]
+                .iter()
+                .filter_map(|k| by_side.get(k))
+                .flatten()
+                .filter(|&&i| {
+                    let e = &events[i];
+                    kickoff >= e.start - BEFORE && kickoff <= e.start + AFTER
+                })
+                .min_by_key(|&&i| {
+                    let e = &events[i];
+                    let both =
+                        has(&e.home, a) && has(&e.away, b) || has(&e.home, b) && has(&e.away, a);
+                    (!both, (kickoff - e.start).abs())
+                });
+            if let Some(&i) = best {
+                matched.push((fixture, kickoff, i));
+            }
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM listed_airing WHERE provider_id = ?1",
+        [provider_id],
+    )?;
+    {
+        let mut insert = tx.prepare_cached(
+            "INSERT OR REPLACE INTO listed_airing (provider_id, fixture, kickoff, follow, event_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (fixture, kickoff, i) in &matched {
+            let e = &events[*i];
+            insert.execute(params![provider_id, fixture, kickoff, e.follow, e.id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(matched.len())
+}
+
+/// The schedule-first hub's rows (SPEC 8.2): listed events starting
+/// before `?3` with an airing on a shown channel not yet ended at `?2`,
+/// one row each, at the event's start. `and` is the caller's condition.
+fn listed_from(and: &str) -> String {
+    format!(
+        "FROM listed_event e
+         -- CROSS JOIN keeps this order: from the few listed events out,
+         -- not a scan of the provider's fixtures (75 ms on the stress
+         -- guide with no event listed).
+         CROSS JOIN listed_airing m
+         CROSS JOIN programme p INDEXED BY programme_teams
+         CROSS JOIN channel c
+         WHERE m.provider_id = ?1 AND m.follow = e.follow AND m.event_id = e.event_id
+           AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
+           AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+           AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
+           AND {MATCH_STOP} > ?2 AND {AIRING}
+           AND {and}
+           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}
+         GROUP BY e.follow, e.event_id",
+        AIRING = airing("p"),
+        IN_SPORT = in_sport("c"),
+    )
+}
+
+/// [`listed_fixtures`]' query, public to the benchmark that prints its plan.
+pub(crate) fn listed_query() -> String {
+    format!(
+        "SELECT e.start, max({MATCH_STOP}), {KEY}, e.title,
+             (SELECT f.name FROM followed f WHERE f.follow = e.follow)
+         {FROM}
+         ORDER BY e.start, {KEY}
+         LIMIT ?6 OFFSET ?7",
+        FROM = listed_from(&format!("(e.start, {KEY}) > (?4, ?5)"))
+    )
+}
+
+/// [`super::fixtures`] for the schedule-first hub: up to `limit` listed
+/// events with an airing, in start and key order, after `after` and then
+/// `skip` more. A row's competition is its source's name for it; its
+/// channels are its matched airings' ([`listed_channels`]).
+#[allow(clippy::too_many_arguments)]
+pub fn listed_fixtures(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+    after: Option<(i64, &str)>,
+    skip: usize,
+    limit: usize,
+    names: &HashMap<String, String>,
+) -> rusqlite::Result<Vec<FixtureRow>> {
+    let (start, key) = after.unwrap_or((now - LONGEST_MATCH - 1, ""));
+    let rows: Vec<(i64, i64, String, String, Option<String>)> = conn
+        .prepare_cached(&listed_query())?
+        .query_map(
+            params![
+                provider_id,
+                now,
+                until,
+                start,
+                key,
+                limit as i64,
+                skip as i64
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    rows.into_iter()
+        .map(|(start, stop, key, title, name)| {
+            let (mut best, channels) = listed_channels(conn, provider_id, now, &key, 1)?;
+            Ok(FixtureRow {
+                start,
+                stop,
+                best: best.pop().ok_or(rusqlite::Error::QueryReturnedNoRows)?,
+                competition: competition(&key, name, names),
+                key,
+                title,
+                channels,
+            })
+        })
+        .collect()
+}
+
+/// A listed row's competition: the name Settings gives it, else its
+/// source's, else its entry.
+fn competition(
+    key: &str,
+    fetched: Option<String>,
+    names: &HashMap<String, String>,
+) -> Option<String> {
+    let follow = key.split_once('\t').map_or(key, |(f, _)| f);
+    names
+        .get(follow)
+        .cloned()
+        .or(fetched)
+        .or_else(|| Some(follow.to_owned()))
+}
+
+/// How many rows [`listed_fixtures`] reads for the window, or with
+/// `before`, how many come before that `(start, key)`.
+pub fn listed_count(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+    before: Option<(i64, &str)>,
+) -> rusqlite::Result<usize> {
+    let (start, key) = before.unwrap_or((i64::MAX, ""));
+    conn.prepare_cached(&format!(
+        "SELECT count(*) FROM (SELECT 1 {})",
+        listed_from(&format!("(e.start, {KEY}) < (?4, ?5)"))
+    ))?
+    .query_row(params![provider_id, now, until, start, key], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map(|n| n as usize)
+}
+
+/// [`super::fixture_channels`] for a listed row `key`: the shown channels
+/// with one of its matched airings not yet ended, live first, then by
+/// start, a favourite first at one start.
+pub fn listed_channels(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    key: &str,
+    limit: usize,
+) -> rusqlite::Result<(Vec<FixtureChannel>, i64)> {
+    let (follow, event_id) = key.split_once('\t').unwrap_or((key, ""));
+    let mut total = 0;
+    let channels = conn
+        .prepare_cached(&format!(
+            "SELECT c.rowid, c.name, c.icon_url, c.guide_id, a.slot, min(a.kickoff),
+                 count(*) OVER (),
+                 (SELECT k.name FROM category k
+                  WHERE k.provider_id = ?1 AND k.kind = 'live' AND k.category_id = c.category_id),
+                 a.fixture
+             FROM (SELECT c.rowid AS channel, p.fixture, p.kickoff, max(p.start) AS slot
+                   -- CROSS JOIN keeps this order: from the event's airings
+                   -- out, not a scan of the provider's fixtures (105 ms a
+                   -- row on the stress guide). Without the named index
+                   -- SQLite picks the primary key and reads every channel
+                   -- of the provider per airing (5 ms a row).
+                   FROM listed_airing m
+                   CROSS JOIN programme p INDEXED BY programme_teams
+                        ON p.provider_id = m.provider_id AND p.fixture = m.fixture
+                       AND p.kickoff = m.kickoff
+                   CROSS JOIN channel c INDEXED BY channel_by_guide ON c.provider_id = p.provider_id
+                                 AND c.guide_id = p.epg_channel_id
+                   WHERE m.provider_id = ?1 AND m.follow = ?3 AND m.event_id = ?4
+                     AND {MATCH_STOP} > ?2 AND {AIRING} AND c.shown AND {IN_SPORT}
+                     AND NOT EXISTS (SELECT 1 FROM category k
+                                     WHERE k.provider_id = ?1 AND k.kind = 'live'
+                                       AND k.category_id = c.category_id AND NOT k.shown)
+                   GROUP BY c.rowid, p.fixture, p.kickoff) a
+             JOIN channel c ON c.rowid = a.channel
+             GROUP BY c.rowid
+             ORDER BY iif(min(a.kickoff) <= ?2, 0, min(a.kickoff)),
+                      (SELECT position FROM favourite f
+                       WHERE f.provider_id = ?1 AND f.kind = 'live' AND f.stream_id = c.stream_id)
+                      NULLS LAST,
+                      c.num, c.category_id, c.rowid
+             LIMIT {limit}",
+            AIRING = airing("p"),
+            IN_SPORT = in_sport("c"),
+        ))?
+        .query_map(params![provider_id, now, follow, event_id], |r| {
+            total = r.get(6)?;
+            Ok(FixtureChannel {
+                key: r.get(0)?,
+                name: r.get(1)?,
+                icon_url: r.get(2)?,
+                guide_id: r.get(3)?,
+                slot: r.get(4)?,
+                start: r.get(5)?,
+                category: r.get(7)?,
+                fixture: r.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok((channels, total))
+}
+
+/// [`super::fixture_texts`] for the schedule-first hub: every listed row
+/// in the window, in order, with its channels' names.
+pub fn listed_texts(
+    conn: &Connection,
+    provider_id: &str,
+    now: i64,
+    until: i64,
+    names: &HashMap<String, String>,
+) -> rusqlite::Result<Vec<FixtureText>> {
+    let mut channels: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT DISTINCT {KEY}, c.name
+         FROM listed_event e
+         CROSS JOIN listed_airing m
+         CROSS JOIN programme p INDEXED BY programme_teams
+         CROSS JOIN channel c
+         WHERE m.provider_id = ?1 AND m.follow = e.follow AND m.event_id = e.event_id
+           AND p.provider_id = ?1 AND p.fixture = m.fixture AND p.kickoff = m.kickoff
+           AND c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
+           AND e.start > ?2 - {LONGEST_MATCH} AND e.start < ?3
+           AND {MATCH_STOP} > ?2 AND {AIRING}
+           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}",
+        AIRING = airing("p"),
+        IN_SPORT = in_sport("c"),
+    ))?;
+    let rows = stmt.query_map(params![provider_id, now, until], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (key, name) = row?;
+        channels.entry(key).or_default().push(name);
+    }
+    conn.prepare_cached(&listed_query())?
+        .query_map(
+            params![provider_id, now, until, now - LONGEST_MATCH - 1, "", -1, 0],
+            |r| {
+                let key: String = r.get(2)?;
+                let mut names_of = channels.remove(&key).unwrap_or_default();
+                names_of.sort_unstable();
+                names_of.dedup();
+                Ok(FixtureText {
+                    start: r.get(0)?,
+                    stop: r.get(1)?,
+                    competition: competition(&key, r.get(4)?, names),
+                    key,
+                    title: r.get(3)?,
+                    channels: names_of,
+                })
+            },
+        )?
+        .collect()
+}

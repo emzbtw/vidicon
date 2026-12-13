@@ -485,7 +485,47 @@ const MIGRATIONS: &[&str] = &[
     // programme. Such a schedule follows the match's kick-off on its
     // channel, not a title.
     "ALTER TABLE recording ADD COLUMN fixture TEXT;",
+    // 40: schedules for followed competitions (sports hub ticket 16). Not
+    // a provider's: `follow` is `config.toml`'s `<source>:<id>` entry.
+    // `listed_event` holds each listed match with its sides' names folded
+    // as fixture keys' sides are (one per line), and the request that
+    // gave it, so a fetch replaces that request's events. `listed_fetch`
+    // is when each request last answered; `followed` each competition's
+    // name and last outcome. `listed_airing` is each provider's guide
+    // matched to them: an airing `(fixture, kickoff)` is that event's.
+    "CREATE TABLE listed_event (
+         follow TEXT NOT NULL,
+         event_id TEXT NOT NULL,
+         start INTEGER NOT NULL,
+         title TEXT NOT NULL,
+         home_keys TEXT NOT NULL,
+         away_keys TEXT NOT NULL,
+         request TEXT NOT NULL,
+         PRIMARY KEY (follow, event_id));
+     CREATE INDEX listed_event_start ON listed_event (start);
+     CREATE INDEX listed_event_request ON listed_event (request);
+     CREATE TABLE listed_fetch (
+         url TEXT PRIMARY KEY,
+         follow TEXT NOT NULL,
+         fetched INTEGER NOT NULL);
+     CREATE TABLE followed (
+         follow TEXT PRIMARY KEY,
+         name TEXT,
+         ok_at INTEGER,
+         error TEXT,
+         error_at INTEGER);
+     CREATE TABLE listed_airing (
+         provider_id TEXT NOT NULL,
+         fixture TEXT NOT NULL,
+         kickoff INTEGER NOT NULL,
+         follow TEXT NOT NULL,
+         event_id TEXT NOT NULL,
+         PRIMARY KEY (provider_id, fixture, kickoff)) WITHOUT ROWID;
+     CREATE INDEX listed_airing_event ON listed_airing (provider_id, follow, event_id);",
 ];
+
+mod listed;
+pub use listed::*;
 
 /// Whether a category or title is live, a movie or a series (VOD ticket 02).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2699,6 +2739,11 @@ pub struct FixtureChannel {
     /// Its live category's name, one of the sources of the row's sport
     /// (ticket 13).
     pub category: Option<String>,
+    /// Its airing's teams key, `programme.fixture`: the row's own in the
+    /// guide-first hub; in the schedule-first one, the spelling this
+    /// channel's guide gives (ticket 16). A recording from the kick-off
+    /// follows it (ticket 14).
+    pub fixture: String,
 }
 
 /// Up to `limit` matches airing at `now` or starting before `until`, in
@@ -2825,6 +2870,7 @@ pub fn fixture_channels(
                 slot: r.get(4)?,
                 start: r.get(5)?,
                 category: r.get(7)?,
+                fixture: key.to_owned(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -6191,6 +6237,8 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN kickoff;
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
+                 DROP TABLE listed_event; DROP TABLE listed_fetch;
+                 DROP TABLE followed; DROP TABLE listed_airing;
                  PRAGMA user_version = 29;",
             )
             .unwrap();
@@ -6225,6 +6273,8 @@ mod tests {
                      ('q', 'b', 0, 60, 'Harbour Town @ Juniper');
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
+                 DROP TABLE listed_event; DROP TABLE listed_fetch;
+                 DROP TABLE followed; DROP TABLE listed_airing;
                  PRAGMA user_version = 31;",
             )
             .unwrap();
@@ -6267,6 +6317,8 @@ mod tests {
                          'juniper v northwind atlético de coast', NULL, 0, 0);
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
+                 DROP TABLE listed_event; DROP TABLE listed_fetch;
+                 DROP TABLE followed; DROP TABLE listed_airing;
                  PRAGMA user_version = 36;",
             )
             .unwrap();
@@ -6295,6 +6347,8 @@ mod tests {
                          'northwind v juniper hls', NULL, 60, 0);
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
+                 DROP TABLE listed_event; DROP TABLE listed_fetch;
+                 DROP TABLE followed; DROP TABLE listed_airing;
                  PRAGMA user_version = 35;",
             )
             .unwrap();
@@ -6327,6 +6381,8 @@ mod tests {
                  DROP INDEX programme_teams;
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
+                 DROP TABLE listed_event; DROP TABLE listed_fetch;
+                 DROP TABLE followed; DROP TABLE listed_airing;
                  PRAGMA user_version = 34;",
             )
             .unwrap();
@@ -6368,6 +6424,8 @@ mod tests {
                  WHERE fixture IS NOT NULL;
              DROP TABLE category_sport;
              ALTER TABLE recording DROP COLUMN fixture;
+             DROP TABLE listed_event; DROP TABLE listed_fetch;
+             DROP TABLE followed; DROP TABLE listed_airing;
              PRAGMA user_version = 32;";
         let before_34 = "DROP INDEX programme_teams;
                  DROP INDEX programme_fixture;
@@ -6378,6 +6436,8 @@ mod tests {
              UPDATE programme SET kickoff = start WHERE fixture IS NOT NULL;
              DROP TABLE category_sport;
              ALTER TABLE recording DROP COLUMN fixture;
+             DROP TABLE listed_event; DROP TABLE listed_fetch;
+             DROP TABLE followed; DROP TABLE listed_airing;
              PRAGMA user_version = 33;";
         for schema in [before_33, before_34] {
             let dir = tempfile::tempdir().unwrap();
@@ -6461,6 +6521,8 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN kickoff;
                  DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
+                 DROP TABLE listed_event; DROP TABLE listed_fetch;
+                 DROP TABLE followed; DROP TABLE listed_airing;
                  PRAGMA user_version = 27;",
             )
             .unwrap();
