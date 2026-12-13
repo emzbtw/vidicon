@@ -1,6 +1,6 @@
 # 14: Record a run's match from its kick-off
 
-Status: open. Blocked by: 05.
+Status: done. Blocked by: 05 (done).
 
 ## Goal
 
@@ -75,7 +75,7 @@ kick-off schedule on the slots it overlaps. `S` stays as it is.
   decision recorded here.
 - [x] If built: tests above pass; `cargo test` and `cargo clippy`
   clean.
-- [ ] If built: a scheduled recording of a run's match checked on the
+- [x] If built: a scheduled recording of a run's match checked on the
   user's provider.
 - [x] `code-review` of the ticket's diff; findings fixed.
 
