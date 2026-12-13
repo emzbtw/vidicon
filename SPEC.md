@@ -1666,14 +1666,18 @@ fullest first). A new source is a new module and one entry in
 - An EPG import tells the recorder (9.5), which re-reads its schedules, as
   the import may have moved them.
 - **Schedules** (sports hub ticket 16, 6.5): one task for every
-  provider, at start, every 15 min and when `follow` is saved. It drops
+  provider, at start, every 15 min and when `follow` is saved. A save
+  ends the running pass after its request in flight and starts one on
+  the new list, so a competition just followed gets its days ahead in
+  seconds, not after the old list's days back. Each pass drops
   competitions no longer followed and events 10 days old, then fetches
   each request due: never answered, or not settled and answered 3 h ago
   or more. A request is settled once answered 6 h after its last day
   ends, and is not asked again. Days from 10 back (to know what has been
   played) to 2 ahead, the days ahead first, soonest first, so the hub
-  fills early. A failure is noted against its competition and the events
-  stored stay. Each provider's guide is matched to the listed events
+  fills early. A failure is noted against its competition, until a pass
+  in which each of its due requests answers, and the events stored
+  stay. Each provider's guide is matched to the listed events
   (8.2) after the days ahead, at the end of each pass, and after each
   EPG import, so the hub's window moves with the clock.
 - A 429 or 5xx retries by itself when its backoff (6.2) ends, rather than at

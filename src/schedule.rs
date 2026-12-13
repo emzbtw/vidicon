@@ -166,7 +166,10 @@ pub enum Fetched {
 }
 
 /// The fetch task: a pass at start, then every `check_every` and when the
-/// followed list changes (Settings), until `follow_rx` closes. Each pass
+/// followed list changes (Settings), until `follow_rx` closes. A change
+/// ends the running pass after its request in flight and starts one on
+/// the new list at once, so a competition just followed gets its days
+/// ahead within seconds, not after the last list's days back. Each pass
 /// fetches what is due ([`pass`]) and matches every provider's guide
 /// again, so the hub's window moves with the clock.
 pub async fn run(
@@ -190,17 +193,20 @@ pub async fn run(
             &writer,
             &follows(&follow),
             &get,
+            &|| !follow_rx.is_empty(),
             &mut gate,
             &SPEC_LIMITS,
             &tx,
         )
         .await;
-        tokio::select! {
-            () = tokio::time::sleep(check_every) => {}
-            f = follow_rx.recv() => match f {
-                Some(f) => follow = f,
-                None => return,
-            },
+        if follow_rx.is_empty() {
+            tokio::select! {
+                () = tokio::time::sleep(check_every) => {}
+                f = follow_rx.recv() => match f {
+                    Some(f) => follow = f,
+                    None => return,
+                },
+            }
         }
         // Several saves in a row: the last list.
         while let Ok(f) = follow_rx.try_recv() {
@@ -215,10 +221,12 @@ pub async fn run(
 /// `limits.min_gap` apart, and matches every provider's guide after the
 /// days ahead and again at the end. A 429 or 5xx backs off as a provider
 /// does (SPEC 6.2) and ends the pass; the rest waits for the next.
+/// `stop` true before a request ends the pass there too.
 pub async fn pass(
     writer: &Writer,
     follows: &[Follow<'_>],
     get: &(dyn Fn(String) -> Got + Sync),
+    stop: &(dyn Fn() -> bool + Sync),
     gate: &mut Gate,
     limits: &Limits,
     tx: &mpsc::UnboundedSender<Fetched>,
@@ -254,7 +262,9 @@ pub async fn pass(
         }
     });
     let ahead = plan.iter().filter(|(_, r)| r.until > now).count();
-    if Instant::now() < gate.next_at {
+    // Backing off: nothing this pass. The gap after the last request alone
+    // (a pass restarted by a save) is waited out below.
+    if gate.next_at > Instant::now() + limits.min_gap {
         plan.clear();
     }
     // Per followed competition, its requests in this pass that are left
@@ -271,7 +281,13 @@ pub async fn pass(
             rematch(writer, tx);
             changed = false;
         }
+        if stop() {
+            break;
+        }
         tokio::time::sleep_until(gate.next_at.into()).await;
+        if stop() {
+            break;
+        }
         gate.next_at = Instant::now() + limits.min_gap;
         let f = follows[*i];
         let outcome = match get(r.url.clone()).await {
@@ -458,7 +474,7 @@ mod tests {
             Box::pin(async move { Ok((StatusCode::OK, body)) })
         };
         let mut gate = Gate::new();
-        pass(&writer, &follows, &ok, &mut gate, &limits, &tx).await;
+        pass(&writer, &follows, &ok, &|| false, &mut gate, &limits, &tx).await;
         // Today first, then the days ahead, then back: 13 days.
         let asked = asked.into_inner().unwrap();
         assert_eq!(asked.len(), (BACK_DAYS + AHEAD_DAYS + 1) as usize);
@@ -482,7 +498,7 @@ mod tests {
             )
             .unwrap();
         let down = |_: String| -> Got { Box::pin(async { Err("connection refused".into()) }) };
-        pass(&writer, &follows, &down, &mut gate, &limits, &tx).await;
+        pass(&writer, &follows, &down, &|| false, &mut gate, &limits, &tx).await;
         let s = &status(&writer)[0];
         assert_eq!(s.events, 1);
         let (error, _) = s.error.as_ref().unwrap();
@@ -499,7 +515,16 @@ mod tests {
                 }
             })
         };
-        pass(&writer, &follows, &today_down, &mut gate, &limits, &tx).await;
+        pass(
+            &writer,
+            &follows,
+            &today_down,
+            &|| false,
+            &mut gate,
+            &limits,
+            &tx,
+        )
+        .await;
         let (error, _) = status(&writer)[0].error.clone().unwrap();
         assert_eq!(error, "Fake unreachable: timed out");
         // Today, still due, answers: the error goes.
@@ -511,7 +536,7 @@ mod tests {
             };
             Box::pin(async move { Ok((StatusCode::OK, body)) })
         };
-        pass(&writer, &follows, &up, &mut gate, &limits, &tx).await;
+        pass(&writer, &follows, &up, &|| false, &mut gate, &limits, &tx).await;
         assert_eq!(status(&writer)[0].error, None);
 
         // A 503 backs off and ends the pass at its first request.
@@ -528,13 +553,71 @@ mod tests {
             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Box::pin(async { Ok((StatusCode::SERVICE_UNAVAILABLE, Vec::new())) })
         };
-        pass(&writer, &follows, &busy, &mut gate, &limits, &tx).await;
+        pass(&writer, &follows, &busy, &|| false, &mut gate, &limits, &tx).await;
         assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 1);
         assert_eq!(status(&writer)[0].events, 1);
 
         // No longer followed: its events go.
-        pass(&writer, &[], &busy, &mut Gate::new(), &limits, &tx).await;
+        pass(
+            &writer,
+            &[],
+            &busy,
+            &|| false,
+            &mut Gate::new(),
+            &limits,
+            &tx,
+        )
+        .await;
         assert!(status(&writer).is_empty());
+    }
+
+    /// A change to the followed list ends a pass before its next request
+    /// (ticket 16): the new list does not wait for the old one's days.
+    #[tokio::test]
+    async fn a_pass_stops_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = store::open(&dir.path().join("v.db")).unwrap();
+        let writer: Writer = std::sync::Arc::new(std::sync::Mutex::new(conn));
+        let follows = [Follow {
+            source: &fake::Fake,
+            id: "cup",
+        }];
+        let limits = Limits {
+            min_gap: Duration::ZERO,
+            ..SPEC_LIMITS
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let get = |_: String| -> Got {
+            asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Box::pin(async { Ok((StatusCode::OK, b"[]".to_vec())) })
+        };
+        let stop = || asked.load(std::sync::atomic::Ordering::Relaxed) >= 2;
+        pass(
+            &writer,
+            &follows,
+            &get,
+            &stop,
+            &mut Gate::new(),
+            &limits,
+            &tx,
+        )
+        .await;
+        assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 2);
+        // The next pass, started inside the gap after the last request,
+        // waits the gap out and asks only what is left.
+        asked.store(0, std::sync::atomic::Ordering::Relaxed);
+        let limits = Limits {
+            min_gap: Duration::from_millis(10),
+            ..SPEC_LIMITS
+        };
+        let mut gate = Gate::new();
+        gate.next_at = Instant::now() + limits.min_gap;
+        pass(&writer, &follows, &get, &|| false, &mut gate, &limits, &tx).await;
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::Relaxed),
+            (BACK_DAYS + AHEAD_DAYS + 1 - 2) as usize
+        );
     }
 
     #[test]
