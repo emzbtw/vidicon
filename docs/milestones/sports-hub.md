@@ -175,6 +175,10 @@ is higher; the guide-first hub stays one key away.
   them; one side named also let other matches in. A cutoff after the
   start, a per-sport length, and a one-side match only when the other
   side is no other listed team, measured first.
+- **Ticket 22 (planned 2026-12-14):** the user's call: live rows
+  latest kick-off first, so a match just gone live is at the top, then
+  the rows to come in kick-off order; in the schedule-first hub within
+  each section, and sections with a live row by their latest one.
 - **Ticket 19 (planned 2026-12-13):** the schedule-first hub in
   sections per sport, ordered by first kick-off, each row with a short
   competition badge, picked by the user from a mockup. Grouping stays
