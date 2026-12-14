@@ -1,6 +1,6 @@
 # 22: Newest live matches first
 
-Status: open. Blocked by: none.
+Status: done (2026-12-14). Blocked by: none.
 
 ## Goal
 
@@ -64,7 +64,7 @@ in a sort after them.
   live rows, checked for order (not committed: ticket 08 takes the
   milestone's). Four live rows, 02:30, 02:00, 01:30 and 01:00, then
   `03:00 Today` (2026-12-14).
-- [ ] Checked by the user on a match day: a match just gone live is
+- [x] Checked by the user on a match day: a match just gone live is
   at the top.
 - [x] `code-review` of the ticket's diff; findings fixed.
 

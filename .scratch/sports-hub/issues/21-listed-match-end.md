@@ -1,6 +1,6 @@
 # 21: Listed matches end on time, with only their own airings
 
-Status: open. Blocked by: 16 (done).
+Status: done (2026-12-14). Blocked by: 16 (done).
 
 ## Goal
 
@@ -94,7 +94,7 @@ user:
 - [x] Measured on both providers; the cutoff and lengths decided with
   the user and recorded here; rounded numbers in SPEC 6.1.
 - [x] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked by the user on a match day: rows stop being live when
+- [x] Checked by the user on a match day: rows stop being live when
   the match ends, and no other match's airings in the panel.
 - [x] `code-review` of the ticket's diff; findings fixed.
 

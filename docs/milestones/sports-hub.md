@@ -170,7 +170,8 @@ is higher; the guide-first hub stays one key away.
   Jolpica-F1, measured on the first 2027 weekend before the match is
   built (no session was in the guide's span). Ticket 08 does not wait
   for it.
-- **Ticket 21 (planned 2026-12-13):** the user's check found a listed
+- **Ticket 21 (done 2026-12-14, checked by the user on a match
+  day):** the user's check found a listed
   match live hours after it ended. Airings starting long after the
   listed start count as the match and the row ends with the last of
   them; one side named also let other matches in. A cutoff after the
@@ -186,7 +187,8 @@ is higher; the guide-first hub stays one key away.
   2026-12-14: an airing joins from 1 h before to under 3 h after; the
   start counts guide channels, the title listed channels across the
   sport's sessions (the user's calls from the counts).
-- **Ticket 22 (planned 2026-12-14):** the user's call: live rows
+- **Ticket 22 (done 2026-12-14, checked by the user on a match
+  day):** the user's call: live rows
   latest kick-off first, so a match just gone live is at the top, then
   the rows to come in kick-off order; in the schedule-first hub within
   each section, and sections with a live row by their latest one.
