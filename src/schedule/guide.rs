@@ -70,6 +70,9 @@ pub struct Programme {
     pub start: i64,
     pub stop: i64,
     pub title: String,
+    /// The listed channels whose guide channel this is: a session's
+    /// title counts each of them (ticket 23).
+    pub listed_channels: usize,
 }
 
 /// A session built from the guide: its start, its title, and the
@@ -86,21 +89,34 @@ pub struct Session {
 /// times (sports hub ticket 17).
 const RUN: usize = 3;
 
-/// An airing whose title lacks `live` joins a session when it starts
-/// this long after the session's start or less: most channels list the
-/// live coverage without the word (2026-12-14, the user's guide).
-const JOIN: i64 = 15 * 60;
+/// An airing whose title lacks `live` joins a session it overlaps when it
+/// starts from this long before the `live` airings' start
+/// ([`JOIN_AFTER`] after at most): most channels list the live coverage
+/// without the word (ticket 17), some an hour early (ticket 23). Further
+/// out are placeholders running for days and the night's replays.
+const JOIN_BEFORE: i64 = 3600;
+
+/// See [`JOIN_BEFORE`]: a later start is a replay inside a session that
+/// one long `live` programme stretches past midnight (2026-12-14).
+const JOIN_AFTER: i64 = 3 * 3600;
 
 /// The sessions of `sport` (a [`crate::fixture::SPORTS`] name) in
-/// `programmes` (ticket 17, SPEC 6.5): those whose title has the sport's
-/// words alone, with no replay or highlight word (ticket 09). An event
-/// channel's run ([`RUN`]) is left out unless its title gives the start,
-/// which is then the airing's. Airings that say `live` (superscript
-/// letters folded) and whose times overlap or touch are one session, at
-/// the start most of them give (the earliest of a tie); one without
-/// `live` joins a session it starts from 0 to [`JOIN`] after, and makes
-/// none alone (replays start together on many channels). A session is
-/// titled as most of its `live` airings are, without `Live`.
+/// `programmes` (tickets 17 and 23, SPEC 6.5): those whose title has the
+/// sport's words alone, with no replay or highlight word (ticket 09). An
+/// event channel's run ([`RUN`]) is left out unless its title gives the
+/// start, which is then the airing's. Airings that say `live`
+/// (superscript letters folded) and whose times overlap or touch are one
+/// session; one without `live` joins a session it overlaps and starts
+/// from [`JOIN_BEFORE`] before to [`JOIN_AFTER`] after the `live`
+/// airings' start, and makes none alone (replays start together on many
+/// channels). A session starts where most of its guide channels first
+/// air it, the earliest of a tie. Counting listed channels instead let
+/// one guide channel carried by many, joining for the last hour, move
+/// the start (2026-12-14). Each of a session's titles, without `Live`,
+/// scores the listed channels that give it, summed over all of
+/// `sport`'s sessions; a session takes its best-scored title, so
+/// sessions of one event read alike, and the shortest of a tie, as a
+/// feed's tags only add to a title.
 pub fn sessions(sport: &str, programmes: &[Programme]) -> Vec<Session> {
     let folded: Vec<Programme> = programmes
         .iter()
@@ -161,38 +177,73 @@ pub fn sessions(sport: &str, programmes: &[Programme]) -> Vec<Session> {
         .into_iter()
         .partition(|a| crate::fixture::has_word(&a.p.title.to_lowercase(), "live"));
     live.sort_by_key(|a| (a.start, a.stop));
-    /// A session being built: its start and title from its `live`
-    /// airings, then the airings without `live` that join it.
+    /// A session being built: the span and start of its `live` airings,
+    /// then the airings without `live` that join it.
     struct Group<'a> {
+        live_from: i64,
+        live_to: i64,
         start: i64,
-        title: String,
         airings: Vec<&'a Airing<'a>>,
     }
     let mut groups: Vec<Group> = Vec::new();
     let mut i = 0;
     while i < live.len() {
-        let mut stop = live[i].stop;
+        let mut to = live[i].stop;
         let mut j = i + 1;
-        while j < live.len() && live[j].start <= stop {
-            stop = stop.max(live[j].stop);
+        while j < live.len() && live[j].start <= to {
+            to = to.max(live[j].stop);
             j += 1;
         }
-        let group = &live[i..j];
-        let start = most(group.iter().map(|a| a.start)).unwrap_or(group[0].start);
-        let title = most(group.iter().map(|a| without_live(&a.p.title))).unwrap_or_default();
+        let airings: Vec<&Airing> = live[i..j].iter().collect();
         groups.push(Group {
-            start,
-            title,
-            airings: group.iter().collect(),
+            live_from: live[i].start,
+            live_to: to,
+            start: most(first_airings(&airings).map(|a| a.start)).unwrap_or(live[i].start),
+            airings,
         });
         i = j;
     }
     for a in &unflagged {
-        if let Some(g) = groups
-            .iter_mut()
-            .find(|g| (g.start..=g.start + JOIN).contains(&a.start))
-        {
+        if let Some(g) = groups.iter_mut().find(|g| {
+            a.start < g.live_to
+                && a.stop > g.live_from
+                && (g.start - JOIN_BEFORE..g.start + JOIN_AFTER).contains(&a.start)
+        }) {
             g.airings.push(a);
+        }
+    }
+    /// Each guide channel's first airing in `airings`, counted once.
+    fn first_airings<'a>(airings: &[&'a Airing<'a>]) -> impl Iterator<Item = &'a Airing<'a>> {
+        let mut first: std::collections::BTreeMap<&str, &Airing> = Default::default();
+        for a in airings {
+            first
+                .entry(&a.p.channel)
+                .and_modify(|f| {
+                    if a.start < f.start {
+                        *f = a;
+                    }
+                })
+                .or_insert(a);
+        }
+        first.into_values()
+    }
+    /// Each guide channel's titles in `airings` without `Live`, each
+    /// counted once with the channel's listed channels.
+    fn titles(airings: &[&Airing]) -> std::collections::BTreeMap<String, usize> {
+        let mut seen: std::collections::BTreeSet<(&str, String)> = Default::default();
+        let mut out: std::collections::BTreeMap<String, usize> = Default::default();
+        for a in airings {
+            let t = without_live(&a.p.title);
+            if seen.insert((&a.p.channel, t.clone())) {
+                *out.entry(t).or_default() += a.p.listed_channels;
+            }
+        }
+        out
+    }
+    let mut rank: std::collections::BTreeMap<String, usize> = Default::default();
+    for g in &groups {
+        for (t, n) in titles(&g.airings) {
+            *rank.entry(t).or_default() += n;
         }
     }
     groups
@@ -200,9 +251,19 @@ pub fn sessions(sport: &str, programmes: &[Programme]) -> Vec<Session> {
         .map(|mut g| {
             g.airings
                 .sort_by(|a, b| (a.start, &a.p.channel).cmp(&(b.start, &b.p.channel)));
+            let start = most(first_airings(&g.airings).map(|a| a.start)).unwrap_or(g.start);
+            let title = titles(&g.airings)
+                .into_keys()
+                .min_by(|a, b| {
+                    rank[b]
+                        .cmp(&rank[a])
+                        .then(a.chars().count().cmp(&b.chars().count()))
+                        .then(a.cmp(b))
+                })
+                .unwrap_or_default();
             Session {
-                start: g.start,
-                title: g.title,
+                start,
+                title,
                 airings: g
                     .airings
                     .iter()
@@ -229,7 +290,7 @@ fn fold(title: &str) -> String {
 }
 
 /// The value most of `items` give, the least of a tie.
-fn most<T: Ord + Clone>(items: impl Iterator<Item = T>) -> Option<T> {
+fn most<T: Ord>(items: impl Iterator<Item = T>) -> Option<T> {
     let mut counts: std::collections::BTreeMap<T, usize> = Default::default();
     for t in items {
         *counts.entry(t).or_default() += 1;
@@ -272,6 +333,7 @@ mod tests {
             start,
             stop: start + hours * H,
             title: title.into(),
+            listed_channels: 1,
         }
     }
 
@@ -280,7 +342,9 @@ mod tests {
         let ps = [
             p("arena", DAY0 + 19 * H, 4, "Live: Harbour Darts Masters"),
             p("one", DAY0 + 19 * H, 4, "Live Harbour Darts Masters"),
-            // A build-up running into it joins it.
+            p("tv", DAY0 + 19 * H, 4, "Harbour Darts Masters - Live"),
+            // A build-up running into it joins it; its start is the
+            // channel's, so a third channel keeps the session at 19:00.
             Programme {
                 stop: DAY0 + 19 * H,
                 ..p(
@@ -300,7 +364,7 @@ mod tests {
         assert_eq!(s.len(), 1, "{s:?}");
         assert_eq!(s[0].start, DAY0 + 19 * H);
         assert_eq!(s[0].title, "Harbour Darts Masters");
-        assert_eq!(s[0].airings.len(), 3);
+        assert_eq!(s[0].airings.len(), 4);
         let snooker = sessions("snooker", &ps);
         assert_eq!(snooker.len(), 1);
         assert_eq!(snooker[0].title, "Snooker");
@@ -338,9 +402,10 @@ mod tests {
         assert_eq!(s[0].airings, [("event".to_owned(), DAY0 + 18 * H)]);
     }
 
-    /// Most channels list the live coverage without `live` (2026-12-14):
-    /// one starting at a session's start, or up to 15 min after, airs it;
-    /// before it (a build-up) or on its own (replays) it does not.
+    /// Most channels list the live coverage without `live` (tickets 17
+    /// and 23): one overlapping a session and starting from 1 h before
+    /// its start to under 3 h after airs it; further out, or on its own
+    /// (replays), it does not.
     #[test]
     fn airings_without_live_join_a_session() {
         let ps = [
@@ -350,29 +415,131 @@ mod tests {
                 4,
                 "Harbour Darts Masters: Day 4 ᴸᶦᵛᵉ",
             ),
-            p("one", DAY0 + 19 * H, 4, "Harbour Darts Masters"),
+            p("one", DAY0 + 18 * H, 2, "Harbour Darts Masters"),
             p("two", DAY0 + 19 * H + H / 12, 4, "Darts: Hafen-Masters"),
-            // 15 min after is the last start that joins.
-            p("six", DAY0 + 19 * H + H / 4, 4, "Darts"),
-            p("three", DAY0 + 18 * H + 3 * H / 4, 1, "Darts Report"),
-            p(
-                "four",
-                DAY0 + 19 * H + H / 4 + 60,
-                2,
-                "Harbour Darts Masters",
-            ),
-            p("five", DAY0 + 19 * H, 1, "Harbour Darts Masters Hlts"),
-            // Replays at one time on many channels make no session.
-            p("one", DAY0 + 3 * H, 2, "Harbour Darts Masters"),
-            p("two", DAY0 + 3 * H, 2, "Darts: Hafen-Masters"),
-            p("four", DAY0 + 3 * H, 2, "Harbour Darts Masters"),
+            p("three", DAY0 + 22 * H - 60, 1, "Darts"),
+            // An hour and a minute early, 3 h late: not this session.
+            p("four", DAY0 + 18 * H - 60, 2, "Harbour Darts Masters"),
+            p("five", DAY0 + 22 * H, 1, "Harbour Darts Masters"),
+            p("six", DAY0 + 19 * H, 1, "Harbour Darts Masters Hlts"),
+            // Replays at one time on many channels, after the session,
+            // make no session.
+            p("one", DAY0 + 27 * H, 2, "Harbour Darts Masters"),
+            p("two", DAY0 + 27 * H, 2, "Darts: Hafen-Masters"),
+            p("four", DAY0 + 27 * H, 2, "Harbour Darts Masters"),
         ];
         let s = sessions("darts", &ps);
         assert_eq!(s.len(), 1, "{s:?}");
-        assert_eq!(s[0].start, DAY0 + 19 * H);
         let channels: Vec<&str> = s[0].airings.iter().map(|(c, _)| c.as_str()).collect();
-        assert_eq!(channels, ["arena", "one", "two", "six"]);
-        assert_eq!(s[0].title, "Harbour Darts Masters: Day 4");
+        assert_eq!(channels, ["one", "arena", "two", "three"]);
+    }
+
+    /// One long `live` programme stretches an evening session past
+    /// midnight; the night's replays inside it, 3 h or more after its
+    /// start, do not join it (2026-12-14).
+    #[test]
+    fn replays_inside_a_stretched_session_do_not_join() {
+        let mut ps = vec![
+            p("one", DAY0 + 19 * H, 4, "Live Snooker: Coast Open"),
+            p("long", DAY0 + 19 * H, 7, "Coast Open Snooker Live"),
+            p("two", DAY0 + 19 * H, 4, "Snooker: Coast Open"),
+        ];
+        for ch in ["three", "four", "five", "six"] {
+            ps.push(p(ch, DAY0 + 24 * H + H / 2, 2, "Snooker: Coast Open"));
+        }
+        let s = sessions("snooker", &ps);
+        assert_eq!(s.len(), 1, "{s:?}");
+        let channels: Vec<&str> = s[0].airings.iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(channels, ["long", "one", "two"]);
+    }
+
+    /// The darts row of 2026-12-14: an event channel's run, its title
+    /// tagged with its start and service, is the one `live` airing; three
+    /// channels air it later without `live` under the event's name.
+    #[test]
+    fn a_tagged_feed_takes_the_title_and_start_most_channels_give() {
+        let mut ps: Vec<Programme> = (0..4)
+            .map(|i| {
+                p(
+                    "event",
+                    DAY0 + 9 * H + i * 3 * H,
+                    3,
+                    "LIVE | HARBOUR DARTS MASTERS (ROUND 1) | (2026-12-14 08:00:00) | UHD | PPV 1",
+                )
+            })
+            .collect();
+        for ch in ["one", "two", "three"] {
+            ps.push(p(ch, DAY0 + 14 * H + H / 2, 2, "Harbour Darts Masters"));
+        }
+        let s = sessions("darts", &ps);
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert_eq!(s[0].title, "Harbour Darts Masters");
+        assert_eq!(s[0].start, DAY0 + 14 * H + H / 2);
+        assert_eq!(s[0].airings.len(), 4);
+    }
+
+    /// A tie of titles goes to the shortest, as a feed's tags only add to
+    /// a title.
+    #[test]
+    fn the_shortest_of_tied_titles() {
+        let ps = [
+            p(
+                "table",
+                DAY0 + 10 * H,
+                2,
+                "Coast Snooker Open: Round 1 - Table 1 Live",
+            ),
+            p("one", DAY0 + 9 * H, 3, "Snooker: Coast Open"),
+            p("two", DAY0 + 9 * H, 3, "Snooker: Coast Open - Day 1"),
+            p("three", DAY0 + 9 * H, 3, "Snooker: Küstenoffen, Tag 1"),
+        ];
+        let s = sessions("snooker", &ps);
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert_eq!(s[0].title, "Snooker: Coast Open");
+        assert_eq!(s[0].start, DAY0 + 9 * H);
+        assert_eq!(s[0].airings.len(), 4);
+    }
+
+    /// The start counts guide channels, each once at its first airing: a
+    /// guide channel carried by many listed channels that joins for the
+    /// last hour does not move it, nor does a build-up (2026-12-14). The
+    /// title counts listed channels across the sport's sessions, so one
+    /// event's rows read alike.
+    #[test]
+    fn guide_channels_set_the_start_and_listed_channels_the_title() {
+        let ps = [
+            p("a", DAY0 + 13 * H, 3, "Live: Harbour Darts Day 3 Tags"),
+            p("b", DAY0 + 13 * H, 3, "Live Darts"),
+            p("c", DAY0 + 13 * H, 3, "Harbour Darts Day 3"),
+            Programme {
+                listed_channels: 38,
+                ..p("main", DAY0 + 15 * H, 1, "Harbour Darts Live")
+            },
+            // The evening: the main channel's title beside shorter ones,
+            // and its build-up running into it.
+            p("a", DAY0 + 19 * H, 4, "Live: Darts"),
+            p("b", DAY0 + 19 * H, 4, "Live Darts"),
+            Programme {
+                listed_channels: 38,
+                ..p("main", DAY0 + 18 * H + H / 2, 1, "Harbour Darts: Build-up")
+            },
+            Programme {
+                listed_channels: 38,
+                ..p("main", DAY0 + 19 * H, 4, "Harbour Darts")
+            },
+        ];
+        let s = sessions("darts", &ps);
+        let rows: Vec<(i64, &str, usize)> = s
+            .iter()
+            .map(|s| (s.start, s.title.as_str(), s.airings.len()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (DAY0 + 13 * H, "Harbour Darts", 4),
+                (DAY0 + 19 * H, "Harbour Darts", 4)
+            ]
+        );
     }
 
     #[test]

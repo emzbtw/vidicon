@@ -1517,14 +1517,23 @@ off).
   start, which is then the airing's. Programmes from a day back to 3
   days ahead are read. Airings of one sport that say `live` (superscript
   letters, `ᴸᶦᵛᵉ`, read as plain ones) and whose times overlap or touch
-  are one session, at the start most of them give (the earliest of a
-  tie), titled as most of them are without `Live` (`Live: Coast Darts
-  Masters` is `Coast Darts Masters`). An airing without `live` joins a
-  session it starts from 0 to 15 min after, and makes none alone: on
+  are one session. An airing without `live` joins a session it
+  overlaps and starts from 1 h before to under 3 h after the `live`
+  airings' start (sports hub ticket 23), and makes none alone: on
   2026-12-14 most channels listed the live coverage without the word,
-  and replays start together on up to 60 channels with 10 titles, so
-  a time shared by many channels does not mark a session. A session
-  no airing calls `live` is missed. F1 is ticket 20.
+  some from an hour before, and replays start together on up to 60
+  channels with 10 titles, so a time shared by many channels does not
+  mark a session; the window leaves out placeholders running for days
+  and replays after midnight inside a session one long `live`
+  programme stretches. A session starts where most of its guide
+  channels first air it (the earliest of a tie). Its title, without
+  `Live` (`Live: Coast Darts Masters` is `Coast Darts Masters`), is
+  the one of its airings' titles that scores highest: the listed
+  channels that give it, summed over the sport's sessions the
+  provider's guide holds in the span read, the shortest of a tie, so
+  one event's rows read alike and a feed's tags (date, service) stay
+  out. A session no airing calls `live` is missed. F1
+  is ticket 20.
 
 ## 7. Import and refresh
 

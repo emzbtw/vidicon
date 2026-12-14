@@ -411,7 +411,11 @@ pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlit
         args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
         let programmes: Vec<crate::schedule::guide::Programme> = conn
             .prepare_cached(&format!(
-                "SELECT p.epg_channel_id, p.start, p.stop, p.title FROM programme p
+                "SELECT p.epg_channel_id, p.start, p.stop, p.title,
+                        (SELECT count(*) FROM channel c
+                         WHERE c.provider_id = ?1 AND c.guide_id = p.epg_channel_id
+                           AND {NOT_HIDDEN} AND {NOT_RULED})
+                 FROM programme p
                  WHERE p.provider_id = ?1 AND p.stop > ?2 AND p.start < ?3 AND ({like})"
             ))?
             .query_map(args.as_slice(), |r| {
@@ -420,6 +424,7 @@ pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlit
                     start: r.get(1)?,
                     stop: r.get(2)?,
                     title: r.get(3)?,
+                    listed_channels: r.get::<_, i64>(4)? as usize,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

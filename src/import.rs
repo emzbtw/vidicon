@@ -2442,10 +2442,13 @@ pub(crate) mod tests {
     #[test]
     fn guide_sessions_are_rows() {
         let (_dir, mut conn) = db();
-        let chans: Vec<String> = (1..=4)
+        // Channel 5 shares channel 1's guide: its title counts twice
+        // (ticket 23).
+        let chans: Vec<String> = (1..=5)
             .map(|id| {
+                let guide = if id == 5 { 1 } else { id };
                 format!(
-                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{guide}"}}"#
                 )
             })
             .collect();
@@ -2460,7 +2463,7 @@ pub(crate) mod tests {
         };
         let mut body = [
             prog(1, 2, 4, "Live: Harbour Darts Masters"),
-            prog(2, 2, 4, "Live Harbour Darts Masters"),
+            prog(2, 2, 4, "Live Harbour Darts"),
             prog(3, 3, 2, "Live Snooker: Coast Open"),
             prog(3, 10, 2, "Live Darts Replay"),
             prog(3, 12, 1, "Live Darts Highlights"),
@@ -2503,17 +2506,17 @@ pub(crate) mod tests {
         assert_eq!(
             rows,
             [
-                row(2, "Harbour Darts Masters", 2, "Darts"),
+                row(2, "Harbour Darts Masters", 3, "Darts"),
                 row(3, "Snooker: Coast Open", 1, "Snooker"),
             ]
         );
         let darts = format!("guide:darts\tp/{}", NOW + 2 * 3600);
         let (channels, n) = store::listed_channels(&conn, "p", NOW, &darts, 8).unwrap();
-        assert_eq!(n, 2);
+        assert_eq!(n, 3);
         assert_eq!(channels[0].fixture, "");
         assert_eq!(channels[0].slot, NOW + 2 * 3600);
         let texts = store::listed_texts(&conn, "p", NOW, until, &names).unwrap();
-        assert_eq!(texts[0].channels, ["Channel 1", "Channel 2"]);
+        assert_eq!(texts[0].channels, ["Channel 1", "Channel 2", "Channel 5"]);
         assert_eq!(
             store::listed_count(&conn, "p", NOW, until, None).unwrap(),
             2

@@ -71,6 +71,51 @@ let them in.
   (ticket 17), so a session whose start moves is a new row.
 - SPEC 6.5; `docs/milestones/sports-hub.md`.
 
+## Counts and decisions (2026-12-14)
+
+On a copy of the user's database, 13 to 16 December, airings counted
+per guide channel, rounded:
+
+- Without `live` and overlapping a `live` session: Xtream about 250
+  darts (90 start before the session, 140 at it, 25 after) and 580
+  snooker (50 before, 420 at, 115 after); M3U about 15 darts and 7
+  snooker.
+- The same title again on that channel within 24 h: about 80% of
+  them, the main broadcasts at the start too. The channel airing
+  another programme with the sport's words that day: about 75%.
+  Neither tells a replay.
+- Starting over 1 h before: about 60 on Xtream, half of them
+  placeholders running for days, most of the rest an afternoon's
+  airings in a span one long `live` programme stretched into the
+  evening.
+- Replays (10 or more guide channels starting together without
+  `live`): 24 such starts for Xtream snooker, 9 overlapping a session,
+  7 of those the main broadcast at its start; the replays inside one
+  are about 50 airings at 00:30 and 01:00, 5.5 h after the start, in
+  an evening session one 7 h `live` programme runs to 02:00.
+- Stray re-airings: the darts row's 2, on one guide channel in another
+  country's time; about 45 overlapping titles on Xtream and 10 on M3U
+  name a day or session, most the session's own.
+
+The user's calls:
+
+- **Guard:** an airing without `live` joins a session it overlaps when
+  it starts from 1 h before to under 3 h after the `live` airings'
+  start.
+- **Start:** where most of the session's guide channels first air it,
+  the earliest of a tie. Counted by listed channels first (the darts
+  row's main broadcast is one guide channel carried by about 40), it
+  moved an M3U evening row to 22:00 (that guide channel joins for the
+  last hour) and two Xtream evening rows an hour early (a build-up), so
+  guide channels it is. The darts row starts at 13:00, not 14:30: both
+  US feeds' stamps say 13:00 and the main broadcast's guide in the
+  copy begins at 14:30.
+- **Title:** the user wants one event's rows to read alike. A session
+  takes the one of its airings' titles (without `Live`) that the most
+  listed channels give across all the sport's sessions on the
+  provider, the shortest of a tie. On the copy every darts and snooker
+  row of one provider reads the same.
+
 ## Tests
 
 - A session whose one `live` airing is an event channel's run with
@@ -90,14 +135,29 @@ let them in.
 
 ## Acceptance
 
-- [ ] Counts above taken and the guard picked and the start rule
+- [x] Counts above taken and the guard picked and the start rule
   confirmed with the user; recorded here, rounded, no channel or
   programme names.
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] On a copy of the user's database: the two rows above have the
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] On a copy of the user's database: the two rows above have the
   event's plain title, the main broadcast's start and its channels.
+  The darts row: 13:00 by the start rule the user picked (see Counts
+  and decisions), 6 airings on 80 listed channels (3 before), the
+  event's name. The snooker row: 09:00, 5 airings (1 before), titled
+  as the rows beside it. No other row's start moved.
 - [ ] Checked by the user on a darts or snooker day.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed (2026-12-14,
+  since `0c572ee`). Fixed: the doc comment's wording on the rejected
+  start rule; `live_from`/`live_to` and `listed_channels` for unclear
+  names; a test for replays inside a session one long `live`
+  programme stretches; the listed-channel count tested in the store
+  (two channels on one guide); SPEC 6.5 says a title's score sums over
+  the sessions read. Left: the start computed twice (`live` airings
+  for the join window, then all), titles scored twice per session, and
+  the helpers nested in `sessions` beside its local `Airing`; a
+  title's score counts a channel once per session it airs, so a title
+  across the week's sessions wins, which is the point; an airing that
+  fits two sessions joins the first.
 
 No new fetch or untrusted input beyond ticket 17's: no
 `security-audit` box.

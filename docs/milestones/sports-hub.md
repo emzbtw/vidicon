@@ -180,7 +180,10 @@ is higher; the guide-first hub stays one key away.
   session titled and started as most of its airings title and start
   it, the shortest title of a tie, and airings without `live` joining
   a session they overlap, the guard against replays and stray
-  re-airings picked from counts on the user's guide.
+  re-airings picked from counts on the user's guide. Built
+  2026-12-14: an airing joins from 1 h before to under 3 h after; the
+  start counts guide channels, the title listed channels across the
+  sport's sessions (the user's calls from the counts).
 - **Ticket 22 (planned 2026-12-14):** the user's call: live rows
   latest kick-off first, so a match just gone live is at the top, then
   the rows to come in kick-off order; in the schedule-first hub within
