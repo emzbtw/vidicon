@@ -82,7 +82,7 @@ event channels' slots every 2 h.
   programmes at the sessions' hours counted against it (counted
   2026-12-14, rule changed; the user's in-app check still open).
 - [x] `code-review` of the ticket's diff; findings fixed (2026-12-13,
-  since `2444f09`). Fixed: with only guide sports followed and no
+  since `3d6c537`). Fixed: with only guide sports followed and no
   session today the header said `Fetching schedules` for good (a read
   guide entry now counts as stored); Settings summed a session over
   providers (counted once per start); the session SQL shared by the
@@ -95,7 +95,7 @@ event channels' slots every 2 h.
   moves (the selection moves to the row after it); `Guide` implements
   `Source` with no requests (so Settings, `follow` and the badges need
   nothing new). Again 2026-12-14 for the unflagged rule, since
-  `26d4532`: provider titles in a test and exact counts here replaced
+  `653d3bf`: provider titles in a test and exact counts here replaced
   by invented and rounded ones; the 15 min edge tested; the session
   being built is a named struct. Left: `fold` keeps its letters in two
   parallel strings, and clones each programme to fold its title.

@@ -147,7 +147,7 @@ The user's calls:
   as the rows beside it. No other row's start moved.
 - [ ] Checked by the user on a darts or snooker day.
 - [x] `code-review` of the ticket's diff; findings fixed (2026-12-14,
-  since `0c572ee`). Fixed: the doc comment's wording on the rejected
+  since `317efd2`). Fixed: the doc comment's wording on the rejected
   start rule; `live_from`/`live_to` and `listed_channels` for unclear
   names; a test for replays inside a session one long `live`
   programme stretches; the listed-channel count tested in the store
