@@ -187,6 +187,10 @@ is higher; the guide-first hub stays one key away.
   2026-12-14: an airing joins from 1 h before to under 3 h after; the
   start counts guide channels, the title listed channels across the
   sport's sessions (the user's calls from the counts).
+- **Ticket 24 (planned 2026-12-14):** the user found the hub without
+  the player in its right pane. The NOW PLAYING card and its buttons in
+  the hub's detail panel while mpv runs, one component shared with the
+  main screen; not RECENTLY PLAYED (the user's call).
 - **Ticket 22 (done 2026-12-14, checked by the user on a match
   day):** the user's call: live rows
   latest kick-off first, so a match just gone live is at the top, then
