@@ -175,6 +175,12 @@ is higher; the guide-first hub stays one key away.
   them; one side named also let other matches in. A cutoff after the
   start, a per-sport length, and a one-side match only when the other
   side is no other listed team, measured first.
+- **Ticket 23 (planned 2026-12-14):** the user's report of two session
+  rows that took a single feed's title and start and few channels: a
+  session titled and started as most of its airings title and start
+  it, the shortest title of a tie, and airings without `live` joining
+  a session they overlap, the guard against replays and stray
+  re-airings picked from counts on the user's guide.
 - **Ticket 22 (planned 2026-12-14):** the user's call: live rows
   latest kick-off first, so a match just gone live is at the top, then
   the rows to come in kick-off order; in the schedule-first hub within
