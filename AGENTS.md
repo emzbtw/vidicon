@@ -67,8 +67,11 @@ Built for one user first, may be published later. Licensed GPL-3.0-or-later
   or commit messages: no hosts, account details, or channel, category or
   programme names and numbers from the provider, and no real broadcaster
   names either. Invent them (the brands in `tools/demo/` are a ready set).
-  Measurements taken against the provider are rounded (`about 58k
-  channels`) and name no third-party hosts.
+  Measurements taken against the provider are rounded when 100 or more
+  (`about 58k channels`, `about 470 and 490 programmes`; `23 of 58` may
+  stay exact) and name no third-party hosts. A title quoted for its
+  shape keeps none of the provider's own words or tags: write
+  `<event>`, `<service>`, `<tags>`.
 - **Font:** Inter (Inter Display for headings), installed system-wide.
 - **UI toolkit: Slint.** `.slint` markup plus Rust. Use `ListView` directly,
   never a component inheriting it (that silently disables virtualisation).
