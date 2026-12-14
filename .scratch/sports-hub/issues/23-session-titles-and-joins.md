@@ -1,6 +1,6 @@
 # 23: Session titles and airings from all the channels
 
-Status: open. Blocked by: none (ticket 17's rule is built).
+Status: done (2026-12-14). Blocked by: none (ticket 17's rule is built).
 
 ## Goal
 
@@ -145,7 +145,8 @@ The user's calls:
   and decisions), 6 airings on 80 listed channels (3 before), the
   event's name. The snooker row: 09:00, 5 airings (1 before), titled
   as the rows beside it. No other row's start moved.
-- [ ] Checked by the user on a darts or snooker day.
+- [x] Checked by the user on a darts or snooker day (2026-12-14,
+  during a live darts session).
 - [x] `code-review` of the ticket's diff; findings fixed (2026-12-14,
   since `317efd2`). Fixed: the doc comment's wording on the rejected
   start rule; `live_from`/`live_to` and `listed_channels` for unclear

@@ -1,6 +1,6 @@
 # 20: F1 sessions in the schedule-first hub
 
-Status: open. Blocked by: 17, and the first 2027 F1 weekend.
+Status: open. Blocked by: 17 (done), and the first 2027 F1 weekend.
 
 ## Goal
 

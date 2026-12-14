@@ -163,7 +163,8 @@ is higher; the guide-first hub stays one key away.
   toggles the guide-first hub, and the header says which is on and
   why when a source failed or nothing is stored. A page of 100 rows
   3.6 ms on the stress guide (`docs/perf/sports-hub.md`).
-- **Ticket 17:** sessions (darts, snooker) on the same shape. The
+- **Ticket 17 (done 2026-12-14, checked by the user during a live
+  darts session):** sessions (darts, snooker) on the same shape. The
   Later entry for F1 and the parked filter by sport moved here.
 - **Ticket 20 (split from 17, 2026-12-13):** F1 sessions from
   Jolpica-F1, measured on the first 2027 weekend before the match is
@@ -175,7 +176,8 @@ is higher; the guide-first hub stays one key away.
   them; one side named also let other matches in. A cutoff after the
   start, a per-sport length, and a one-side match only when the other
   side is no other listed team, measured first.
-- **Ticket 23 (planned 2026-12-14):** the user's report of two session
+- **Ticket 23 (done 2026-12-14, checked by the user during a live
+  darts session):** the user's report of two session
   rows that took a single feed's title and start and few channels: a
   session titled and started as most of its airings title and start
   it, the shortest title of a tie, and airings without `live` joining

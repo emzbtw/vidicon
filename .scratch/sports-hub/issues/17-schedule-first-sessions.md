@@ -1,6 +1,6 @@
 # 17: Sessions in the schedule-first hub (darts, snooker)
 
-Status: open. Blocked by: 16 (done).
+Status: done (2026-12-14). Blocked by: 16 (done).
 
 ## Goal
 
@@ -78,9 +78,10 @@ event channels' slots every 2 h.
 ## Acceptance
 
 - [x] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked by the user on a darts or snooker day; the unflagged
+- [x] Checked by the user on a darts or snooker day; the unflagged
   programmes at the sessions' hours counted against it (counted
-  2026-12-14, rule changed; the user's in-app check still open).
+  2026-12-14, rule changed; checked by the user in the app during a
+  live darts session, 2026-12-14, with ticket 23's rule).
 - [x] `code-review` of the ticket's diff; findings fixed (2026-12-13,
   since `3d6c537`). Fixed: with only guide sports followed and no
   session today the header said `Fetching schedules` for good (a read
