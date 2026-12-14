@@ -623,6 +623,10 @@ const ORDER: &str = "order";
 /// watching was last cleared (VOD ticket 07).
 const CONTINUE_CLEARED: &str = "continue_cleared:";
 
+/// `app_state` key: the sports hub's follow picker was dismissed (sports
+/// hub ticket 18), so it does not open again.
+const FOLLOW_PICKER: &str = "follow_picker";
+
 /// One channel as the UI shows it. Fetched a row at a time by `rowid`.
 pub struct ChannelRow {
     pub stream_id: i64,
@@ -3362,6 +3366,27 @@ pub fn set_last_provider(conn: &Connection, provider_id: &str) -> rusqlite::Resu
         "INSERT INTO app_state (key, value) VALUES (?1, ?2)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         params![LAST_PROVIDER, provider_id],
+    )?;
+    Ok(())
+}
+
+/// Whether the sports hub's follow picker was dismissed (sports hub
+/// ticket 18).
+pub fn follow_picker_dismissed(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT 1 FROM app_state WHERE key = ?1",
+        [FOLLOW_PICKER],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|r| r.is_some())
+}
+
+pub fn dismiss_follow_picker(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (?1, 'dismissed')
+         ON CONFLICT (key) DO NOTHING",
+        [FOLLOW_PICKER],
     )?;
     Ok(())
 }

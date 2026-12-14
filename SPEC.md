@@ -2281,14 +2281,25 @@ branch).
   guide-first hub (every match, as above) and back; the header says
   which is on: `Live now and the next 48 h, followed only · Tab: every
   match`, or `…, every match · Tab: followed only`. With nothing
-  followed, Tab says to follow competitions in Settings › Sports and the
-  hub is as above. A competition whose last fetch failed is named in the
+  followed, Tab says to follow competitions in Settings › Sports, the
+  header too (`Live now and the next 48 h · follow competitions in
+  Settings › Sports`), and the hub is as above. A competition whose last fetch failed is named in the
   header with why (`Premier League: ESPN answered 503`, `and 2 more
   failed`), its stored events still listed. With none of the followed
   competitions' events stored, the guide-first rows show and the header
   says why: `Fetching schedules, every match meanwhile`, or `No
   schedules, so every match` with the failure. With no row: "No
   followed match airs live or in the next 48 h. Tab shows every match."
+- **Follow picker** (sports hub ticket 18): `b` with nothing followed
+  opens a 560 px card over the hub, `Follow competitions`: Settings ›
+  Sports' competitions grouped under each sport's heading (sports in
+  the order the catalogues first name them), each with its source,
+  `Following` on the right once followed. Enter or a click follows or
+  unfollows the selected one, saved as Settings › Sports saves (4.2),
+  the hub behind it reading again; `Done`, Esc or a click outside
+  closes it, kept as dismissed in `app_state` (`follow_picker`), so it
+  does not open again. With `config.toml` managed the hint says why and
+  nothing saves. Not opened when no source offers a competition.
 - **Account dashboard** (ticket 21): `i`, or a click on the status bar's
   dot or account, opens a 480 px card over everything, closed by Esc, `i`, `q`,
   the × button or a click outside. Top to bottom: the provider's name, with
@@ -2634,7 +2645,7 @@ configurable later.
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
-| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), Tab and Shift-Tab switch between followed competitions' matches and every match (ticket 16), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), Tab and Shift-Tab switch between followed competitions' matches and every match (ticket 16), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there. With nothing followed, `b` opens the follow picker over the hub, once: `j`/`k`, arrows, page keys and `g`/`G` move, Enter follows or unfollows, Esc or `q` closes it for good (ticket 18) |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |
@@ -2723,6 +2734,9 @@ wheel and a drag scroll the list. A click on a channel in the panel
 plays it, the list `o` opens included, which the wheel and a drag
 scroll (ticket 05). Recording and catch-up have keys only, as in the
 guide grid. A click on a section's heading does nothing (ticket 19).
+In the follow picker (ticket 18), a click on a competition follows or
+unfollows it, a double click the same, a click on a heading does nothing, and `Done` or a click
+outside closes it.
 
 ### 8.5 Search
 

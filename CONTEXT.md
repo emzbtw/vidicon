@@ -33,7 +33,7 @@ Glossary for Vidicon, an IPTV player. Terms only; decisions go in `docs/adr/`.
 - **Airing**: one showing of a match on one channel: a run with its kick-off, a run's last slot, or a single programme. A match can have several, at one time or later.
 - **Rerun**: an airing of a match that starts after an earlier airing of it ended. The sports hub lists the earliest airing only.
 - **Replay**: a programme about a match rather than the match being played: a recording shown again, highlights, a preview, or a match from a past season. It is not a fixture.
-- **Followed competition**: a competition the user follows in Settings › Sports (a league, cup or tour), named by a schedule source and its id. With any followed, the sports hub is schedule-first.
+- **Followed competition**: a competition the user follows in Settings › Sports or the hub's follow picker (a league, cup or tour), named by a schedule source and its id. With any followed, the sports hub is schedule-first.
 - **Schedule source**: an outside list of the real matches of followed competitions (ESPN's scoreboards), told only a competition and dates. Not a provider.
 - **Listed event**: a match a schedule source lists, with its start and each side's names. A guide airing is its match when a side is named exactly, the other is no other listed event's team, and it starts from 2 h before to 30 min after the listed start. A later one is a rerun or a **delayed showing** (the match shown later, before its live airing ends), not the match. Its row in the hub ends its sport's length after the listed start.
 - **Schedule-first hub**: the sports hub's rows taken from the listed events that air, one per event; Tab gives the guide-first hub, every fixture in the guide, back.

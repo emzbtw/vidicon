@@ -363,7 +363,7 @@ const KEY_PANEL: [&[(&str, KeyRows)]; 4] = [
 
 /// The keys panel's other views, one line each; the picker only with more
 /// than one provider.
-const KEY_NOTES: [(&str, &str); 8] = [
+const KEY_NOTES: [(&str, &str); 9] = [
     ("Account", "1–3 show or hide a login field · Esc closes"),
     (
         "Search",
@@ -380,6 +380,10 @@ const KEY_NOTES: [(&str, &str); 8] = [
     (
         "Sports hub",
         "Enter plays the best channel · o lists the others · R records or cancels · S starts it over · / filters · Tab followed or every match · b back",
+    ),
+    (
+        "Follow picker",
+        "Opens over the sports hub while nothing is followed · j / k move · Enter or a click follows or unfollows · Esc, q or Done closes it for good",
     ),
     (
         "Guide sources",
@@ -2305,7 +2309,10 @@ fn hub_mode(
 ) -> (bool, String) {
     const WINDOW: &str = "Live now and the next 48 h";
     if follow.is_empty() {
-        return (false, WINDOW.into());
+        return (
+            false,
+            format!("{WINDOW}  ·  follow competitions in Settings › Sports"),
+        );
     }
     if guide_first {
         return (
@@ -2682,6 +2689,8 @@ enum Write {
     LastProvider(String),
     /// Remember the list order, for the next launch.
     Order(Order),
+    /// Remember the follow picker was dismissed (sports hub ticket 18).
+    FollowPickerDismissed,
     /// Change which of the provider's categories show.
     Library {
         provider_id: String,
@@ -4582,17 +4591,87 @@ fn provider_items(providers: &[(&str, String)], form: Option<&ProviderForm>) -> 
 
 /// The guide card (EPG sources ticket 05), each layer over the one
 /// before: `E`'s sources, Settings › EPG's ambiguous list, the mapping
-/// picker.
+/// picker. The sports hub's follow picker (sports hub ticket 18) uses it
+/// too, alone.
 #[derive(Default)]
 struct Card {
     sources: Option<SourcesCard>,
     ambiguous: Option<AmbiguousCard>,
     picker: Option<Picker>,
+    follow: Option<FollowCard>,
 }
 
 impl Card {
     fn is_open(&self) -> bool {
-        self.sources.is_some() || self.ambiguous.is_some() || self.picker.is_some()
+        self.sources.is_some()
+            || self.ambiguous.is_some()
+            || self.picker.is_some()
+            || self.follow.is_some()
+    }
+}
+
+/// The sports hub's follow picker (sports hub ticket 18): the sources'
+/// catalogues by sport, as Settings › Sports offers them.
+struct FollowCard {
+    rows: Vec<FollowRow>,
+    selected: usize,
+    /// Why nothing saves: `config.toml` is managed (SPEC 4.2).
+    managed: Option<String>,
+}
+
+/// A follow picker row: a sport's heading, or a competition.
+#[derive(Debug, PartialEq)]
+enum FollowRow {
+    Sport(&'static str),
+    Entry {
+        /// Its `follow` entry.
+        entry: String,
+        name: String,
+        /// Its source's label.
+        source: &'static str,
+    },
+}
+
+/// The follow picker's rows: [`sports_entries`] grouped by sport, the
+/// sports in the order they first come.
+fn follow_rows(entries: Vec<(String, String, &'static str)>) -> Vec<FollowRow> {
+    let mut sports: Vec<(&'static str, Vec<FollowRow>)> = Vec::new();
+    for (entry, name, sport) in entries {
+        let source = entry.split_once(':').map_or("", |(s, _)| s);
+        let source = crate::schedule::source(source).map_or("", |s| s.label());
+        let row = FollowRow::Entry {
+            entry,
+            name,
+            source,
+        };
+        match sports.iter_mut().find(|(s, _)| *s == sport) {
+            Some((_, rows)) => rows.push(row),
+            None => sports.push((sport, vec![row])),
+        }
+    }
+    sports
+        .into_iter()
+        .flat_map(|(sport, rows)| std::iter::once(FollowRow::Sport(sport)).chain(rows))
+        .collect()
+}
+
+/// The follow picker's rows when the hub offers it (ticket 18): nothing
+/// followed, the picker not dismissed, and a source offering a
+/// competition.
+fn follow_picker(follow: &[String], dismissed: bool, provider_url: &str) -> Option<Vec<FollowRow>> {
+    if !follow.is_empty() || dismissed {
+        return None;
+    }
+    let rows = follow_rows(sports_entries(follow, provider_url));
+    (!rows.is_empty()).then_some(rows)
+}
+
+/// `follow` with `entry` added at its end, or taken out when there.
+fn toggle_follow(follow: &[String], entry: &str) -> Vec<String> {
+    if follow.iter().any(|e| e == entry) {
+        follow.iter().filter(|e| *e != entry).cloned().collect()
+    } else {
+        follow.iter().cloned().chain([entry.to_owned()]).collect()
     }
 }
 
@@ -4706,6 +4785,7 @@ fn source_card_row(s: &store::ChannelSource, label: &str) -> CardRow {
         mark: mark.join(" · ").into(),
         warn: s.ambiguous,
         action: if s.pin.is_some() { "Unpin" } else { "Pin" }.into(),
+        heading: false,
     }
 }
 
@@ -5621,6 +5701,8 @@ struct Screen {
     /// Tab in the hub: the guide-first hub although competitions are
     /// followed (sports hub ticket 16).
     hub_guide_first: bool,
+    /// The follow picker was closed once (sports hub ticket 18).
+    follow_picker_dismissed: bool,
     /// The followed list for the schedule fetch, sent on each save.
     schedule_tx: mpsc::UnboundedSender<Vec<String>>,
     guide: Rc<Guide>,
@@ -6545,12 +6627,14 @@ impl Screen {
     }
 
     /// `b`: opens the sports hub at its top, or goes back to the list as it
-    /// was (SPEC 8.2).
+    /// was (SPEC 8.2). With nothing followed, the follow picker over it
+    /// (ticket 18).
     fn toggle_hub(&mut self) {
         self.hub_open = !self.hub_open;
         self.window().set_hub_open(self.hub_open);
         if self.hub_open {
             self.load_hub(true);
+            self.offer_follow_picker();
             return;
         }
         self.drop_hub_filter();
@@ -11073,6 +11157,49 @@ impl Screen {
                 rows,
                 c.selected,
             )
+        } else if let Some(f) = &self.card.follow {
+            let follow = &self.settings.follow;
+            let rows = f
+                .rows
+                .iter()
+                .map(|r| match r {
+                    FollowRow::Sport(sport) => CardRow {
+                        label: sport.to_uppercase().into(),
+                        heading: true,
+                        ..Default::default()
+                    },
+                    FollowRow::Entry {
+                        entry,
+                        name,
+                        source,
+                    } => CardRow {
+                        label: name.as_str().into(),
+                        note: (*source).into(),
+                        mark: if follow.contains(entry) {
+                            "Following"
+                        } else {
+                            ""
+                        }
+                        .into(),
+                        ..Default::default()
+                    },
+                })
+                .collect();
+            let hint = match &f.managed {
+                Some(why) => why.clone(),
+                None => {
+                    "Their matches come first in the hub · Enter follows or unfollows · Esc skips"
+                        .to_owned()
+                }
+            };
+            (
+                "Follow competitions".to_owned(),
+                hint,
+                None,
+                "No schedule source offers any".to_owned(),
+                rows,
+                f.selected,
+            )
         } else {
             w.set_card_open(false);
             return;
@@ -11084,12 +11211,20 @@ impl Screen {
         w.set_card_empty(empty.into());
         w.set_card_rows(ModelRc::new(VecModel::from(rows)));
         w.set_card_selected(selected as i32);
+        w.set_card_done(
+            if self.card.follow.is_some() {
+                "Done"
+            } else {
+                ""
+            }
+            .into(),
+        );
         w.set_card_open(true);
         w.invoke_show_card_selected();
     }
 
     /// The top layer's selection moved to `to`, kept in range.
-    fn card_select(&mut self, to: usize) {
+    fn card_select(&mut self, mut to: usize) {
         let (selected, len) = if let Some(p) = &mut self.card.picker {
             let len = p.len();
             (&mut p.selected, len)
@@ -11097,6 +11232,16 @@ impl Screen {
             (&mut a.selected, a.shown.len())
         } else if let Some(c) = &mut self.card.sources {
             (&mut c.selected, c.sources.len())
+        } else if let Some(f) = &mut self.card.follow {
+            // A heading is passed over, the way the move went; the first
+            // row is one.
+            to = to.min(f.rows.len().saturating_sub(1));
+            to = match f.rows.get(to) {
+                Some(FollowRow::Sport(_)) if to < f.selected && to > 0 => to - 1,
+                Some(FollowRow::Sport(_)) => to + 1,
+                _ => to,
+            };
+            (&mut f.selected, f.rows.len())
         } else {
             return;
         };
@@ -11113,19 +11258,25 @@ impl Screen {
             p.selected
         } else if let Some(a) = &self.card.ambiguous {
             a.selected
+        } else if let Some(f) = &self.card.follow {
+            f.selected
         } else {
             self.card.sources.as_ref().map_or(0, |c| c.selected)
         }
     }
 
     /// Esc, or a click outside: the top layer closes. The ambiguous list
-    /// closing goes back to Settings › EPG, its counts read again.
+    /// closing goes back to Settings › EPG, its counts read again. The
+    /// follow picker closing, by Esc or `Done`, is kept as dismissed.
     fn close_card(&mut self) {
         if self.card.picker.take().is_some() {
             // Back to the layer below.
         } else if self.card.ambiguous.take().is_some() {
             self.load_epg();
             self.show_settings();
+        } else if self.card.follow.take().is_some() {
+            self.follow_picker_dismissed = true;
+            let _ = self.write_tx.send(Write::FollowPickerDismissed);
         } else {
             self.card.sources = None;
         }
@@ -11137,6 +11288,9 @@ impl Screen {
     fn card_activate(&mut self) {
         if self.card.picker.is_some() {
             return self.pick_channel();
+        }
+        if self.card.follow.is_some() {
+            return self.follow_toggle();
         }
         let provider = self.provider().clone();
         let target = if let Some(a) = &self.card.ambiguous {
@@ -11366,6 +11520,8 @@ impl Screen {
             Some(Action::Play) => self.card_activate(),
             Some(Action::Providers) => self.card_pin(),
             Some(Action::Category(d)) => self.card_shift(d),
+            // `E` is the guide card's own key, not the follow picker's.
+            Some(Action::GuideSources) if self.card.follow.is_some() => {}
             Some(Action::ClearFilter | Action::GuideSources | Action::Quit) => self.close_card(),
             Some(a) => nav(self, &a),
             None => {}
@@ -11374,12 +11530,61 @@ impl Screen {
     }
 
     /// A click on the card's row `i`: selected, and on a second click of
-    /// a double click, as Enter.
+    /// a double click, as Enter. In the follow picker one click is Enter.
     fn card_click(&mut self, i: usize, activate: bool) {
+        if self.card.follow.is_some() {
+            // Each click of a double click toggled it, so the double
+            // click toggles it again: it acts once, as one click.
+            self.card_select(i);
+            self.follow_toggle();
+            return;
+        }
         self.card_select(i);
         if activate {
             self.card_activate();
         }
+    }
+
+    /// `b` opening the hub with nothing followed (sports hub ticket 18):
+    /// the follow picker over it, unless dismissed before or no source
+    /// offers a competition.
+    fn offer_follow_picker(&mut self) {
+        let url = &self.sources[self.active].provider.url;
+        let Some(rows) = follow_picker(&self.settings.follow, self.follow_picker_dismissed, url)
+        else {
+            return;
+        };
+        self.card.follow = Some(FollowCard {
+            rows,
+            selected: 1,
+            managed: config::managed(&self.settings_path),
+        });
+        self.window().invoke_card_to_top();
+        self.show_card();
+    }
+
+    /// Enter on a follow picker row: its competition followed or not,
+    /// saved to `config.toml` as Settings › Sports saves it.
+    fn follow_toggle(&mut self) {
+        let Some(f) = &self.card.follow else {
+            return;
+        };
+        let Some(FollowRow::Entry { entry, .. }) = f.rows.get(f.selected) else {
+            return;
+        };
+        if let Some(why) = &f.managed {
+            return self.set_status(&why.clone());
+        }
+        let follow = toggle_follow(&self.settings.follow, entry);
+        let value: toml_edit::Array = follow.iter().collect();
+        match config::save_setting(&self.settings_path, "follow", Some(value.into())) {
+            Ok(settings) => self.apply_settings(settings),
+            Err(e) => {
+                log::error!("{e}");
+                self.set_error(&e);
+            }
+        }
+        self.show_card();
     }
 
     /// The Pin / Unpin button of the `E` card's row `i`.
@@ -13036,6 +13241,8 @@ pub fn run(
     let writer: import::Writer = Arc::new(Mutex::new(open()?));
     let last_used = store::last_provider(&conn).map_err(|e| format!("reading app state: {e}"))?;
     let order = store::order(&conn).map_err(|e| format!("reading app state: {e}"))?;
+    let follow_picker_dismissed =
+        store::follow_picker_dismissed(&conn).map_err(|e| format!("reading app state: {e}"))?;
     let (providers, setup) = match credentials {
         Ok(providers) => (providers, None),
         Err(setup) => (Vec::new(), Some(setup)),
@@ -13087,6 +13294,12 @@ pub fn run(
                         Write::Order(order) => {
                             if let Err(e) = store::set_order(&conn, order) {
                                 log::error!("saving the list order: {e}");
+                            }
+                            None
+                        }
+                        Write::FollowPickerDismissed => {
+                            if let Err(e) = store::dismiss_follow_picker(&conn) {
+                                log::error!("saving the follow picker dismissed: {e}");
                             }
                             None
                         }
@@ -13466,6 +13679,7 @@ pub fn run(
             hub_query: String::new(),
             hub_searching: false,
             hub_guide_first: false,
+            follow_picker_dismissed,
             schedule_tx,
             guide_selected: 0,
             guide_anchor: None,
@@ -14502,7 +14716,10 @@ mod tests {
         };
         assert_eq!(
             hub_mode(&[], false, &stored(3, None), &names),
-            (false, "Live now and the next 48 h".into())
+            (
+                false,
+                "Live now and the next 48 h  ·  follow competitions in Settings › Sports".into()
+            )
         );
         let (listed, note) = hub_mode(&follow, false, &stored(3, None), &names);
         assert!(listed);
@@ -14544,6 +14761,77 @@ mod tests {
             ..Default::default()
         }];
         assert!(hub_mode(&darts, false, &read, &names).0);
+    }
+
+    /// Ticket 18: with nothing followed and the picker not dismissed, `b`
+    /// offers the follow picker, the catalogues by sport, each sport once
+    /// and a heading first; dismissed (Esc or Done) it is kept and not
+    /// offered again; with something followed, not offered.
+    #[test]
+    fn follow_picker_offered_until_dismissed() {
+        use super::{FollowRow, follow_picker};
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::store::open(&dir.path().join("db.sqlite")).unwrap();
+        let url = "http://provider.invalid";
+        let dismissed = crate::store::follow_picker_dismissed(&conn).unwrap();
+        assert!(!dismissed);
+        let rows = follow_picker(&[], dismissed, url).expect("offered");
+        assert!(matches!(rows[0], FollowRow::Sport(_)));
+        let sports: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| match r {
+                FollowRow::Sport(s) => Some(*s),
+                FollowRow::Entry { .. } => None,
+            })
+            .collect();
+        let mut once = sports.clone();
+        once.dedup();
+        assert_eq!(sports, once, "a sport's competitions together");
+        assert!(
+            rows.windows(2)
+                .all(|w| !matches!(w, [FollowRow::Sport(_), FollowRow::Sport(_)]))
+        );
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, FollowRow::Entry { entry, source: "ESPN", .. } if entry.starts_with("espn:")))
+        );
+
+        crate::store::dismiss_follow_picker(&conn).unwrap();
+        crate::store::dismiss_follow_picker(&conn).unwrap();
+        let dismissed = crate::store::follow_picker_dismissed(&conn).unwrap();
+        assert!(dismissed);
+        assert!(follow_picker(&[], dismissed, url).is_none());
+
+        assert!(follow_picker(&["espn:x".into()], false, url).is_none());
+    }
+
+    /// Ticket 18: following one from the picker saves `follow` as Settings
+    /// › Sports does, and the hub turns schedule-first once its events
+    /// are stored; Enter again unfollows it.
+    #[test]
+    fn follow_picker_saves_follow() {
+        use super::{hub_mode, toggle_follow};
+        use crate::store::FollowedStatus;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let save = |follow: &[String]| {
+            let value: toml_edit::Array = follow.iter().collect();
+            crate::config::save_setting(&path, "follow", Some(value.into())).unwrap()
+        };
+        let entry = "espn:soccer/eng.1";
+        let settings = save(&toggle_follow(&[], entry));
+        assert_eq!(settings.follow, [entry]);
+        let names = std::collections::HashMap::new();
+        assert!(!hub_mode(&settings.follow, false, &[], &names).0);
+        let stored = [FollowedStatus {
+            follow: entry.into(),
+            ok_at: Some(1),
+            events: 4,
+            ..Default::default()
+        }];
+        assert!(hub_mode(&settings.follow, false, &stored, &names).0);
+        let settings = save(&toggle_follow(&settings.follow, entry));
+        assert!(settings.follow.is_empty());
     }
 
     /// Ticket 16: Settings › Sports has a switch per competition a source

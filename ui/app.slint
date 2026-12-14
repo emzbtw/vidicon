@@ -151,8 +151,9 @@ export enum StageTone { waiting, running, done, warn }
 // A row of the guide card (EPG sources ticket 05): a source in the `E`
 // card, a feed channel in the mapping picker, a channel in the ambiguous
 // list. `mark` shows on the right, in accent; `warn` puts the note in amber;
-// `action` is a button at the row's end (Pin, Unpin).
-export struct CardRow { label: string, note: string, mark: string, warn: bool, action: string }
+// `action` is a button at the row's end (Pin, Unpin). A `heading` row is
+// a sport's name in the follow picker (sports hub ticket 18), not a choice.
+export struct CardRow { label: string, note: string, mark: string, warn: bool, action: string, heading: bool }
 export struct StageItem { name: string, state: string, tone: StageTone, reason: string, source: bool }
 // The account dashboard (ticket 21). Empty strings are rows the provider
 // did not send; `status` empty hides the chip, `ok` colours it.
@@ -832,6 +833,9 @@ export component AppWindow inherits Window {
     in property <string> card-empty;
     in property <[CardRow]> card-rows;
     in property <int> card-selected;
+    // A button at the card's foot when set, closing it as Esc does (the
+    // follow picker's `Done`).
+    in property <string> card-done;
     callback card-clicked(int);
     callback card-activated(int);
     callback card-action(int);
@@ -4636,11 +4640,16 @@ export component AppWindow inherits Window {
                                 background: i == card-selected ? Palette.accent-dim : transparent;
                                 border-width: i == card-selected ? 1px : 0px;
                                 border-color: Palette.accent;
-                                TouchArea {
+                                if r.heading : SectionHeading {
+                                    x: 12px;
+                                    y: parent.height - self.height - 6px;
+                                    text: r.label;
+                                }
+                                if !r.heading : TouchArea {
                                     clicked => { card-clicked(i); }
                                     double-clicked => { card-activated(i); }
                                 }
-                                HorizontalLayout {
+                                if !r.heading : HorizontalLayout {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     spacing: 12px;
@@ -4691,6 +4700,30 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    if card-done != "" : HorizontalLayout {
+                        alignment: end;
+                        padding-top: 6px;
+                        // As the manage screen's `Done`.
+                        Rectangle {
+                            width: card-done-label.preferred-width + 24px;
+                            height: 28px;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Palette.line;
+                            background: card-done-area.pressed ? Palette.pressed : card-done-area.has-hover ? Palette.hover : transparent;
+                            card-done-area := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { close-card(); }
+                            }
+                            card-done-label := Text {
+                                text: card-done;
+                                font-size: 13px;
+                                color: Palette.text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
                             }
                         }
                     }

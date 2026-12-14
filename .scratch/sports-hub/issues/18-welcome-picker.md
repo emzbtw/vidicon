@@ -1,6 +1,6 @@
 # 18: Pick followed competitions from the hub
 
-Status: open. Blocked by: 16 (done).
+Status: done (2026-12-14). Blocked by: 16 (done).
 
 ## Goal
 
@@ -37,9 +37,9 @@ same list, not a second list.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Screenshot against the demo; checked by the user.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Screenshot against the demo; checked by the user.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 ## Out of scope
 
