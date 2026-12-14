@@ -66,11 +66,12 @@ pub fn detect(title: &str, start: i64) -> Option<Fixture> {
 /// (`2024/25`, `2024-25`, `16/17`) before the one under way then, which
 /// starts in July.
 pub(crate) fn replay(lower: &str, start: i64) -> bool {
-    const WORDS: [&str; 16] = [
+    const WORDS: [&str; 17] = [
         "replay",
         "highlights",
         "hl",
         "hls",
+        "hlts",
         "90 in 30",
         "classic",
         "classics",
@@ -1275,6 +1276,8 @@ mod tests {
             // a past season in two-digit form.
             "Cup - Northwind v Juniper Hls",
             "Cup - Northwind v Juniper Ext. Hls",
+            // Sports hub ticket 17's guide, 2026-12-14.
+            "Cup Northwind v Juniper Hlts",
             "90 in 30 : Cup 2026-27: Northwind vs. Juniper",
             "Cup 16/17: Northwind v Juniper",
             // The season ended in the summer: by December 2026 it is

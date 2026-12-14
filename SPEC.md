@@ -1509,15 +1509,21 @@ off).
   source (darts and snooker, ticket 15), it fetches nothing. Its
   catalogue is `darts` (`PDC`) and `snooker` (`WST`); a followed one's
   sessions are built from each provider's stored guide whenever the
-  listed events are matched (7.2). A session's programmes have `live`
-  and the sport's words (6.1's sport words) in the title, and no
-  replay or highlight word (6.1); an event channel's run of one title on
-  3 or more slots back to back is left out unless its title gives the
+  listed events are matched (7.2). A session's programmes have the
+  sport's words (6.1's sport words) in the title, and no replay or
+  highlight word (6.1); an event channel's run of one title on 3 or
+  more slots back to back is left out unless its title gives the
   start, which is then the airing's. Programmes from a day back to 3
-  days ahead are read. Airings of one sport whose times overlap or
-  touch are one session, at the start most of them give (the earliest
-  of a tie), titled as most of them are without `Live` (`Live: Coast
-  Darts Masters` is `Coast Darts Masters`). F1 is ticket 20.
+  days ahead are read. Airings of one sport that say `live` (superscript
+  letters, `ᴸᶦᵛᵉ`, read as plain ones) and whose times overlap or touch
+  are one session, at the start most of them give (the earliest of a
+  tie), titled as most of them are without `Live` (`Live: Coast Darts
+  Masters` is `Coast Darts Masters`). An airing without `live` joins a
+  session it starts from 0 to 15 min after, and makes none alone: on
+  2026-12-14 most channels listed the live coverage without the word,
+  and replays start together on up to 60 channels with 10 titles, so
+  a time shared by many channels does not mark a session. A session
+  no airing calls `live` is missed. F1 is ticket 20.
 
 ## 7. Import and refresh
 
@@ -1556,7 +1562,7 @@ off).
   checked for ` v `, ` vs `, ` vs. ` and ` @ ` (not ` @ ` before a digit),
   in any case and spacing, and is marked when it has one, keyed by its
   teams (5). Not when it is a replay (ticket 09, 6.1): the word `replay`,
-  `highlights`, `HL`, `HLs`, `90 in 30`, `classic`, `classics`, `condensed`, `mini match`,
+  `highlights`, `HL`, `HLs`, `Hlts`, `90 in 30`, `classic`, `classics`, `condensed`, `mini match`,
   `reloaded`, `rewind`, `recap`, `review`, `best of`, `preview` or
   `post-game` (whole words, any case), or a year before the teams that is
   before the year the programme airs (`2022: A v B`), or a season before

@@ -86,21 +86,34 @@ pub struct Session {
 /// times (sports hub ticket 17).
 const RUN: usize = 3;
 
+/// An airing whose title lacks `live` joins a session when it starts
+/// this long after the session's start or less: most channels list the
+/// live coverage without the word (2026-12-14, the user's guide).
+const JOIN: i64 = 15 * 60;
+
 /// The sessions of `sport` (a [`crate::fixture::SPORTS`] name) in
-/// `programmes` (ticket 17, SPEC 6.1): those whose title says `live` and
-/// the sport's words alone, with no replay or highlight word (ticket 09).
-/// An event channel's run ([`RUN`]) is left out unless its title gives
-/// the start, which is then the airing's. Airings whose times overlap or
-/// touch are one session, at the start most of them give (the earliest
-/// of a tie), titled as most of them are without `Live`.
+/// `programmes` (ticket 17, SPEC 6.5): those whose title has the sport's
+/// words alone, with no replay or highlight word (ticket 09). An event
+/// channel's run ([`RUN`]) is left out unless its title gives the start,
+/// which is then the airing's. Airings that say `live` (superscript
+/// letters folded) and whose times overlap or touch are one session, at
+/// the start most of them give (the earliest of a tie); one without
+/// `live` joins a session it starts from 0 to [`JOIN`] after, and makes
+/// none alone (replays start together on many channels). A session is
+/// titled as most of its `live` airings are, without `Live`.
 pub fn sessions(sport: &str, programmes: &[Programme]) -> Vec<Session> {
-    let mut ps: Vec<&Programme> = programmes
+    let folded: Vec<Programme> = programmes
+        .iter()
+        .map(|p| Programme {
+            title: fold(&p.title),
+            ..p.clone()
+        })
+        .collect();
+    let mut ps: Vec<&Programme> = folded
         .iter()
         .filter(|p| {
-            let lower = p.title.to_lowercase();
-            crate::fixture::has_word(&lower, "live")
-                && matches!(crate::fixture::tell(&p.title), Some(crate::fixture::Told::One(s)) if s == sport)
-                && !crate::fixture::replay(&lower, p.start)
+            matches!(crate::fixture::tell(&p.title), Some(crate::fixture::Told::One(s)) if s == sport)
+                && !crate::fixture::replay(&p.title.to_lowercase(), p.start)
         })
         .collect();
     ps.sort_by(|a, b| (&a.channel, a.start).cmp(&(&b.channel, b.start)));
@@ -144,28 +157,75 @@ pub fn sessions(sport: &str, programmes: &[Programme]) -> Vec<Session> {
         }
         i = j;
     }
-    airings.sort_by_key(|a| (a.start, a.stop));
-    let mut out = Vec::new();
+    let (mut live, unflagged): (Vec<Airing>, Vec<Airing>) = airings
+        .into_iter()
+        .partition(|a| crate::fixture::has_word(&a.p.title.to_lowercase(), "live"));
+    live.sort_by_key(|a| (a.start, a.stop));
+    /// A session being built: its start and title from its `live`
+    /// airings, then the airings without `live` that join it.
+    struct Group<'a> {
+        start: i64,
+        title: String,
+        airings: Vec<&'a Airing<'a>>,
+    }
+    let mut groups: Vec<Group> = Vec::new();
     let mut i = 0;
-    while i < airings.len() {
-        let mut stop = airings[i].stop;
+    while i < live.len() {
+        let mut stop = live[i].stop;
         let mut j = i + 1;
-        while j < airings.len() && airings[j].start <= stop {
-            stop = stop.max(airings[j].stop);
+        while j < live.len() && live[j].start <= stop {
+            stop = stop.max(live[j].stop);
             j += 1;
         }
-        let group = &airings[i..j];
-        out.push(Session {
-            start: most(group.iter().map(|a| a.start)).unwrap_or(group[0].start),
-            title: most(group.iter().map(|a| without_live(&a.p.title))).unwrap_or_default(),
-            airings: group
-                .iter()
-                .map(|a| (a.p.channel.clone(), a.p.start))
-                .collect(),
+        let group = &live[i..j];
+        let start = most(group.iter().map(|a| a.start)).unwrap_or(group[0].start);
+        let title = most(group.iter().map(|a| without_live(&a.p.title))).unwrap_or_default();
+        groups.push(Group {
+            start,
+            title,
+            airings: group.iter().collect(),
         });
         i = j;
     }
-    out
+    for a in &unflagged {
+        if let Some(g) = groups
+            .iter_mut()
+            .find(|g| (g.start..=g.start + JOIN).contains(&a.start))
+        {
+            g.airings.push(a);
+        }
+    }
+    groups
+        .into_iter()
+        .map(|mut g| {
+            g.airings
+                .sort_by(|a, b| (a.start, &a.p.channel).cmp(&(b.start, &b.p.channel)));
+            Session {
+                start: g.start,
+                title: g.title,
+                airings: g
+                    .airings
+                    .iter()
+                    .map(|a| (a.p.channel.clone(), a.p.start))
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// `title` with superscript and modifier Latin letters as plain ones:
+/// providers write `ᴸᶦᵛᵉ` for `Live` (2026-12-14).
+fn fold(title: &str) -> String {
+    const FROM: &str = "ᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᶦᶫᶰᶸ";
+    const TO: &str = "ABDEGHIJKLMNOPRTUVWabcdefghijklmnoprstuvwxyzilnu";
+    title
+        .chars()
+        .map(|c| {
+            FROM.chars()
+                .position(|f| f == c)
+                .map_or(c, |i| TO.as_bytes()[i] as char)
+        })
+        .collect()
 }
 
 /// The value most of `items` give, the least of a tie.
@@ -276,6 +336,49 @@ mod tests {
         // US Eastern, as event channels' stamps are.
         assert_eq!(s[0].start, DAY0 + 19 * H);
         assert_eq!(s[0].airings, [("event".to_owned(), DAY0 + 18 * H)]);
+    }
+
+    /// Most channels list the live coverage without `live` (2026-12-14):
+    /// one starting at a session's start, or up to 15 min after, airs it;
+    /// before it (a build-up) or on its own (replays) it does not.
+    #[test]
+    fn airings_without_live_join_a_session() {
+        let ps = [
+            p(
+                "arena",
+                DAY0 + 19 * H,
+                4,
+                "Harbour Darts Masters: Day 4 ᴸᶦᵛᵉ",
+            ),
+            p("one", DAY0 + 19 * H, 4, "Harbour Darts Masters"),
+            p("two", DAY0 + 19 * H + H / 12, 4, "Darts: Hafen-Masters"),
+            // 15 min after is the last start that joins.
+            p("six", DAY0 + 19 * H + H / 4, 4, "Darts"),
+            p("three", DAY0 + 18 * H + 3 * H / 4, 1, "Darts Report"),
+            p(
+                "four",
+                DAY0 + 19 * H + H / 4 + 60,
+                2,
+                "Harbour Darts Masters",
+            ),
+            p("five", DAY0 + 19 * H, 1, "Harbour Darts Masters Hlts"),
+            // Replays at one time on many channels make no session.
+            p("one", DAY0 + 3 * H, 2, "Harbour Darts Masters"),
+            p("two", DAY0 + 3 * H, 2, "Darts: Hafen-Masters"),
+            p("four", DAY0 + 3 * H, 2, "Harbour Darts Masters"),
+        ];
+        let s = sessions("darts", &ps);
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert_eq!(s[0].start, DAY0 + 19 * H);
+        let channels: Vec<&str> = s[0].airings.iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(channels, ["arena", "one", "two", "six"]);
+        assert_eq!(s[0].title, "Harbour Darts Masters: Day 4");
+    }
+
+    #[test]
+    fn superscript_letters_are_folded() {
+        assert_eq!(fold("Darts ᴸᶦᵛᵉ"), "Darts Live");
+        assert_eq!(fold("Darts"), "Darts");
     }
 
     #[test]

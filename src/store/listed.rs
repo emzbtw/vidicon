@@ -371,7 +371,7 @@ const SESSIONS_AHEAD: i64 = 3 * 86_400;
 /// in place of the ones built before: each a `listed_event` whose request
 /// is `guide:<provider_id>`, with its programmes in `listed_programme`.
 /// Programmes from a day back to [`SESSIONS_AHEAD`] are read, only those
-/// whose title has `live` and one of the followed sports' words. Returns
+/// whose title has one of the followed sports' words. Returns
 /// the airings stored.
 pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<usize> {
     let request = format!("guide:{provider_id}");
@@ -412,8 +412,7 @@ pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlit
         let programmes: Vec<crate::schedule::guide::Programme> = conn
             .prepare_cached(&format!(
                 "SELECT p.epg_channel_id, p.start, p.stop, p.title FROM programme p
-                 WHERE p.provider_id = ?1 AND p.stop > ?2 AND p.start < ?3
-                   AND p.title LIKE '%live%' AND ({like})"
+                 WHERE p.provider_id = ?1 AND p.stop > ?2 AND p.start < ?3 AND ({like})"
             ))?
             .query_map(args.as_slice(), |r| {
                 Ok(crate::schedule::guide::Programme {
