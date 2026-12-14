@@ -485,8 +485,9 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   each one repeated. A partial index, `programme_fixture (provider_id,
   kickoff, fixture, stop, start, kickoff_from_title) WHERE fixture IS NOT
   NULL` (ticket 07;
-  on `start` before), holds only fixtures, so the hub reads its window in
-  kick-off order without a sort, never scanning the guide. A row is one
+  on `start` before), holds only fixtures, so the hub reads its window
+  without a sort, never scanning the guide: the live rows backwards from
+  now, then those to come forwards (ticket 22). A row is one
   `(kickoff, fixture)` across the channels whose `guide_id` holds it, so
   each source's order and pins apply: a match's earliest airing (8.2,
   ticket 09), which `programme_teams (provider_id, fixture, kickoff, stop,
@@ -2119,15 +2120,20 @@ branch).
   undo; `b` suggests ball. The active provider only. The header reads
   `Sports` and `Live now and the next 48 h`, with `82 fixtures` on the
   right. Rows are the matches (5, "Fixtures") on now or starting in the
-  next 48 h, in kick-off order, one row per match, keyed by its teams
+  next 48 h, one row per match, keyed by its teams
   (ticket 09), at its earliest airing. An airing (ticket 07): an event
   channel's back-to-back run of one
   fixture is one airing at its title's kick-off, 2 h long, `LIVE` only from
   it and gone when it ends, though slots still air; a run whose title
   gives no day and time is one airing at its last slot; a fixture on an
-  ordinary channel is its programme. The row is the airings of the
-  earliest start, across channels; one with an airing of the same teams
-  starting in the 48 h before it, on any listed channel, is no row of its
+  ordinary channel is its programme. Live rows come first, latest
+  kick-off first, so a match just gone live is at the top, then the rows
+  to come in kick-off order (sports hub ticket 22); at one kick-off, live
+  rows in reverse key order, rows to come in key order. A match that goes
+  live at the minute tick moves to the top; the selection stays on its
+  match, and the list scrolls only to keep it in view. The row is the
+  airings of the earliest start, across channels; one with an airing of
+  the same teams starting in the 48 h before it, on any listed channel, is no row of its
   own: beside the earlier one when it starts before that ends (listed in
   the panel), else a rerun, not shown or counted. So a match leaves the
   hub when its earliest airing ends. Two airings whose titles give
@@ -2234,10 +2240,12 @@ branch).
   listed events (6.5) live or starting in the next 48 h with an airing
   on a shown channel, one row each at the listed start, titled as the
   source lists them, the competition its name. The rows are in sections
-  per sport, the competition's (sports hub ticket 19): sections ordered
-  by their earliest start, so a sport with a live match comes first,
-  ties by name; within one, kick-off order. Live matches stay in their
-  sport's section. Each section starts with a heading as tall as a row:
+  per sport, the competition's (sports hub ticket 19). Within a section,
+  live rows first, latest start first, then those to come in start
+  order, ties by key; sections with a live row first, by their latest
+  live start, latest first, then those with none by their next start,
+  ties by name (ticket 22). Live matches stay in their sport's section.
+  Each section starts with a heading as tall as a row:
   the sport's icon, its name in Inter Display 17 px, `8 matches`, and on
   the right its next kick-off, `Live now`, `Next 22:15`, `Next 00:30
   tomorrow` or `Next 13:30 Tue`. A section's first row says its day. A

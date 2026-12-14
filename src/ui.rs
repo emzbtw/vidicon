@@ -2084,6 +2084,8 @@ impl Hub {
                     None => sections.push(store::ListedSection {
                         sport: sport(at).to_owned(),
                         first: start,
+                        // Not read: the filter's sections are in its order.
+                        place: 0,
                         rows: 1,
                     }),
                 }
@@ -2176,17 +2178,17 @@ impl Hub {
     }
 
     /// Where listed row `r` is in the schedule-first hub's order: its
-    /// section's first start, its sport, its start and key; `None` for the
+    /// section's place, its sport, its start and key; `None` for the
     /// guide's rows, or a sport no longer in the window.
     fn listed_at<'a>(&self, r: &'a store::FixtureRow) -> Option<store::ListedAt<'a>> {
         let sport = r.sport.as_deref()?;
-        let first = self
+        let place = self
             .all_sections
             .borrow()
             .iter()
             .find(|s| s.sport == sport)?
-            .first;
-        Some((first, sport, r.start, &r.key))
+            .place;
+        Some((place, sport, r.start, &r.key))
     }
 
     /// Page `n`, read after the nearest page before it that is held, or
@@ -6695,7 +6697,10 @@ impl Screen {
             w.invoke_hub_to_top();
             self.hub_select(0);
         } else {
-            // Not scrolled to: the minute tick leaves a view the wheel moved.
+            // Scrolled to only when the selection moved, as when its match
+            // goes live and takes the top (ticket 22): otherwise the
+            // minute tick leaves a view the wheel moved.
+            let before = self.hub_selected;
             let at = match (&kept, self.hub.shown_count()) {
                 (None, _) => 0,
                 (Some(r), None) => self.hub.position(r),
@@ -6706,6 +6711,9 @@ impl Screen {
             };
             self.hub_selected = self.hub.snap(at, true);
             w.set_hub_selected(self.hub_selected as i32);
+            if self.hub_selected != before {
+                w.invoke_show_hub_selected();
+            }
             // Another match selected, as the last one ended: its list closes.
             let same = kept
                 .as_ref()
@@ -14442,6 +14450,7 @@ mod tests {
             let s = store::ListedSection {
                 sport: sport.into(),
                 first: 0,
+                place: 0,
                 rows,
             };
             let h = hub_heading(&s, 0);

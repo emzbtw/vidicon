@@ -487,9 +487,14 @@ fn sessions_from() -> String {
 /// A row starts at the event's start and ends its sport's length after
 /// it ([`SPORT_LENGTHS`], ticket 21), whether its airings end before or
 /// after; a session ends with its programmes. An ended row is left out. Each has its
-/// competition's name and sport (`Other` when not stored), and `first`,
-/// the earliest start of its sport's rows: the rows are in sections per sport, ordered by
-/// `(first, sport, start, key)` (ticket 19). A session from the guide
+/// competition's name and sport (`Other` when not stored), `first`, the
+/// earliest start of its sport's rows, `rank`, its place in its section,
+/// and `place`, its section's: the rows are in sections per sport (ticket
+/// 19), ordered by `(place, sport, rank, key)`. A live row's rank is its
+/// start negated and one to come its start, so live rows come first,
+/// latest start first, then those to come by start; a section's place is
+/// its least rank: its latest live start, or with none live its next
+/// start (ticket 22). A session from the guide
 /// (ticket 17) is read through its programmes. Categories marked sport
 /// (ticket 10) do not apply: the listing already says it is a match, and
 /// on the user's providers 9 of 22 and 9 of 46 rows aired only on
@@ -519,8 +524,10 @@ fn listed_rows() -> String {
            SELECT e.start, max(p.stop), {KEY}, e.title, {NAME}, {SPORT}
            {SESSIONS}
            GROUP BY e.follow, e.event_id),
-         r AS (SELECT g.*, min(g.start) OVER (PARTITION BY g.sport) AS first FROM g
-               WHERE g.stop > ?2)",
+         l AS (SELECT g.*, iif(g.start <= ?2, -g.start, g.start) AS rank FROM g
+               WHERE g.stop > ?2),
+         r AS (SELECT l.*, min(l.start) OVER w AS first, min(l.rank) OVER w AS place FROM l
+               WINDOW w AS (PARTITION BY l.sport))",
         AIRING = airing("p"),
         END = row_end(),
         LISTED = still_listed(),
@@ -535,19 +542,25 @@ pub(crate) fn listed_query() -> String {
     format!(
         "{ROWS}
          SELECT start, stop, key, title, name, sport FROM r
-         WHERE (first, sport, start, key) > (?4, ?5, ?6, ?7)
-         ORDER BY first, sport, start, key
+         WHERE (place, sport, rank, key) > (?4, ?5, ?6, ?7)
+         ORDER BY place, sport, rank, key
          LIMIT ?8 OFFSET ?9",
         ROWS = listed_rows()
     )
 }
 
 /// Where a listed row is in the hub's order (ticket 19): its section's
-/// first start, its sport, its start and key.
+/// place ([`ListedSection::place`]), its sport, its start and key.
 pub type ListedAt<'a> = (i64, &'a str, i64, &'a str);
 
+/// A listed row's rank in its section at `now` (ticket 22): its start
+/// negated while live, else its start, as [`listed_rows`] gives it.
+fn rank(start: i64, now: i64) -> i64 {
+    if start <= now { -start } else { start }
+}
+
 /// [`super::fixtures`] for the schedule-first hub: up to `limit` listed
-/// events with an airing, in section, start and key order, after `after`
+/// events with an airing, in the order of [`listed_rows`], after `after`
 /// and then `skip` more. A row's competition is its source's name for it;
 /// its channels are its matched airings' ([`listed_channels`]).
 #[allow(clippy::too_many_arguments)]
@@ -561,7 +574,9 @@ pub fn listed_fixtures(
     limit: usize,
     names: &HashMap<String, String>,
 ) -> rusqlite::Result<Vec<FixtureRow>> {
-    let (first, sport, start, key) = after.unwrap_or((i64::MIN, "", i64::MIN, ""));
+    let (place, sport, rank, key) = after.map_or((i64::MIN, "", i64::MIN, ""), |(p, s, t, k)| {
+        (p, s, rank(t, now), k)
+    });
     let rows: Vec<(i64, i64, String, String, Option<String>, String)> = conn
         .prepare_cached(&listed_query())?
         .query_map(
@@ -569,9 +584,9 @@ pub fn listed_fixtures(
                 provider_id,
                 now,
                 until,
-                first,
+                place,
                 sport,
-                start,
+                rank,
                 key,
                 limit as i64,
                 skip as i64
@@ -606,11 +621,14 @@ pub fn listed_fixtures(
 }
 
 /// A section of the schedule-first hub (ticket 19): a sport, the earliest
-/// start of its rows, and how many rows it has.
+/// start of its rows, where it comes, and how many rows it has.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListedSection {
     pub sport: String,
     pub first: i64,
+    /// Its latest live start negated, or with none live its next start:
+    /// sections are in this order, then by sport (ticket 22).
+    pub place: i64,
     pub rows: usize,
 }
 
@@ -623,14 +641,15 @@ pub fn listed_sections(
 ) -> rusqlite::Result<Vec<ListedSection>> {
     conn.prepare_cached(&format!(
         "{ROWS}
-         SELECT sport, first, count(*) FROM r GROUP BY sport ORDER BY first, sport",
+         SELECT sport, first, place, count(*) FROM r GROUP BY sport ORDER BY place, sport",
         ROWS = listed_rows()
     ))?
     .query_map(params![provider_id, now, until], |r| {
         Ok(ListedSection {
             sport: r.get(0)?,
             first: r.get(1)?,
-            rows: r.get::<_, i64>(2)? as usize,
+            place: r.get(2)?,
+            rows: r.get::<_, i64>(3)? as usize,
         })
     })?
     .collect()
@@ -660,14 +679,16 @@ pub fn listed_count(
     until: i64,
     before: Option<ListedAt>,
 ) -> rusqlite::Result<usize> {
-    let (first, sport, start, key) = before.unwrap_or((i64::MAX, "", i64::MAX, ""));
+    let (place, sport, rank, key) = before.map_or((i64::MAX, "", i64::MAX, ""), |(p, s, t, k)| {
+        (p, s, rank(t, now), k)
+    });
     conn.prepare_cached(&format!(
         "{ROWS}
-         SELECT count(*) FROM r WHERE (first, sport, start, key) < (?4, ?5, ?6, ?7)",
+         SELECT count(*) FROM r WHERE (place, sport, rank, key) < (?4, ?5, ?6, ?7)",
         ROWS = listed_rows()
     ))?
     .query_row(
-        params![provider_id, now, until, first, sport, start, key],
+        params![provider_id, now, until, place, sport, rank, key],
         |r| r.get::<_, i64>(0),
     )
     .map(|n| n as usize)
@@ -757,7 +778,8 @@ pub fn listed_channels(
 }
 
 /// [`super::fixture_texts`] for the schedule-first hub: every listed row
-/// in the window, in order, with its channels' names.
+/// in the window, by section's first start, sport, start and key, with
+/// its channels' names.
 pub fn listed_texts(
     conn: &Connection,
     provider_id: &str,
@@ -792,26 +814,30 @@ pub fn listed_texts(
         let (key, name) = row?;
         channels.entry(key).or_default().push(name);
     }
-    conn.prepare_cached(&listed_query())?
-        .query_map(
-            params![provider_id, now, until, i64::MIN, "", i64::MIN, "", -1, 0],
-            |r| {
-                let key: String = r.get(2)?;
-                let mut names_of = channels.remove(&key).unwrap_or_default();
-                names_of.sort_unstable();
-                names_of.dedup();
-                Ok(FixtureText {
-                    start: r.get(0)?,
-                    stop: r.get(1)?,
-                    competition: competition(&key, r.get(4)?, names),
-                    key,
-                    title: r.get(3)?,
-                    channels: names_of,
-                    sport: r.get(5)?,
-                })
-            },
-        )?
-        .collect()
+    // In section and start order, the order the filter keeps for rows
+    // that match equally (ticket 22).
+    conn.prepare_cached(&format!(
+        "{ROWS}
+         SELECT start, stop, key, title, name, sport FROM r
+         ORDER BY first, sport, start, key",
+        ROWS = listed_rows()
+    ))?
+    .query_map(params![provider_id, now, until], |r| {
+        let key: String = r.get(2)?;
+        let mut names_of = channels.remove(&key).unwrap_or_default();
+        names_of.sort_unstable();
+        names_of.dedup();
+        Ok(FixtureText {
+            start: r.get(0)?,
+            stop: r.get(1)?,
+            competition: competition(&key, r.get(4)?, names),
+            key,
+            title: r.get(3)?,
+            channels: names_of,
+            sport: r.get(5)?,
+        })
+    })?
+    .collect()
 }
 
 /// One airing of a listed event on a shown channel, for

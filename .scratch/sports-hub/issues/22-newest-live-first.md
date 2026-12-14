@@ -25,7 +25,7 @@ in a sort after them.
 
 - **Guide-first hub:** live rows (started, not ended) first, latest
   start first; then the rows to come, in kick-off order. Ties by key,
-  as now.
+  as now (live ties in reverse key order: see Notes).
 - **Schedule-first hub:** the same order within each sport's section.
   A section with a live row ranks by its latest live start, latest
   first; sections with none follow, by their next kick-off; ties by
@@ -57,17 +57,28 @@ in a sort after them.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] A page within budget on the stress guide, both hubs; numbers in
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] A page within budget on the stress guide, both hubs; numbers in
   `docs/perf/sports-hub.md`.
-- [ ] Screenshot of the guide-first hub on the demo provider with two
+- [x] Screenshot of the guide-first hub on the demo provider with two
   live rows, checked for order (not committed: ticket 08 takes the
-  milestone's).
+  milestone's). Four live rows, 02:30, 02:00, 01:30 and 01:00, then
+  `03:00 Today` (2026-12-14).
 - [ ] Checked by the user on a match day: a match just gone live is
   at the top.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 No new fetch or untrusted input: no `security-audit` box.
+
+## Notes
+
+- Live rows at one kick-off are in reverse key order in the guide-first
+  hub, not in key order: so the live block reads `programme_fixture`
+  backwards with no sort. In key order, each page sorted the whole live
+  block, 35 to 74 ms a page with 7.4k rows live on the stress guide
+  (`docs/perf/sports-hub.md`). The key is the teams' normalised names,
+  an order the screen does not show. The schedule-first hub keeps ties
+  by key.
 
 ## Out of scope
 

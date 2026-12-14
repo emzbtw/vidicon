@@ -2582,17 +2582,18 @@ pub(crate) mod tests {
             ]
         );
         let sections = store::listed_sections(&conn, "p", NOW, until).unwrap();
-        let section = |sport: &str, h: i64, rows| store::ListedSection {
+        let section = |sport: &str, h: i64, place: i64, rows| store::ListedSection {
             sport: sport.into(),
             first: NOW + h * 3600,
+            place,
             rows,
         };
         assert_eq!(
             sections,
             [
-                section("Ice hockey", -1, 2),
-                section("Basketball", 2, 2),
-                section("Football", 3, 2),
+                section("Ice hockey", -1, -(NOW - 3600), 2),
+                section("Basketball", 2, NOW + 2 * 3600, 2),
+                section("Football", 3, NOW + 3 * 3600, 2),
             ]
         );
         // The filter's texts are in the same order, with their sport.
@@ -2620,12 +2621,12 @@ pub(crate) mod tests {
         let names = std::collections::HashMap::new();
         let all = store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names).unwrap();
         let sections = store::listed_sections(&conn, "p", NOW, until).unwrap();
-        let first = |sport: &str| sections.iter().find(|s| s.sport == sport).unwrap().first;
+        let place = |sport: &str| sections.iter().find(|s| s.sport == sport).unwrap().place;
         let mut read = Vec::new();
         loop {
             let after = read.last().map(|r: &store::FixtureRow| {
                 let sport = r.sport.as_deref().unwrap();
-                (first(sport), sport, r.start, r.key.as_str())
+                (place(sport), sport, r.start, r.key.as_str())
             });
             let page = store::listed_fixtures(&conn, "p", NOW, until, after, 0, 3, &names).unwrap();
             if page.is_empty() {
@@ -2640,10 +2641,123 @@ pub(crate) mod tests {
         );
         let r = &all[3];
         let sport = r.sport.as_deref().unwrap();
-        let at = (first(sport), sport, r.start, r.key.as_str());
+        let at = (place(sport), sport, r.start, r.key.as_str());
         assert_eq!(
             store::listed_count(&conn, "p", NOW, until, Some(at)).unwrap(),
             3
+        );
+    }
+
+    /// Ticket 22: sections with a live row first, latest live start
+    /// first, then those with none by next start; in each, live rows
+    /// latest start first, then those to come by start. Pages of 1 read
+    /// each row once, and a row's place counts the rows before it. A
+    /// match that goes live takes its section to the top.
+    #[test]
+    fn listed_live_rows_newest_first() {
+        let (_dir, conn) = sectioned_hub(&[
+            ("fake:cup", "Football", -1, "Harbour Rovers", "Summit City"),
+            ("fake:cup", "Football", 3, "Quarry United", "Lodestar Town"),
+            (
+                "fake:hoops",
+                "Basketball",
+                -1,
+                "Redwood Hawks",
+                "Bluefin Kings",
+            ),
+            (
+                "fake:hoops",
+                "Basketball",
+                5,
+                "Pinnacle Comets",
+                "Vantage Pines",
+            ),
+            (
+                "fake:hoops",
+                "Basketball",
+                0,
+                "Granite Stags",
+                "Meadow Larks",
+            ),
+            ("fake:hoops", "Basketball", 2, "Ember Wolves", "Tidal Crows"),
+            ("fake:ice", "Ice hockey", 1, "Cascade Owls", "Willow Bears"),
+            (
+                "fake:ice",
+                "Ice hockey",
+                30,
+                "Halcyon Foxes",
+                "Mariner Lions",
+            ),
+        ]);
+        let names = std::collections::HashMap::new();
+        let read = |now: i64| -> Vec<(String, i64)> {
+            store::listed_fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10, &names)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.sport.unwrap(), (r.start - NOW) / 3600))
+                .collect()
+        };
+        let row = |sport: &str, h| (sport.to_string(), h);
+        assert_eq!(
+            read(NOW),
+            [
+                row("Basketball", 0),
+                row("Basketball", -1),
+                row("Basketball", 2),
+                row("Basketball", 5),
+                row("Football", -1),
+                row("Football", 3),
+                row("Ice hockey", 1),
+                row("Ice hockey", 30),
+            ]
+        );
+        let until = NOW + 48 * 3600;
+        let sections = store::listed_sections(&conn, "p", NOW, until).unwrap();
+        let order: Vec<(&str, i64)> = sections
+            .iter()
+            .map(|s| (s.sport.as_str(), (s.first - NOW) / 3600))
+            .collect();
+        assert_eq!(
+            order,
+            [("Basketball", -1), ("Football", -1), ("Ice hockey", 1)]
+        );
+        let place = |sport: &str| sections.iter().find(|s| s.sport == sport).unwrap().place;
+        let all = store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names).unwrap();
+        let mut paged = Vec::new();
+        loop {
+            let after = paged.last().map(|r: &store::FixtureRow| {
+                let sport = r.sport.as_deref().unwrap();
+                (place(sport), sport, r.start, r.key.as_str())
+            });
+            let page = store::listed_fixtures(&conn, "p", NOW, until, after, 0, 1, &names).unwrap();
+            if page.is_empty() {
+                break;
+            }
+            paged.extend(page);
+        }
+        assert_eq!(paged, all);
+        for (n, r) in all.iter().enumerate() {
+            let sport = r.sport.as_deref().unwrap();
+            let at = (place(sport), sport, r.start, r.key.as_str());
+            assert_eq!(
+                store::listed_count(&conn, "p", NOW, until, Some(at)).unwrap(),
+                n
+            );
+        }
+        // An hour on, the ice hockey match has just gone live: its section
+        // is first, and Basketball's 2 h match is still to come.
+        assert_eq!(
+            read(NOW + 3600),
+            [
+                row("Ice hockey", 1),
+                row("Ice hockey", 30),
+                row("Basketball", 0),
+                row("Basketball", -1),
+                row("Basketball", 2),
+                row("Basketball", 5),
+                row("Football", -1),
+                row("Football", 3),
+            ]
         );
     }
 
@@ -3034,6 +3148,109 @@ pub(crate) mod tests {
             ["kick v late"]
         );
         assert!(page(None, 3).is_empty());
+    }
+
+    /// Ticket 22: live rows first, latest start first, at one start in
+    /// reverse key order, then the rows to come by start. Pages of 1, read after
+    /// the row before or skipping ahead, read each row once, and a row's
+    /// place counts the rows before it. A match that goes live between two
+    /// reads moves to the top.
+    #[test]
+    fn hub_live_rows_newest_first() {
+        let (_dir, mut conn) = db();
+        let chans: Vec<String> = (1..=5)
+            .map(|id| {
+                format!(
+                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
+                )
+            })
+            .collect();
+        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
+        // Minutes from now.
+        let progs = [
+            (1, -80, "Early v Live"),
+            (2, -10, "Late v Live"),
+            (5, -10, "Same v Start"),
+            (3, 60, "Hour v Away"),
+            (4, 30, "Half v Hour"),
+        ];
+        let body: String = progs
+            .iter()
+            .map(|(ch, at, title)| {
+                let start = NOW + at * 60;
+                format!(
+                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
+                    xmltv_stamp(start, 0),
+                    xmltv_stamp(start + 7200, 0),
+                )
+            })
+            .collect();
+        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        let until = NOW + 48 * 3600;
+        let page = |now: i64, after: Option<&store::FixtureRow>, skip, limit| {
+            store::fixtures(
+                &conn,
+                "p",
+                now,
+                until,
+                after.map(|r| (r.start, r.key.as_str())),
+                skip,
+                limit,
+            )
+            .unwrap()
+        };
+        let keys = |rows: &[store::FixtureRow]| -> Vec<String> {
+            rows.iter().map(|r| r.key.clone()).collect()
+        };
+        let all = page(NOW, None, 0, 10);
+        assert_eq!(
+            keys(&all),
+            [
+                "same v start",
+                "late v live",
+                "early v live",
+                "half v hour",
+                "away v hour"
+            ]
+        );
+        // After each row, and skipping 0 to 3 from the top or a row.
+        let mut paged = Vec::new();
+        while let Some(r) = page(NOW, paged.last(), 0, 1).pop() {
+            paged.push(r);
+        }
+        assert_eq!(paged, all);
+        for skip in 0..5 {
+            assert_eq!(page(NOW, None, skip, 1), all[skip..=skip]);
+            assert!(page(NOW, None, 5, 1).is_empty());
+            for (n, r) in all.iter().enumerate() {
+                let want = all.get(n + 1 + skip).map(|r| r.key.clone());
+                assert_eq!(page(NOW, Some(r), skip, 1).pop().map(|r| r.key), want);
+            }
+        }
+        for (n, r) in all.iter().enumerate() {
+            assert_eq!(
+                store::fixture_count(&conn, "p", NOW, until, Some((r.start, &r.key))).unwrap(),
+                n
+            );
+        }
+        // At 30 min, the half-hour match has just gone live: it is first,
+        // its place 0.
+        let later = NOW + 30 * 60;
+        assert_eq!(
+            keys(&page(later, None, 0, 10)),
+            [
+                "half v hour",
+                "same v start",
+                "late v live",
+                "early v live",
+                "away v hour"
+            ]
+        );
+        let half = &all[3];
+        assert_eq!(
+            store::fixture_count(&conn, "p", later, until, Some((half.start, &half.key))).unwrap(),
+            0
+        );
     }
 
     /// Sport categories (ticket 10): with none marked the hub lists every
@@ -3681,8 +3898,8 @@ pub(crate) mod tests {
                 match page.last() {
                     Some(r) => {
                         let sport = r.sport.clone().unwrap();
-                        let first = sections.iter().find(|s| s.sport == sport).unwrap().first;
-                        after = Some((first, sport, r.start, r.key.clone()))
+                        let place = sections.iter().find(|s| s.sport == sport).unwrap().place;
+                        after = Some((place, sport, r.start, r.key.clone()))
                     }
                     None => break,
                 }
@@ -3703,6 +3920,65 @@ pub(crate) mod tests {
         }
     }
 
+    /// Sports hub ticket 22: the guide-first hub read by pages of 100
+    /// while every fixture of a slot of the stress guide is live, 7.4k
+    /// rows at one kick-off; the jump to the last page, the count, and a
+    /// live row's place, as the minute tick reads it, three times:
+    /// `cargo test --release fixture_read_live_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn fixture_read_live_time() {
+        let (_dir, mut conn) = db();
+        bench_channels(&mut conn, BENCH_CHANNELS);
+        epg_import(&mut conn, Xmltv::new(BENCH_CHANNELS).with_fixtures()).unwrap();
+        // Half an hour into the first fixture slot after NOW.
+        let now = slot_start(54) + 1800;
+        let until = now + 48 * 3600;
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+        for _ in 0..3 {
+            let (mut after, mut pages, mut live) = (None::<(i64, String)>, Vec::new(), 0);
+            loop {
+                let t = std::time::Instant::now();
+                let page = store::fixtures(
+                    &conn,
+                    "p",
+                    now,
+                    until,
+                    after.as_ref().map(|(s, k)| (*s, k.as_str())),
+                    0,
+                    100,
+                )
+                .unwrap();
+                pages.push(ms(t));
+                live += page.iter().filter(|r| r.start <= now).count();
+                let Some(last) = page.last() else { break };
+                after = Some((last.start, last.key.clone()));
+            }
+            pages.sort_by(f64::total_cmp);
+            let t = std::time::Instant::now();
+            let count = store::fixture_count(&conn, "p", now, until, None).unwrap();
+            let counted = ms(t);
+            let t = std::time::Instant::now();
+            let last = store::fixtures(&conn, "p", now, until, None, count - 100, 100).unwrap();
+            let jump = ms(t);
+            assert_eq!(last.len(), 100);
+            let middle = &store::fixtures(&conn, "p", now, until, None, live / 2, 1).unwrap()[0];
+            let t = std::time::Instant::now();
+            let place =
+                store::fixture_count(&conn, "p", now, until, Some((middle.start, &middle.key)))
+                    .unwrap();
+            let placed = ms(t);
+            assert_eq!(place, live / 2);
+            eprintln!(
+                "{count} rows, {live} live, {} pages: median {:.2} ms, max {:.2} ms; \
+                 count {counted:.1} ms; last page {jump:.1} ms; a live row's place {placed:.1} ms",
+                pages.len(),
+                pages[pages.len() / 2],
+                pages[pages.len() - 1],
+            );
+        }
+    }
+
     /// Sports hub ticket 03: the hub's window (live and 48 h) read by pages
     /// of 100 from the import above, about 40k rows:
     /// `cargo test --release fixture_read_time -- --ignored --nocapture`.
@@ -3714,9 +3990,12 @@ pub(crate) mod tests {
         epg_import(&mut conn, Xmltv::new(BENCH_CHANNELS).with_fixtures()).unwrap();
         let until = NOW + 48 * 3600;
         let plan: Vec<String> = conn
-            .prepare(&format!("EXPLAIN QUERY PLAN {}", store::fixtures_query()))
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                store::fixtures_query(true, false)
+            ))
             .unwrap()
-            .query_map(rusqlite::params!["p", 0, 1, 0, "", 100], |r| r.get(3))
+            .query_map(rusqlite::params!["p", 0, 1, 0, "", 100, 0], |r| r.get(3))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();

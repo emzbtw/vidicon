@@ -2566,14 +2566,15 @@ const SERIES: i64 = 6 * 3600;
 /// kick-offs [`SERIES`] apart are two matches. That lookup is per row,
 /// after grouping: per programme, an event channel's 13 to 24 slots each,
 /// it took pages to 15 ms on the user's data, against 9. `?1` provider,
-/// `?2` now, `?3` until; `and`, the caller's own conditions, comes before
-/// the lookups.
+/// `?2` now; `and`, the caller's own conditions, comes before the lookups,
+/// with the bounds on the kick-off: SQLite seeks on one upper bound of
+/// those given, so each caller gives one (ticket 22).
 fn hub_from(and: &str) -> String {
     format!(
         "FROM programme p
          JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
          WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL
-           AND {MATCH_STOP} > ?2 AND p.kickoff < ?3
+           AND {MATCH_STOP} > ?2
            AND {and}
            AND {AIRING_P}
            AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}
@@ -2712,14 +2713,38 @@ pub(crate) fn guide_reach(
     .collect()
 }
 
-/// [`fixtures`]' query, public to the benchmark that prints its plan.
-pub(crate) fn fixtures_query() -> String {
+/// [`fixtures`]' query for one block of the hub (ticket 22), public to the
+/// benchmark that prints its plan: the live rows, latest kick-off first,
+/// ties in reverse key order; or the rows to come, in kick-off and key
+/// order. Either reads after the row `(?4, ?5)` of its block, `?6` rows
+/// from `?7` on; `keys` reads only the rows' keys. The live block reads up
+/// to its key alone, as it starts by `now`; that to come, up to `?3`,
+/// until. The live block's ties are in reverse key order so it reads the
+/// index backwards: in key order, a page sorted the whole block, 35 to 74
+/// ms a page with 7.4k rows live at one kick-off on the stress guide.
+pub(crate) fn fixtures_query(live: bool, keys: bool) -> String {
+    let (after, order) = if live {
+        (
+            format!("p.kickoff > ?2 - {LONGEST_MATCH} AND (p.kickoff, p.fixture) < (?4, ?5)"),
+            "p.kickoff DESC, p.fixture DESC",
+        )
+    } else {
+        (
+            // No bound at `now` beside the key: SQLite would seek on it
+            // and scan from there (ticket 07). The block starts after
+            // `(now + 1, "")`, as no key is empty.
+            format!("{AFTER} AND p.kickoff < ?3"),
+            "p.kickoff, p.fixture",
+        )
+    };
+    let columns = if keys {
+        "p.kickoff, p.fixture".to_owned()
+    } else {
+        format!("p.kickoff, max({MATCH_STOP}), p.fixture, min(p.title), p.competition")
+    };
     format!(
-        "SELECT p.kickoff, max({MATCH_STOP}), p.fixture, min(p.title), p.competition
-         {HUB_FROM}
-         ORDER BY p.kickoff, p.fixture
-         LIMIT ?6",
-        HUB_FROM = hub_from(AFTER)
+        "SELECT {columns} {HUB_FROM} ORDER BY {order} LIMIT ?6 OFFSET ?7",
+        HUB_FROM = hub_from(&after)
     )
 }
 
@@ -2771,9 +2796,13 @@ pub struct FixtureChannel {
     pub fixture: String,
 }
 
-/// Up to `limit` matches airing at `now` or starting before `until`, in
-/// start and key order, after `(start, key)` `after` when given and then
-/// `skip` more. Matches only on hidden channels are left out (SPEC 8.2).
+/// Up to `limit` matches airing at `now` or starting before `until`, after
+/// `(start, key)` `after` when given and then `skip` more: the live ones,
+/// latest start first, then those to come, by start; ties by key, in
+/// reverse among the live ones (sports hub ticket 22, [`fixtures_query`]).
+/// A row is live when it starts by `now`, so pages read with one `now`
+/// keep one order. Matches only on hidden channels are left out (SPEC
+/// 8.2).
 pub fn fixtures(
     conn: &Connection,
     provider_id: &str,
@@ -2784,30 +2813,102 @@ pub fn fixtures(
     limit: usize,
 ) -> rusqlite::Result<Vec<FixtureRow>> {
     let mut after = after.map(|(start, key)| (start, key.to_owned()));
-    let from = (now - LONGEST_MATCH, String::new());
     if skip > 0 {
         // Keys only up to the page: counting each skipped row's channels
         // took 290 ms to the end of 37k rows, this 70 ms.
-        let (start, key) = after.unwrap_or(from.clone());
-        after = conn
-            .prepare_cached(&format!(
-                "SELECT p.kickoff, p.fixture {HUB_FROM}
-                 ORDER BY p.kickoff, p.fixture
-                 LIMIT 1 OFFSET ?6",
-                HUB_FROM = hub_from(AFTER)
-            ))?
-            .query_row(
-                params![provider_id, now, until, start, key, skip as i64 - 1],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if after.is_none() {
-            return Ok(Vec::new());
+        let mut left = skip;
+        if after.as_ref().is_none_or(|(start, _)| *start <= now) {
+            let (start, key) = after.take().unwrap_or((now + 1, String::new()));
+            let mut keys = fixture_keys(
+                conn,
+                provider_id,
+                (now, until),
+                true,
+                (start, &key),
+                left,
+                0,
+            )?;
+            if keys.len() == left {
+                after = keys.pop();
+            }
+            left -= keys.len();
+        }
+        if after.as_ref().is_none_or(|(start, _)| *start > now) {
+            let (start, key) = after.unwrap_or((now + 1, String::new()));
+            after = fixture_keys(
+                conn,
+                provider_id,
+                (now, until),
+                false,
+                (start, &key),
+                1,
+                left - 1,
+            )?
+            .pop();
+            if after.is_none() {
+                return Ok(Vec::new());
+            }
         }
     }
-    let (after_start, after_key) = after.unwrap_or(from);
+    let mut rows = Vec::new();
+    if after.as_ref().is_none_or(|(start, _)| *start <= now) {
+        let (start, key) = after.take().unwrap_or((now + 1, String::new()));
+        rows = fixture_block(conn, provider_id, (now, until), true, (start, &key), limit)?;
+    }
+    if rows.len() < limit {
+        let (start, key) = after.unwrap_or((now + 1, String::new()));
+        let more = limit - rows.len();
+        rows.extend(fixture_block(
+            conn,
+            provider_id,
+            (now, until),
+            false,
+            (start, &key),
+            more,
+        )?);
+    }
+    Ok(rows)
+}
+
+/// The keys of up to `limit` rows of one block of [`fixtures`], after
+/// `after` and `offset` more.
+fn fixture_keys(
+    conn: &Connection,
+    provider_id: &str,
+    (now, until): (i64, i64),
+    live: bool,
+    (start, key): (i64, &str),
+    limit: usize,
+    offset: usize,
+) -> rusqlite::Result<Vec<(i64, String)>> {
+    conn.prepare_cached(&fixtures_query(live, true))?
+        .query_map(
+            params![
+                provider_id,
+                now,
+                until,
+                start,
+                key,
+                limit as i64,
+                offset as i64
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect()
+}
+
+/// Up to `limit` rows of one block of [`fixtures`] after `after`, each
+/// with its best channel.
+fn fixture_block(
+    conn: &Connection,
+    provider_id: &str,
+    (now, until): (i64, i64),
+    live: bool,
+    (after_start, after_key): (i64, &str),
+    limit: usize,
+) -> rusqlite::Result<Vec<FixtureRow>> {
     let rows: Vec<(i64, i64, String, String, Option<String>)> = conn
-        .prepare_cached(&fixtures_query())?
+        .prepare_cached(&fixtures_query(live, false))?
         .query_map(
             params![
                 provider_id,
@@ -2815,7 +2916,8 @@ pub fn fixtures(
                 until,
                 after_start,
                 after_key,
-                limit as i64
+                limit as i64,
+                0
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?
@@ -2904,7 +3006,10 @@ pub fn fixture_channels(
 }
 
 /// How many fixtures [`fixtures`] reads for the window, or with `before`,
-/// how many come before that `(start, key)`: a row's place after a re-read.
+/// how many come before that `(start, key)` in its order: a row's place
+/// after a re-read. Before a row to come are every live row and those to
+/// come before it; before a live row, the live rows that started later or
+/// at its start with a later key (ticket 22).
 pub fn fixture_count(
     conn: &Connection,
     provider_id: &str,
@@ -2913,11 +3018,14 @@ pub fn fixture_count(
     before: Option<(i64, &str)>,
 ) -> rusqlite::Result<usize> {
     let (before_start, before_key) = before.unwrap_or((i64::MAX, ""));
+    let before = if before_start <= now {
+        "(p.kickoff, p.fixture) > (?4, ?5) AND p.kickoff <= ?2"
+    } else {
+        "(p.kickoff, p.fixture) < (?4, ?5) AND p.kickoff < ?3"
+    };
     conn.prepare_cached(&format!(
         "SELECT count(*) FROM (SELECT 1 {HUB_FROM})",
-        HUB_FROM = hub_from(&format!(
-            "p.kickoff > ?2 - {LONGEST_MATCH} AND (p.kickoff, p.fixture) < (?4, ?5)"
-        ))
+        HUB_FROM = hub_from(&format!("p.kickoff > ?2 - {LONGEST_MATCH} AND {before}"))
     ))?
     .query_row(
         params![provider_id, now, until, before_start, before_key],
@@ -2943,9 +3051,10 @@ pub struct FixtureText {
     pub sport: Option<String>,
 }
 
-/// Every row [`fixtures`] reads for the window, in its order, with the
-/// names of the channels airing each: what the hub's filter matches
-/// (sports hub ticket 06). Two queries, not a lookup per row: the rows,
+/// Every row [`fixtures`] reads for the window, in start and key order
+/// (the order the filter keeps for rows that match equally, ticket 22),
+/// with the names of the channels airing each: what the hub's filter
+/// matches (sports hub ticket 06). Two queries, not a lookup per row: the rows,
 /// then every airing in the window with its channel's name.
 pub fn fixture_texts(
     conn: &Connection,
@@ -2973,37 +3082,42 @@ pub fn fixture_texts(
         let (fixture, kickoff, name) = row?;
         airings.entry(fixture).or_default().push((kickoff, name));
     }
-    conn.prepare_cached(&fixtures_query())?
-        .query_map(
-            params![provider_id, now, until, now - LONGEST_MATCH, "", -1],
-            |r| {
-                Ok(FixtureText {
-                    start: r.get(0)?,
-                    stop: r.get(1)?,
-                    key: r.get(2)?,
-                    title: r.get(3)?,
-                    competition: r.get(4)?,
-                    channels: Vec::new(),
-                    sport: None,
-                })
-            },
-        )?
-        .map(|row| {
-            let mut row = row?;
-            // As `fixture_channels` reads a row's airings.
-            let mut names: Vec<String> = airings
-                .get(&row.key)
-                .into_iter()
-                .flatten()
-                .filter(|(kickoff, _)| (row.start..row.stop).contains(kickoff))
-                .map(|(_, name)| name.clone())
-                .collect();
-            names.sort_unstable();
-            names.dedup();
-            row.channels = names;
-            Ok(row)
-        })
-        .collect()
+    conn.prepare_cached(&format!(
+        "SELECT p.kickoff, max({MATCH_STOP}), p.fixture, min(p.title), p.competition
+         {HUB_FROM}
+         ORDER BY p.kickoff, p.fixture",
+        HUB_FROM = hub_from(&format!("{AFTER} AND p.kickoff < ?3"))
+    ))?
+    .query_map(
+        params![provider_id, now, until, now - LONGEST_MATCH, ""],
+        |r| {
+            Ok(FixtureText {
+                start: r.get(0)?,
+                stop: r.get(1)?,
+                key: r.get(2)?,
+                title: r.get(3)?,
+                competition: r.get(4)?,
+                channels: Vec::new(),
+                sport: None,
+            })
+        },
+    )?
+    .map(|row| {
+        let mut row = row?;
+        // As `fixture_channels` reads a row's airings.
+        let mut names: Vec<String> = airings
+            .get(&row.key)
+            .into_iter()
+            .flatten()
+            .filter(|(kickoff, _)| (row.start..row.stop).contains(kickoff))
+            .map(|(_, name)| name.clone())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        row.channels = names;
+        Ok(row)
+    })
+    .collect()
 }
 
 /// The description of a channel's programme starting at `start`, if the

@@ -519,3 +519,43 @@ rule. Three runs of three, release:
 A page takes about 0.5 ms more than ticket 17's. Keeping a row's ended
 airings until the row ends (an `OR` on the row's end, read once per
 row's channels) measured the same: page medians 5.91 to 6.46 ms.
+
+## Ticket 22: newest live matches first
+
+Measured 2026-12-14. The guide-first hub reads in two blocks: the live
+rows from `now` backwards, latest kick-off first, then the rows to come
+forwards, each a seek on `programme_fixture` after the last row read.
+At `NOW` the stress guide has no live fixture (its fixtures are every
+ninth hourly slot, all channels at once), so `fixture_read_live_time`
+reads it half an hour into the next fixture slot: 7,427 rows live at
+one kick-off, 44,562 in the window. Three runs each, release:
+
+| Metric | Budget | Before | Measured | |
+|---|---|---|---|---|
+| Guide-first, a page of 100 rows (`fixture_read_time`) | < 16 ms | median 3.06 to 3.07 ms, max 3.5 to 4.1 ms (ticket 13) | median 3.14 to 3.18 ms, max 3.67 to 4.26 ms | met |
+| The same, 7.4k rows live (`fixture_read_live_time`) | < 16 ms | | median 3.09 to 3.11 ms, max 3.60 to 4.77 ms | met |
+| Counting the window's rows | | 146 to 147 ms (ticket 10) | 150 to 153 ms; 176 ms at 44.5k rows | |
+| The last page, from the top (`G`) | < 150 ms | 141 ms | 144 to 145 ms; 177 ms at 44.5k rows | met at 37k rows |
+| A live row's place (the minute tick) | | | 15.7 to 15.9 ms | |
+| Schedule-first, a page of 100 rows (`listed_read_time`) | < 16 ms | median 5.76 to 6.34 ms, max 5.97 to 7.13 ms (ticket 21) | median 6.02 to 6.13 ms, max 6.18 to 6.72 ms | met |
+
+The schedule-first hub already ranks every row of the window for its
+sections (ticket 19), so its order is a different sort key on the same
+rows, at no cost.
+
+What was tried on the way, all at 7.4k rows live:
+
+- Live rows by key first at one kick-off (`kickoff DESC, fixture`):
+  SQLite sorts the whole live block for each page, 35 to 74 ms a page.
+  Ties in reverse key order read the index backwards with no sort, so the
+  live block's ties are in reverse key order. The key is the teams'
+  normalised names, an order the screen does not show.
+- The window's end beside the live block's key: SQLite seeks on one
+  upper bound, took the window's end and read every row's title in the
+  window, 150 ms a page with no row live, and with the key's
+  `kickoff = ?, fixture < ?` as a filter, not a seek, pages grew to
+  34 ms down the block. Each block now has one upper bound: the live
+  block its key, the rows to come the window's end.
+- A bound at `now` beside the rows to come's key: SQLite sought on it,
+  84 ms a page, as ticket 07 found with its lower bound. The block
+  starts after `(now + 1, "")` instead.
