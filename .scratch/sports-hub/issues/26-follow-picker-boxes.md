@@ -1,6 +1,6 @@
 # 26: The follow picker in boxes per sport
 
-Status: open. Blocked by: none.
+Status: done. Blocked by: none.
 
 ## Goal
 
@@ -98,7 +98,7 @@ Settled with the user:
   over Settings, the default window size and a short one.
 - [x] `docs/screenshots/`: a new `follow-picker.png` (demo provider),
   and `settings.png` if it shows Sports (it shows General: unchanged).
-- [ ] Checked by the user.
+- [x] Checked by the user.
 - [x] `code-review` of the ticket's diff; findings fixed.
 
 No new fetch or untrusted input: no `security-audit` box.
