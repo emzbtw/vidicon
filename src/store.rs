@@ -543,6 +543,9 @@ const MIGRATIONS: &[&str] = &[
     // 43: the hub lists followed competitions only (sports hub ticket 25),
     // so the sport marks of migration 38 go.
     "DROP TABLE category_sport;",
+    // 44: the follow picker opens on every `b` while nothing is followed
+    // (sports hub ticket 08), so its dismissal of ticket 18 goes.
+    "DELETE FROM app_state WHERE key = 'follow_picker';",
 ];
 
 mod listed;
@@ -625,10 +628,6 @@ const ORDER: &str = "order";
 /// `app_state` key prefix, then the provider id: when its Continue
 /// watching was last cleared (VOD ticket 07).
 const CONTINUE_CLEARED: &str = "continue_cleared:";
-
-/// `app_state` key: the sports hub's follow picker was dismissed (sports
-/// hub ticket 18), so it does not open again.
-const FOLLOW_PICKER: &str = "follow_picker";
 
 /// One channel as the UI shows it. Fetched a row at a time by `rowid`.
 pub struct ChannelRow {
@@ -2974,27 +2973,6 @@ pub fn set_last_provider(conn: &Connection, provider_id: &str) -> rusqlite::Resu
         "INSERT INTO app_state (key, value) VALUES (?1, ?2)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         params![LAST_PROVIDER, provider_id],
-    )?;
-    Ok(())
-}
-
-/// Whether the sports hub's follow picker was dismissed (sports hub
-/// ticket 18).
-pub fn follow_picker_dismissed(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT 1 FROM app_state WHERE key = ?1",
-        [FOLLOW_PICKER],
-        |_| Ok(()),
-    )
-    .optional()
-    .map(|r| r.is_some())
-}
-
-pub fn dismiss_follow_picker(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO app_state (key, value) VALUES (?1, 'dismissed')
-         ON CONFLICT (key) DO NOTHING",
-        [FOLLOW_PICKER],
     )?;
     Ok(())
 }
@@ -6100,6 +6078,36 @@ mod tests {
             .query_row("SELECT count(*) FROM category_override", [], |r| r.get(0))
             .unwrap();
         assert_eq!(overrides, 1);
+    }
+
+    /// Migration 44: the follow picker's dismissal goes, the rest of
+    /// `app_state` stays.
+    #[test]
+    fn migration_44_forgets_the_follow_picker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let conn = open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO app_state (key, value) VALUES ('follow_picker', 'dismissed');
+                 INSERT INTO app_state (key, value) VALUES ('last_provider', 'p');
+                 PRAGMA user_version = 43;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        let keys: Vec<String> = conn
+            .prepare("SELECT key FROM app_state ORDER BY key")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(keys, ["last_provider"]);
     }
 
     /// Migrations 33 and 34 fill the kick-off of the fixtures already

@@ -44,3 +44,11 @@ Close the milestone: the hub shown, documented and reviewed whole.
   families in `ui.rs` (two modes, a trait would be speculative); the
   guide-first queries staying in `store.rs`; the stress-size miss
   recorded under ticket 07.
+
+## Found in the user's check
+
+- 2026-12-15: after unfollowing everything, the follow picker opened
+  once and never again (ticket 18's dismissal in `app_state`), leaving
+  an empty hub. The user's call: offer it on every `b` while nothing
+  is followed. The dismissal is gone (migration 44, test
+  `migration_44_forgets_the_follow_picker`); SPEC 8.2 and 8.3 updated.

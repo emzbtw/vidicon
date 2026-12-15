@@ -2293,9 +2293,12 @@ branch).
   `Following` on the right once followed. Enter or a click follows or
   unfollows the selected one, saved as Settings › Sports saves (4.2),
   the hub behind it reading again; `Done`, Esc or a click outside
-  closes it, kept as dismissed in `app_state` (`follow_picker`), so it
-  does not open again. With `config.toml` managed the hint says why and
-  nothing saves. Not opened when no source offers a competition.
+  closes it, and it opens again on the next `b` while nothing is
+  followed (sports hub ticket 08, the user's call 2026-12-15: with the
+  guide-first hub gone, an empty hub has nothing else to offer).
+  Migration 44 drops ticket 18's dismissal from `app_state`. With
+  `config.toml` managed the hint says why and nothing saves. Not
+  opened when no source offers a competition.
 - **Account dashboard** (ticket 21): `i`, or a click on the status bar's
   dot or account, opens a 480 px card over everything, closed by Esc, `i`, `q`,
   the × button or a click outside. Top to bottom: the provider's name, with
@@ -2641,7 +2644,7 @@ configurable later.
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
-| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there. With nothing followed, `b` opens the follow picker over the hub, once: `j`/`k`, arrows, page keys and `g`/`G` move, Enter follows or unfollows, Esc or `q` closes it for good (ticket 18) |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there. With nothing followed, `b` opens the follow picker over the hub, each time: `j`/`k`, arrows, page keys and `g`/`G` move, Enter follows or unfollows, Esc or `q` closes it until the next `b` (tickets 18 and 08) |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |

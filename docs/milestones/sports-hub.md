@@ -210,6 +210,7 @@ they come. **Ticket 25** drops the guide-first hub, its Tab toggle, the
 sport categories that filtered it (migration 43 drops `category_sport`)
 and the probes that served only it (`--probe-runs`,
 `--probe-fixtures-list`; their counts stay in SPEC 6.1). With nothing
-followed the hub offers the follow picker once, then points to Settings
-› Sports. `docs/adding-sports.md` says how to add a competition, sport,
-source or icon.
+followed the hub offers the follow picker on every `b` (ticket 08, the
+user's call after unfollowing everything), and points to Settings ›
+Sports once it is closed. `docs/adding-sports.md` says how to add a
+competition, sport, source or icon.

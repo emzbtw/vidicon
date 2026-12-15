@@ -383,7 +383,7 @@ const KEY_NOTES: [(&str, &str); 9] = [
     ),
     (
         "Follow picker",
-        "Opens over the sports hub while nothing is followed · j / k move · Enter or a click follows or unfollows · Esc, q or Done closes it for good",
+        "Opens over the sports hub while nothing is followed · j / k move · Enter or a click follows or unfollows · Esc, q or Done closes it until the next b",
     ),
     (
         "Guide sources",
@@ -2649,8 +2649,6 @@ enum Write {
     LastProvider(String),
     /// Remember the list order, for the next launch.
     Order(Order),
-    /// Remember the follow picker was dismissed (sports hub ticket 18).
-    FollowPickerDismissed,
     /// Change which of the provider's categories show.
     Library {
         provider_id: String,
@@ -4613,10 +4611,9 @@ fn follow_rows(entries: Vec<(String, String, &'static str)>) -> Vec<FollowRow> {
 }
 
 /// The follow picker's rows when the hub offers it (ticket 18): nothing
-/// followed, the picker not dismissed, and a source offering a
-/// competition.
-fn follow_picker(follow: &[String], dismissed: bool, provider_url: &str) -> Option<Vec<FollowRow>> {
-    if !follow.is_empty() || dismissed {
+/// followed and a source offering a competition.
+fn follow_picker(follow: &[String], provider_url: &str) -> Option<Vec<FollowRow>> {
+    if !follow.is_empty() {
         return None;
     }
     let rows = follow_rows(sports_entries(follow, provider_url));
@@ -5655,8 +5652,6 @@ struct Screen {
     /// The hub's filter (ticket 06), as the guide grid's.
     hub_query: String,
     hub_searching: bool,
-    /// The follow picker was closed once (sports hub ticket 18).
-    follow_picker_dismissed: bool,
     /// The followed list for the schedule fetch, sent on each save.
     schedule_tx: mpsc::UnboundedSender<Vec<String>>,
     guide: Rc<Guide>,
@@ -11103,7 +11098,7 @@ impl Screen {
             let hint = match &f.managed {
                 Some(why) => why.clone(),
                 None => {
-                    "Their matches come first in the hub · Enter follows or unfollows · Esc skips"
+                    "The hub lists their matches · Enter follows or unfollows · Esc skips"
                         .to_owned()
                 }
             };
@@ -11181,8 +11176,7 @@ impl Screen {
     }
 
     /// Esc, or a click outside: the top layer closes. The ambiguous list
-    /// closing goes back to Settings › EPG, its counts read again. The
-    /// follow picker closing, by Esc or `Done`, is kept as dismissed.
+    /// closing goes back to Settings › EPG, its counts read again.
     fn close_card(&mut self) {
         if self.card.picker.take().is_some() {
             // Back to the layer below.
@@ -11190,8 +11184,7 @@ impl Screen {
             self.load_epg();
             self.show_settings();
         } else if self.card.follow.take().is_some() {
-            self.follow_picker_dismissed = true;
-            let _ = self.write_tx.send(Write::FollowPickerDismissed);
+            // Back to the hub, which says where to follow later.
         } else {
             self.card.sources = None;
         }
@@ -11461,11 +11454,11 @@ impl Screen {
     }
 
     /// `b` opening the hub with nothing followed (sports hub ticket 18):
-    /// the follow picker over it, unless dismissed before or no source
+    /// the follow picker over it, each time (ticket 08), unless no source
     /// offers a competition.
     fn offer_follow_picker(&mut self) {
         let url = &self.sources[self.active].provider.url;
-        let Some(rows) = follow_picker(&self.settings.follow, self.follow_picker_dismissed, url)
+        let Some(rows) = follow_picker(&self.settings.follow, url)
         else {
             return;
         };
@@ -13156,8 +13149,6 @@ pub fn run(
     let writer: import::Writer = Arc::new(Mutex::new(open()?));
     let last_used = store::last_provider(&conn).map_err(|e| format!("reading app state: {e}"))?;
     let order = store::order(&conn).map_err(|e| format!("reading app state: {e}"))?;
-    let follow_picker_dismissed =
-        store::follow_picker_dismissed(&conn).map_err(|e| format!("reading app state: {e}"))?;
     let (providers, setup) = match credentials {
         Ok(providers) => (providers, None),
         Err(setup) => (Vec::new(), Some(setup)),
@@ -13209,12 +13200,6 @@ pub fn run(
                         Write::Order(order) => {
                             if let Err(e) = store::set_order(&conn, order) {
                                 log::error!("saving the list order: {e}");
-                            }
-                            None
-                        }
-                        Write::FollowPickerDismissed => {
-                            if let Err(e) = store::dismiss_follow_picker(&conn) {
-                                log::error!("saving the follow picker dismissed: {e}");
                             }
                             None
                         }
@@ -13589,7 +13574,6 @@ pub fn run(
             hub_channel: 0,
             hub_query: String::new(),
             hub_searching: false,
-            follow_picker_dismissed,
             schedule_tx,
             guide_selected: 0,
             guide_anchor: None,
@@ -14652,19 +14636,15 @@ mod tests {
         assert!(!keys.contains("Tab"), "{keys}");
     }
 
-    /// Ticket 18: with nothing followed and the picker not dismissed, `b`
-    /// offers the follow picker, the catalogues by sport, each sport once
-    /// and a heading first; dismissed (Esc or Done) it is kept and not
-    /// offered again; with something followed, not offered.
+    /// Ticket 18: with nothing followed, `b` offers the follow picker, the
+    /// catalogues by sport, each sport once and a heading first; on every
+    /// `b` (ticket 08), as nothing remembers it closed; with something
+    /// followed, not offered.
     #[test]
-    fn follow_picker_offered_until_dismissed() {
+    fn follow_picker_offered_while_nothing_followed() {
         use super::{FollowRow, follow_picker};
-        let dir = tempfile::tempdir().unwrap();
-        let conn = crate::store::open(&dir.path().join("db.sqlite")).unwrap();
         let url = "http://provider.invalid";
-        let dismissed = crate::store::follow_picker_dismissed(&conn).unwrap();
-        assert!(!dismissed);
-        let rows = follow_picker(&[], dismissed, url).expect("offered");
+        let rows = follow_picker(&[], url).expect("offered");
         assert!(matches!(rows[0], FollowRow::Sport(_)));
         let sports: Vec<&str> = rows
             .iter()
@@ -14685,13 +14665,7 @@ mod tests {
                 .any(|r| matches!(r, FollowRow::Entry { entry, source: "ESPN", .. } if entry.starts_with("espn:")))
         );
 
-        crate::store::dismiss_follow_picker(&conn).unwrap();
-        crate::store::dismiss_follow_picker(&conn).unwrap();
-        let dismissed = crate::store::follow_picker_dismissed(&conn).unwrap();
-        assert!(dismissed);
-        assert!(follow_picker(&[], dismissed, url).is_none());
-
-        assert!(follow_picker(&["espn:x".into()], false, url).is_none());
+        assert!(follow_picker(&["espn:x".into()], url).is_none());
     }
 
     /// Ticket 18: following one from the picker saves `follow` as Settings
