@@ -91,8 +91,13 @@ titles.
   (a dated note that guide-first was dropped); `tools/demo/README.md`
   (the hub's demo rows, the screenshot keys); `docs/perf/sports-hub.md`
   (a note that the guide-first budgets no longer apply).
+- Ticket 08's lines that name every match: the README's "What it does"
+  bullet (`or every fixture in the guide`; the website's card reads the
+  bullet, so its `starts` in `Features.astro` must still match) and
+  SPEC 2's sports hub line (`fixtures from the guide and listed
+  events`).
 - Retake `docs/screenshots/sports-hub.png`: its header shows
-  `Tab: every match`.
+  `Tab: every match`. Same keys (`tools/demo/README.md`).
 
 ## Tests
 
