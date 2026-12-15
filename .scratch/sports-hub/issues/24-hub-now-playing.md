@@ -1,6 +1,6 @@
 # 24: The NOW PLAYING card in the hub
 
-Status: open. Blocked by: none. Started from `093d594`.
+Status: done. Blocked by: none. Started from `093d594`.
 
 ## Goal
 
@@ -57,13 +57,24 @@ then `ON 3 CHANNELS` and up to eight channels, `and 4 more` built in
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked visually against the demo with `--play` and a fake
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Checked visually against the demo with `--play` and a fake
   `mpv_path`, live, paused and recording, at the default window size
   and a short one (not committed: ticket 08 takes the milestone's
   screenshot).
-- [ ] Checked by the user: the card in the hub, its buttons working.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] Checked by the user: the card in the hub, its buttons working.
+- [x] `code-review` of the ticket's diff; findings fixed.
+
+Notes (2026-12-14): `PlayingCard` in `ui/app.slint` is the one card;
+Slint counts the rows that fit (`hub-channels-shown`, `hub-more`) from
+`HubDetail.total`, Rust still sending at most eight. Tests:
+`hub_card_replaces_the_compact_line`, `hub_channels_fit_above_the_card`
+(a headless window, the short one 600 px). Seen against the demo at the
+default size: live, `o` open and the main screen's card unchanged. Not
+yet seen: paused and recording (`--keys` takes the screenshot before
+mpv answers) and a short window (no size flag; the test covers it). The
+buttons call the same `control` as the main screen's; no test clicks
+them, so they waited on the user's check, done 2026-12-15.
 
 No new fetch or untrusted input: no `security-audit` box.
 

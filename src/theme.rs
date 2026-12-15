@@ -403,7 +403,7 @@ impl Watched {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use slint::platform::software_renderer::MinimalSoftwareWindow;
     use slint::platform::{Platform, WindowAdapter};
@@ -418,7 +418,7 @@ mod tests {
         }
     }
 
-    fn window() -> AppWindow {
+    pub(crate) fn window() -> AppWindow {
         // Set once per process; a later test finds it set already.
         let _ = slint::platform::set_platform(Box::new(Headless));
         AppWindow::new().unwrap()

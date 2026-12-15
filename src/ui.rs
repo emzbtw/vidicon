@@ -6879,7 +6879,6 @@ impl Screen {
             .collect();
         let (home, sep, away) = hub_match(&r.title, r.competition.as_deref());
         let live = r.start <= now;
-        let shown = channels.len() as i64;
         // What `R` records: the best channel's programme, or the match
         // from its kick-off.
         let start = hub_programme(&self.conn, &provider_id, &r).map(|(p, _)| p.start);
@@ -6940,11 +6939,7 @@ impl Screen {
                 n => format!("ON {n} CHANNELS").into(),
             },
             channels: Rc::new(VecModel::from(rows)).into(),
-            more: if r.channels > shown {
-                format!("and {} more", r.channels - shown).into()
-            } else {
-                Default::default()
-            },
+            total: r.channels as i32,
         });
     }
 
@@ -15130,6 +15125,78 @@ mod tests {
         assert_eq!(super::rec_elapsed(s(59)), "● REC 0:59");
         assert_eq!(super::rec_elapsed(s(12 * 60 + 4)), "● REC 12:04");
         assert_eq!(super::rec_elapsed(s(3600 + 5 * 60 + 30)), "● REC 1:05:30");
+    }
+
+    /// Sports hub ticket 24: a hub window with one row whose match airs
+    /// on `total` channels, eight of them sent, at `height` px tall.
+    fn hub_window(total: i32, height: f32) -> super::AppWindow {
+        use super::*;
+        let w = crate::theme::tests::window();
+        w.window().set_size(slint::LogicalSize::new(1280.0, height));
+        w.set_hub_open(true);
+        w.set_hub_rows(Rc::new(VecModel::from(vec![HubItem::default()])).into());
+        let channels: Vec<HubChannel> = (0..total.min(8))
+            .map(|i| HubChannel {
+                name: format!("Kestrel Sport {i}").into(),
+                ..Default::default()
+            })
+            .collect();
+        w.set_hub_detail(HubDetail {
+            home: "Rovers".into(),
+            sep: "v".into(),
+            away: "United".into(),
+            heading: format!("ON {total} CHANNELS").into(),
+            channels: Rc::new(VecModel::from(channels)).into(),
+            total,
+            ..Default::default()
+        });
+        w
+    }
+
+    fn playing(name: &str) -> super::PlayingItem {
+        super::PlayingItem {
+            visible: true,
+            heading: "NOW PLAYING".into(),
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Sports hub ticket 24: the NOW PLAYING card sits in the hub's panel,
+    /// so the status bar drops `▶ name` there; the grid and an empty hub
+    /// keep it.
+    #[test]
+    fn hub_card_replaces_the_compact_line() {
+        use super::*;
+        let w = hub_window(3, 800.0);
+        assert_eq!(w.get_compact_playing(), "");
+        w.set_playing(playing("Kestrel Sport"));
+        assert_eq!(w.get_compact_playing(), "");
+        w.set_hub_rows(Rc::new(VecModel::<HubItem>::default()).into());
+        assert_eq!(w.get_compact_playing(), "▶ Kestrel Sport");
+        w.set_hub_open(false);
+        assert_eq!(w.get_compact_playing(), "");
+        w.set_guide_open(true);
+        assert_eq!(w.get_compact_playing(), "▶ Kestrel Sport");
+    }
+
+    /// Sports hub ticket 24: the panel lists as many channels as fit above
+    /// the card, at most the eight sent, and counts the rest.
+    #[test]
+    fn hub_channels_fit_above_the_card() {
+        let w = hub_window(8, 800.0);
+        assert_eq!(w.get_hub_channels_shown(), 8);
+        assert_eq!(w.get_hub_more(), "");
+
+        let w = hub_window(12, 800.0);
+        assert_eq!(w.get_hub_channels_shown(), 8);
+        assert_eq!(w.get_hub_more(), "and 4 more");
+
+        let w = hub_window(8, 600.0);
+        w.set_playing(playing("Kestrel Sport"));
+        let shown = w.get_hub_channels_shown();
+        assert!((1..8).contains(&shown), "{shown} shown");
+        assert_eq!(w.get_hub_more(), format!("and {} more", 8 - shown));
     }
 
     #[test]

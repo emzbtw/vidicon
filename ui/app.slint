@@ -111,12 +111,13 @@ export struct HubChannel { name: string, time: string, initials: string, tile: c
 // (all in `home` when the title has neither), times, how far in or how
 // long until, description, and the channels airing it, best first.
 // `record` is the best channel's recording of it, as the grid's;
-// `replay` the `S` hint where it starts over (ticket 05).
+// `replay` the `S` hint where it starts over (ticket 05). `total` counts
+// every channel airing it, `channels` holds up to eight (all with `o`).
 export struct HubDetail {
     live: bool, competition: string, home: string, sep: string, away: string,
     times: string, status: string, progress: float, description: string,
     record: string, replay: string,
-    heading: string, channels: [HubChannel], more: string,
+    heading: string, channels: [HubChannel], total: int,
 }
 // A guide grid row: the channel, then its programmes in the span shown.
 export struct GuideItem { num: string, name: string, favourite: bool, initials: string, tile: color, logo: image, blocks: [GuideBlock] }
@@ -366,6 +367,132 @@ component IconButton inherits Rectangle {
         height: 18px;
         colorize: on ? on-ink : area.has-hover ? Palette.text : Palette.icon;
         opacity: dimmed ? 0.3 : 1;
+    }
+}
+
+// The NOW PLAYING card: what plays, how far in, and the player's
+// buttons. The main screen's detail panel and the sports hub's show
+// the same one (sports hub ticket 24).
+component PlayingCard inherits Rectangle {
+    in property <PlayingItem> playing;
+    callback control(PlayerControl);
+    vertical-stretch: 0;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Palette.line;
+    background: Palette.surface-2;
+    VerticalLayout {
+        padding: 14px;
+        padding-bottom: 8px;
+        spacing: 10px;
+        HorizontalLayout {
+            Text {
+                text: playing.heading;
+                font-size: 11px;
+                font-weight: 600;
+                color: playing.paused || playing.behind ? Palette.warn : Palette.ok;
+                horizontal-stretch: 1;
+            }
+            if playing.recording != "" : Text {
+                text: playing.recording;
+                font-size: 11px;
+                font-weight: 600;
+                color: Palette.danger;
+            }
+            if playing.recording == "" : Text {
+                text: playing.start-over;
+                font-size: 11px;
+                font-weight: 600;
+                color: Palette.accent;
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            LogoTile {
+                size: 44px;
+                poster: playing.movie;
+                initials: playing.initials;
+                tile: playing.tile;
+                logo: playing.logo;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                Text {
+                    text: playing.name;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Palette.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: playing.title;
+                    font-size: 12px;
+                    color: Palette.dim;
+                    overflow: elide;
+                }
+            }
+        }
+        // Times left, time left right, bar under.
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                Text {
+                    text: playing.span;
+                    font-size: 11px;
+                    color: Palette.dim;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: playing.left;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Palette.text;
+                }
+            }
+            if playing.has-guide : Progress {
+                value: playing.progress;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Palette.line;
+        }
+        HorizontalLayout {
+            alignment: space-around;
+            IconButton {
+                icon: playing.paused ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
+                on: playing.paused;
+                clicked => { control(PlayerControl.pause); }
+            }
+            // Live only, so not for a movie.
+            if !playing.movie : IconButton {
+                icon: @image-url("icons/live.svg");
+                dimmed: !playing.behind;
+                clicked => { control(PlayerControl.live); }
+            }
+            if !playing.movie : IconButton {
+                icon: @image-url("icons/record.svg");
+                on: playing.recording != "";
+                on-ink: Palette.danger;
+                on-fill: Palette.danger-dim;
+                clicked => { control(PlayerControl.record); }
+            }
+            IconButton {
+                icon: @image-url("icons/stop.svg");
+                clicked => { control(PlayerControl.stop); }
+            }
+            IconButton {
+                icon: playing.muted ? @image-url("icons/muted.svg") : @image-url("icons/volume.svg");
+                on: playing.muted;
+                clicked => { control(PlayerControl.mute); }
+            }
+            IconButton {
+                icon: playing.fullscreen ? @image-url("icons/fullscreen-exit.svg") : @image-url("icons/fullscreen.svg");
+                on: playing.fullscreen;
+                clicked => { control(PlayerControl.fullscreen); }
+            }
+        }
     }
 }
 
@@ -760,6 +887,11 @@ export component AppWindow inherits Window {
     in property <bool> alternates-focused;
     in property <[RecentItem]> recent;
     in property <PlayingItem> playing;
+    // The status bar's `▶ name` where no detail panel holds the NOW
+    // PLAYING card: search mode, the guide grid, an empty hub (SPEC 8.2).
+    out property <string> compact-playing: (focus-mode || guide-open || (hub-open && hub-rows.length == 0)) && playing.visible
+        ? (playing.paused ? "❚❚ " : "▶ ") + playing.name + (playing.catch-up ? " · catch-up" : "") + (playing.muted ? " · muted" : "")
+        : "";
     // Status bar: the message (`status`, amber if `status-error`), and the
     // shown provider's account and refresh state.
     in property <string> status;
@@ -1026,6 +1158,18 @@ export component AppWindow inherits Window {
     property <length> hub-channel-height: 38px;
     property <length> guide-row-height: 52px;
     property <length> hub-row-height: 50px;
+    // The hub's channels that show in its detail panel (ticket 24): as
+    // many as fit above the NOW PLAYING card, with room kept for
+    // `and N more` when some do not; open, every one sent.
+    property <length> hub-more-height: 20px;
+    property <int> hub-channels-room: floor(hub-channels-box.height / hub-channel-height);
+    property <int> hub-channels-room-with-more: max(0, floor((hub-channels-box.height - hub-more-height) / hub-channel-height));
+    out property <int> hub-channels-shown: hub-channels-open ? hub-detail.channels.length
+        : hub-detail.total <= min(hub-detail.channels.length, hub-channels-room)
+        ? hub-detail.total
+        : min(hub-detail.channels.length, hub-channels-room-with-more);
+    out property <string> hub-more: hub-detail.total > hub-channels-shown
+        ? "and \{hub-detail.total - hub-channels-shown} more" : "";
     // The grid's fixed channel column; the timeline takes the rest of a
     // row, less `guide-gap` on the right.
     property <length> guide-column: 320px;
@@ -2543,125 +2687,9 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        if playing.visible : Rectangle {
-                            vertical-stretch: 0;
-                            border-radius: 12px;
-                            border-width: 1px;
-                            border-color: Palette.line;
-                            background: Palette.surface-2;
-                            VerticalLayout {
-                                padding: 14px;
-                                padding-bottom: 8px;
-                                spacing: 10px;
-                                HorizontalLayout {
-                                    Text {
-                                        text: playing.heading;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        color: playing.paused || playing.behind ? Palette.warn : Palette.ok;
-                                        horizontal-stretch: 1;
-                                    }
-                                    if playing.recording != "" : Text {
-                                        text: playing.recording;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        color: Palette.danger;
-                                    }
-                                    if playing.recording == "" : Text {
-                                        text: playing.start-over;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        color: Palette.accent;
-                                    }
-                                }
-                                HorizontalLayout {
-                                    spacing: 12px;
-                                    LogoTile {
-                                        size: 44px;
-                                        poster: playing.movie;
-                                        initials: playing.initials;
-                                        tile: playing.tile;
-                                        logo: playing.logo;
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        spacing: 3px;
-                                        Text {
-                                            text: playing.name;
-                                            font-size: 14px;
-                                            font-weight: 600;
-                                            color: Palette.text;
-                                            overflow: elide;
-                                        }
-                                        Text {
-                                            text: playing.title;
-                                            font-size: 12px;
-                                            color: Palette.dim;
-                                            overflow: elide;
-                                        }
-                                    }
-                                }
-                                // Times left, time left right, bar under.
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    HorizontalLayout {
-                                        Text {
-                                            text: playing.span;
-                                            font-size: 11px;
-                                            color: Palette.dim;
-                                            horizontal-stretch: 1;
-                                        }
-                                        Text {
-                                            text: playing.left;
-                                            font-size: 11px;
-                                            font-weight: 600;
-                                            color: Palette.text;
-                                        }
-                                    }
-                                    if playing.has-guide : Progress {
-                                        value: playing.progress;
-                                    }
-                                }
-                                Rectangle {
-                                    height: 1px;
-                                    background: Palette.line;
-                                }
-                                HorizontalLayout {
-                                    alignment: space-around;
-                                    IconButton {
-                                        icon: playing.paused ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
-                                        on: playing.paused;
-                                        clicked => { control(PlayerControl.pause); }
-                                    }
-                                    // Live only, so not for a movie.
-                                    if !playing.movie : IconButton {
-                                        icon: @image-url("icons/live.svg");
-                                        dimmed: !playing.behind;
-                                        clicked => { control(PlayerControl.live); }
-                                    }
-                                    if !playing.movie : IconButton {
-                                        icon: @image-url("icons/record.svg");
-                                        on: playing.recording != "";
-                                        on-ink: Palette.danger;
-                                        on-fill: Palette.danger-dim;
-                                        clicked => { control(PlayerControl.record); }
-                                    }
-                                    IconButton {
-                                        icon: @image-url("icons/stop.svg");
-                                        clicked => { control(PlayerControl.stop); }
-                                    }
-                                    IconButton {
-                                        icon: playing.muted ? @image-url("icons/muted.svg") : @image-url("icons/volume.svg");
-                                        on: playing.muted;
-                                        clicked => { control(PlayerControl.mute); }
-                                    }
-                                    IconButton {
-                                        icon: playing.fullscreen ? @image-url("icons/fullscreen-exit.svg") : @image-url("icons/fullscreen.svg");
-                                        on: playing.fullscreen;
-                                        clicked => { control(PlayerControl.fullscreen); }
-                                    }
-                                }
-                            }
+                        if playing.visible : PlayingCard {
+                            playing: root.playing;
+                            control(c) => { root.control(c); }
                         }
                     }
                 }
@@ -2686,9 +2714,7 @@ export component AppWindow inherits Window {
                 recording: playing.recording;
                 movie: playing.movie;
                 episodes: episodes-focused;
-                compact-playing: (focus-mode || guide-open || hub-open) && playing.visible
-                    ? (playing.paused ? "❚❚ " : "▶ ") + playing.name + (playing.catch-up ? " · catch-up" : "") + (playing.muted ? " · muted" : "")
-                    : "";
+                compact-playing: compact-playing;
                 provider-clicked => { open-picker(); }
                 account-clicked => { open-account(); }
                 refresh-clicked => { open-refresh(); }
@@ -3304,7 +3330,9 @@ export component AppWindow inherits Window {
                 }
             }
             // The selected fixture, and the channels carrying it.
-            if hub-rows.length > 0 : Rectangle {
+            // Always built, so the root can read how many channels fit.
+            Rectangle {
+                visible: hub-rows.length > 0;
                 x: parent.width - 20px - panel-width;
                 y: list-top;
                 width: panel-width;
@@ -3315,8 +3343,6 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     padding: 24px;
                     spacing: 6px;
-                    // Open, the channel list takes the height left.
-                    alignment: hub-channels-open ? stretch : start;
                     HorizontalLayout {
                         spacing: 10px;
                         alignment: start;
@@ -3433,56 +3459,76 @@ export component AppWindow inherits Window {
                             color: Palette.dim;
                         }
                     }
-                    if !hub-channels-open : VerticalLayout {
-                        for c[k] in hub-detail.channels : Rectangle {
-                            height: hub-channel-height;
-                            border-radius: 6px;
-                            background: hub-channel-area.has-hover ? Palette.surface-2 : transparent;
-                            hub-channel-area := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { hub-play-channel(k); }
-                            }
-                            HubChannelRow {
-                                channel: c;
-                                best: k == 0;
-                                hint: k == 0;
-                            }
-                        }
-                    }
-                    if hub-channels-open : ListView {
+                    // As many channels as fit, at most the eight Rust sends,
+                    // above the NOW PLAYING card; open, all of them scroll.
+                    hub-channels-box := Rectangle {
                         min-height: 0;
                         vertical-stretch: 1;
-                        mouse-drag-pan-enabled: true;
-                        // The chosen channel is kept in view.
-                        property <int> sel: hub-channel;
-                        changed sel => {
-                            if (self.sel * hub-channel-height < -self.content-y) {
-                                self.content-y = -self.sel * hub-channel-height;
-                            } else if ((self.sel + 1) * hub-channel-height > -self.content-y + self.visible-height) {
-                                self.content-y = -((self.sel + 1) * hub-channel-height - self.visible-height);
+                        clip: true;
+                        if !hub-channels-open : Rectangle {
+                            for c[k] in hub-detail.channels : Rectangle {
+                                y: k * hub-channel-height;
+                                height: hub-channel-height;
+                                visible: k < hub-channels-shown;
+                                border-radius: 6px;
+                                background: hub-channel-area.has-hover ? Palette.surface-2 : transparent;
+                                hub-channel-area := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { hub-play-channel(k); }
+                                }
+                                HubChannelRow {
+                                    channel: c;
+                                    best: k == 0;
+                                    hint: k == 0;
+                                }
                             }
                         }
-                        for c[k] in hub-detail.channels : Rectangle {
-                            height: hub-channel-height;
-                            border-radius: 6px;
-                            border-width: k == hub-channel ? 1px : 0px;
-                            border-color: Palette.accent;
-                            background: k == hub-channel ? Palette.accent-dim
-                                : hub-open-area.has-hover ? Palette.surface-2 : transparent;
-                            hub-open-area := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { hub-play-channel(k); }
+                        if hub-channels-open : ListView {
+                            width: parent.width;
+                            height: parent.height - (hub-more != "" ? hub-more-height : 0px);
+                            mouse-drag-pan-enabled: true;
+                            // The chosen channel is kept in view.
+                            property <int> sel: hub-channel;
+                            changed sel => {
+                                if (self.sel * hub-channel-height < -self.content-y) {
+                                    self.content-y = -self.sel * hub-channel-height;
+                                } else if ((self.sel + 1) * hub-channel-height > -self.content-y + self.visible-height) {
+                                    self.content-y = -((self.sel + 1) * hub-channel-height - self.visible-height);
+                                }
                             }
-                            HubChannelRow {
-                                channel: c;
-                                best: k == hub-channel;
+                            for c[k] in hub-detail.channels : Rectangle {
+                                height: hub-channel-height;
+                                border-radius: 6px;
+                                border-width: k == hub-channel ? 1px : 0px;
+                                border-color: Palette.accent;
+                                background: k == hub-channel ? Palette.accent-dim
+                                    : hub-open-area.has-hover ? Palette.surface-2 : transparent;
+                                hub-open-area := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { hub-play-channel(k); }
+                                }
+                                HubChannelRow {
+                                    channel: c;
+                                    best: k == hub-channel;
+                                }
                             }
+                        }
+                        if hub-more != "" : Text {
+                            x: 0;
+                            width: parent.width;
+                            y: hub-channels-open ? parent.height - hub-more-height
+                                : hub-channels-shown * hub-channel-height;
+                            height: hub-more-height;
+                            text: hub-more;
+                            font-size: 12px;
+                            color: Palette.dim;
+                            vertical-alignment: center;
                         }
                     }
-                    if hub-detail.more != "" : Text {
-                        text: hub-detail.more;
-                        font-size: 12px;
-                        color: Palette.dim;
+                    if playing.visible : Rectangle { height: 12px; }
+                    if playing.visible : PlayingCard {
+                        playing: root.playing;
+                        control(c) => { root.control(c); }
                     }
                 }
             }

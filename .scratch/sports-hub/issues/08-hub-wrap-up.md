@@ -1,6 +1,6 @@
 # 08: Screenshot, docs and milestone review
 
-Status: open. Blocked by: 05, 06, 07, 09, 10, 12, 13, 14 (done), 15, 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24.
+Status: open. Blocked by: 05, 06, 07, 09, 10, 12, 13, 14 (done), 15, 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done).
 
 ## Goal
 

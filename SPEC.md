@@ -2242,8 +2242,14 @@ branch).
   48 h.", or with categories marked "No fixtures in the categories
   marked sport, live or in the next 48 h." The status bar's hints read `j k move  Enter play  / search  b list
   r refresh  p provider  ? keys  q quit`,
-  and while something plays `b list` and the Player's, the playing
-  channel compactly. Mouse: 8.4.
+  and while something plays `b list` and the Player's. While
+  something plays, the detail panel ends with the NOW PLAYING card and
+  its buttons, as the main screen's (sports hub ticket 24; not RECENTLY
+  PLAYED), the match details above it unchanged; the channels list shows
+  as many rows as fit above the card, at most eight, the rest in `and N
+  more`, and `o` scrolls the full list in that space. The status bar
+  shows no compact `▶ name` then, as on the main screen; with no rows,
+  and so no panel, it does. Mouse: 8.4.
 - **Schedule-first hub** (sports hub ticket 16): with competitions
   followed (4.2) and any of their events stored, the hub's rows are the
   listed events (6.5) live or starting in the next 48 h with an airing
