@@ -37,7 +37,7 @@ bring your own provider account ([Disclaimer](#disclaimer)).
 
 - Live channels by the provider's categories, with what is on now and next.
 - A guide grid, scrollable through the days the provider sends.
-- A sports hub: the matches of the competitions you follow, or every fixture in the guide, live and in the next 48 h.
+- A sports hub: the matches of the competitions you follow, live and in the next 48 h.
 - Fuzzy search over channels, movies and series.
 - Favourites, recently played, and a last-channel key.
 - Catch-up on channels the provider archives.

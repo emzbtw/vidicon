@@ -1315,32 +1315,63 @@ mod tests {
             ("kestrel.ext", "Cup: Summit vs Juniper"),
         ]);
         write_source(&mut conn, "p", a, body.as_bytes(), 0, NOW).unwrap();
+        listed(
+            &conn,
+            &[(NOW + H, "Northwind", "Juniper"), (NOW + H, "Summit", "Juniper")],
+        );
         let hub = |conn: &Connection| -> Vec<(i64, String, i64)> {
-            store::fixtures(conn, "p", NOW, NOW + 48 * H, None, 0, 10)
-                .unwrap()
+            hub_rows(conn)
                 .into_iter()
-                .map(|r| (r.start, r.key, r.channels))
+                .map(|r| (r.start, r.title, r.channels))
                 .collect()
         };
         // Harbour One's guide is the provider's, Kestrel's is A's.
         assert_eq!(
             hub(&conn),
             [
-                (NOW + H, "juniper v northwind".into(), 1),
-                (NOW + H, "juniper v summit".into(), 1),
+                (NOW + H, "Northwind v Juniper".into(), 1),
+                (NOW + H, "Summit v Juniper".into(), 1),
             ]
         );
         // Harbour One pinned to A, 30 min later: its copy is marked too,
         // an airing of the same match beside the first (ticket 09).
         store::set_pin(&mut conn, "p", 1, Some((a, 30))).unwrap();
-        assert_eq!(hub(&conn), [(NOW + H, "juniper v summit".into(), 2)]);
+        assert_eq!(hub(&conn), [(NOW + H, "Summit v Juniper".into(), 2)]);
         // Unshifted, both channels show the one fixture.
         store::set_pin(&mut conn, "p", 1, Some((a, 0))).unwrap();
-        assert_eq!(hub(&conn), [(NOW + H, "juniper v summit".into(), 2)]);
+        assert_eq!(hub(&conn), [(NOW + H, "Summit v Juniper".into(), 2)]);
+    }
+
+    /// Lists `events`, each `(start, home, away)`, as a followed
+    /// competition's, of no sport, so a match lasts 2 h (sports hub
+    /// ticket 16).
+    fn listed(conn: &Connection, events: &[(i64, &str, &str)]) {
+        let listing = crate::schedule::Listing {
+            name: None,
+            short: None,
+            events: (1..)
+                .zip(events)
+                .map(|(id, &(start, home, away))| crate::schedule::Event {
+                    id: id.to_string(),
+                    start,
+                    title: format!("{home} v {away}"),
+                    home: vec![home.into()],
+                    away: vec![away.into()],
+                })
+                .collect(),
+        };
+        store::save_listing(conn, "fake:cup", "Other", "fake://cup", &listing, NOW).unwrap();
+    }
+
+    /// The hub's rows at NOW, the guide matched again first.
+    fn hub_rows(conn: &Connection) -> Vec<store::FixtureRow> {
+        store::match_listed(conn, "p", NOW).unwrap();
+        let names = std::collections::HashMap::new();
+        store::listed_fixtures(conn, "p", NOW, NOW + 48 * H, None, 0, 10, &names).unwrap()
     }
 
     /// A title's kick-off on a run's slot start is still the title's: a
-    /// pin's shift leaves it, and the row is 2 h, not to the slot's end.
+    /// pin's shift leaves it, and the airing is at it.
     #[test]
     fn a_title_kickoff_on_the_slot_start_stays_the_titles() {
         let (_dir, mut conn) = db();
@@ -1355,11 +1386,11 @@ mod tests {
         };
         let guide = format!("<tv>{}{}</tv>", slot(t - H), slot(t));
         write_epg(&mut conn, "p", guide.as_bytes(), 0, NOW).unwrap();
+        listed(&conn, &[(t, "Summit", "Juniper")]);
         let hub = |conn: &Connection| -> Vec<(i64, i64, i64)> {
-            store::fixtures(conn, "p", NOW, NOW + 48 * H, None, 0, 10)
-                .unwrap()
+            hub_rows(conn)
                 .into_iter()
-                .map(|r| (r.start, r.stop, r.channels))
+                .map(|r| (r.best.start, r.stop, r.channels))
                 .collect()
         };
         assert_eq!(hub(&conn), [(t, t + 2 * H, 1)]);

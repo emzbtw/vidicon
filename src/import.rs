@@ -2210,7 +2210,7 @@ pub(crate) mod tests {
     }
 
     /// Fixtures (sports hub ticket 03): marked as they are written, one
-    /// row across channels, and a changed feed's import drops the gone
+    /// key across channels, and a changed feed's import drops the gone
     /// ones and marks the new ones.
     #[test]
     fn epg_import_marks_fixtures() {
@@ -2283,22 +2283,6 @@ pub(crate) mod tests {
                 ("a".into(), at(7), "harbour town v juniper".into(), None),
             ]
         );
-        let rows = store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10).unwrap();
-        assert_eq!(
-            rows.iter()
-                .map(|r| (r.start, r.key.as_str(), r.channels))
-                .collect::<Vec<_>>(),
-            [
-                (at(1), key.as_str(), 2),
-                (at(7), "harbour town v juniper", 1)
-            ]
-        );
-        assert!(
-            rows[0].title.starts_with("Coastal League:"),
-            "{}",
-            rows[0].title
-        );
-        assert_eq!(rows[0].competition, league);
     }
 
     /// A provider with channels `e1` to `e3` and the guide `progs`, each
@@ -2368,7 +2352,7 @@ pub(crate) mod tests {
         (dir, conn)
     }
 
-    /// The schedule-first hub's rows: `(hours from NOW, title, channels,
+    /// The hub's rows: `(hours from NOW, title, channels,
     /// best channel)`.
     fn listed_rows(conn: &Connection) -> Vec<(i64, String, i64, String)> {
         let names = std::collections::HashMap::new();
@@ -2499,7 +2483,7 @@ pub(crate) mod tests {
             store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names)
                 .unwrap()
                 .into_iter()
-                .inspect(|r| assert_eq!(r.sport, r.competition))
+                .inspect(|r| assert_eq!(Some(&r.sport), r.competition.as_ref()))
                 .map(|r| ((r.start - NOW) / 3600, r.title, r.channels, r.competition))
                 .collect();
         let row = |h, title: &str, n, name: &str| (h, title.to_string(), n, Some(name.to_string()));
@@ -2558,7 +2542,7 @@ pub(crate) mod tests {
         ),
     ];
 
-    /// Ticket 19: the schedule-first hub's rows are in sections per sport,
+    /// Ticket 19: the hub's rows are in sections per sport,
     /// ordered by their first start, so the sport of a live match comes
     /// first; each section's rows in start order.
     #[test]
@@ -2570,7 +2554,7 @@ pub(crate) mod tests {
             store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names)
                 .unwrap()
                 .into_iter()
-                .map(|r| (r.sport.unwrap(), (r.start - NOW) / 3600))
+                .map(|r| (r.sport, (r.start - NOW) / 3600))
                 .collect();
         let row = |sport: &str, h| (sport.to_string(), h);
         assert_eq!(
@@ -2601,7 +2585,7 @@ pub(crate) mod tests {
         );
         // The filter's texts are in the same order, with their sport.
         let texts = store::listed_texts(&conn, "p", NOW, until, &names).unwrap();
-        let sports: Vec<&str> = texts.iter().map(|t| t.sport.as_deref().unwrap()).collect();
+        let sports: Vec<&str> = texts.iter().map(|t| t.sport.as_str()).collect();
         assert_eq!(
             sports,
             [
@@ -2628,7 +2612,7 @@ pub(crate) mod tests {
         let mut read = Vec::new();
         loop {
             let after = read.last().map(|r: &store::FixtureRow| {
-                let sport = r.sport.as_deref().unwrap();
+                let sport = r.sport.as_str();
                 (place(sport), sport, r.start, r.key.as_str())
             });
             let page = store::listed_fixtures(&conn, "p", NOW, until, after, 0, 3, &names).unwrap();
@@ -2643,7 +2627,7 @@ pub(crate) mod tests {
             6
         );
         let r = &all[3];
-        let sport = r.sport.as_deref().unwrap();
+        let sport = r.sport.as_str();
         let at = (place(sport), sport, r.start, r.key.as_str());
         assert_eq!(
             store::listed_count(&conn, "p", NOW, until, Some(at)).unwrap(),
@@ -2697,7 +2681,7 @@ pub(crate) mod tests {
             store::listed_fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10, &names)
                 .unwrap()
                 .into_iter()
-                .map(|r| (r.sport.unwrap(), (r.start - NOW) / 3600))
+                .map(|r| (r.sport, (r.start - NOW) / 3600))
                 .collect()
         };
         let row = |sport: &str, h| (sport.to_string(), h);
@@ -2729,7 +2713,7 @@ pub(crate) mod tests {
         let mut paged = Vec::new();
         loop {
             let after = paged.last().map(|r: &store::FixtureRow| {
-                let sport = r.sport.as_deref().unwrap();
+                let sport = r.sport.as_str();
                 (place(sport), sport, r.start, r.key.as_str())
             });
             let page = store::listed_fixtures(&conn, "p", NOW, until, after, 0, 1, &names).unwrap();
@@ -2740,7 +2724,7 @@ pub(crate) mod tests {
         }
         assert_eq!(paged, all);
         for (n, r) in all.iter().enumerate() {
-            let sport = r.sport.as_deref().unwrap();
+            let sport = r.sport.as_str();
             let at = (place(sport), sport, r.start, r.key.as_str());
             assert_eq!(
                 store::listed_count(&conn, "p", NOW, until, Some(at)).unwrap(),
@@ -2793,14 +2777,6 @@ pub(crate) mod tests {
             store::listed_count(&conn, "p", NOW, NOW + 48 * 3600, None).unwrap(),
             1
         );
-        // The guide-first hub also has one row: ticket 09 folds a rerun
-        // into the earlier airing it can see.
-        assert_eq!(
-            store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10)
-                .unwrap()
-                .len(),
-            1
-        );
     }
 
     /// Ticket 16: one side spelled otherwise and the other exact, at the
@@ -2826,7 +2802,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// The schedule-first hub's rows at `now`: `(minutes from NOW, minutes
+    /// The hub's rows at `now`: `(minutes from NOW, minutes
     /// long, channels)`.
     fn listed_rows_at(conn: &Connection, now: i64) -> Vec<(i64, i64, i64)> {
         let names = std::collections::HashMap::new();
@@ -2968,7 +2944,7 @@ pub(crate) mod tests {
     }
 
     /// Ticket 16: a guide match between other sides, in a followed
-    /// competition's words, is not a row of the schedule-first hub.
+    /// competition's words, is not a row of the hub.
     #[test]
     fn a_guide_match_not_listed_is_no_row() {
         let (_dir, conn) = listed_hub(
@@ -2991,47 +2967,6 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(texts.is_empty());
-        // The guide-first hub has it.
-        assert_eq!(
-            store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10)
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    /// Ticket 16: categories marked sport (ticket 10) leave the
-    /// schedule-first hub alone; the guide-first hub still uses them.
-    #[test]
-    fn listed_rows_ignore_marked_categories() {
-        let (_dir, conn) = listed_hub(
-            &[(1, 0, "Northwind Rovers v Juniper Athletic")],
-            0,
-            &["Northwind Rovers"],
-            &["Juniper Athletic"],
-        );
-        conn.execute_batch(
-            "INSERT INTO category (provider_id, kind, category_id, name, sort)
-                 VALUES ('p', 'live', 'sport', 'Sport', 0);",
-        )
-        .unwrap();
-        assert!(store::toggle_sport(&conn, "p", "sport").unwrap());
-        let until = NOW + 48 * 3600;
-        assert_eq!(listed_rows(&conn).len(), 1);
-        assert_eq!(
-            store::listed_count(&conn, "p", NOW, until, None).unwrap(),
-            1
-        );
-        let (channels, n) = store::listed_channels(&conn, "p", NOW, "fake:cup\t1", 8).unwrap();
-        assert_eq!((channels.len(), n), (1, 1));
-        let names = std::collections::HashMap::new();
-        let texts = store::listed_texts(&conn, "p", NOW, until, &names).unwrap();
-        assert_eq!(texts[0].channels, ["Channel 1"]);
-        assert!(
-            store::fixtures(&conn, "p", NOW, until, None, 0, 10)
-                .unwrap()
-                .is_empty()
-        );
     }
 
     /// Ticket 16: both sides named beat one, and the filter's texts carry
@@ -3057,8 +2992,9 @@ pub(crate) mod tests {
     }
 
     /// The sports hub's window (ticket 04): live and 48 h ahead, ended
-    /// rows out, fixtures only on hidden channels out, in start order, the
-    /// best channel a favourite, then the provider's order.
+    /// rows out, matches only on hidden channels out, in start order, the
+    /// best channel a favourite, then the provider's order (ticket 25
+    /// moved this to the listed hub).
     #[test]
     fn hub_window_leaves_out_ended_and_hidden() {
         let (_dir, mut conn) = db();
@@ -3088,12 +3024,6 @@ pub(crate) mod tests {
             (4, 1, "Cup: North v South"),
             (3, 2, "Hidden v Only"),
             (5, 3, "Category v Hidden"),
-            // An earlier airing on a hidden channel hides no row (milestone
-            // review): by a rule, then by its category.
-            (3, 5, "Rule v Early"),
-            (1, 6, "Rule v Early"),
-            (5, 9, "Cat v Early"),
-            (4, 10, "Cat v Early"),
             (1, 47, "Late v Kick"),
             (1, 49, "Too v Far"),
         ];
@@ -3109,37 +3039,62 @@ pub(crate) mod tests {
             })
             .collect();
         epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
+        // Each match listed at its start, by its title's sides.
+        let events = [
+            (-3, "Old", "Gone"),
+            (-1, "Live", "Now"),
+            (1, "North", "South"),
+            (2, "Hidden", "Only"),
+            (3, "Category", "Hidden"),
+            (47, "Late", "Kick"),
+            (49, "Too", "Far"),
+        ]
+        .into_iter()
+        .map(|(at, home, away)| crate::schedule::Event {
+            id: home.into(),
+            start: NOW + at * 3600,
+            title: format!("{home} v {away}"),
+            home: vec![home.into()],
+            away: vec![away.into()],
+        })
+        .collect();
+        let listing = crate::schedule::Listing {
+            name: None,
+            short: None,
+            events,
+        };
+        store::save_listing(&conn, "fake:cup", "Other", "fake://cup", &listing, NOW).unwrap();
+        store::match_listed(&conn, "p", NOW).unwrap();
         let until = NOW + 48 * 3600;
+        let names = std::collections::HashMap::new();
         let hub = |conn: &Connection| -> Vec<(i64, String, i64, String)> {
-            store::fixtures(conn, "p", NOW, until, None, 0, 10)
+            store::listed_fixtures(conn, "p", NOW, until, None, 0, 10, &names)
                 .unwrap()
                 .into_iter()
-                .map(|r| (r.start - NOW, r.key, r.channels, r.best.name))
+                .map(|r| (r.start - NOW, r.title, r.channels, r.best.name))
                 .collect()
         };
         let row =
-            |h: i64, key: &str, n: i64, ch: &str| (h * 3600, key.to_string(), n, ch.to_string());
+            |h: i64, title: &str, n: i64, ch: &str| (h * 3600, title.to_string(), n, ch.to_string());
         assert_eq!(
             hub(&conn),
             [
-                row(-1, "live v now", 2, "Channel 1"),
-                row(1, "north v south", 1, "Channel 4"),
-                row(6, "early v rule", 1, "Channel 1"),
-                row(10, "cat v early", 1, "Channel 4"),
-                row(47, "kick v late", 1, "Channel 1"),
+                row(-1, "Live v Now", 2, "Channel 1"),
+                row(1, "North v South", 1, "Channel 4"),
+                row(47, "Late v Kick", 1, "Channel 1"),
             ]
         );
         assert_eq!(
-            store::fixture_count(&conn, "p", NOW, until, None).unwrap(),
-            5
+            store::listed_count(&conn, "p", NOW, until, None).unwrap(),
+            3
         );
 
         // A favourite comes first.
         store::toggle_favourite(&conn, "p", Kind::Live, 2).unwrap();
-        assert_eq!(hub(&conn)[0], row(-1, "live v now", 2, "Channel 2"));
+        assert_eq!(hub(&conn)[0], row(-1, "Live v Now", 2, "Channel 2"));
         // The detail panel's list, in the same order, with each guide.
         let carrying: Vec<(String, String)> =
-            store::fixture_channels(&conn, "p", NOW, (NOW - 3600, NOW + 3600, "live v now"), 8)
+            store::listed_channels(&conn, "p", NOW, "fake:cup\tLive", 8)
                 .unwrap()
                 .0
                 .into_iter()
@@ -3152,266 +3107,11 @@ pub(crate) mod tests {
                 ("Channel 1".to_string(), "e1".to_string())
             ]
         );
-
-        // A row's place, and a page after a held one or skipping ahead.
-        let first = hub(&conn).remove(0);
-        let second = (NOW + 3600, "north v south");
-        assert_eq!(
-            store::fixture_count(&conn, "p", NOW, until, Some(second)).unwrap(),
-            1
-        );
-        let page = |after, skip| {
-            store::fixtures(&conn, "p", NOW, until, after, skip, 1)
-                .unwrap()
-                .into_iter()
-                .map(|r| r.key)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            page(Some((NOW + first.0, first.1.as_str())), 0),
-            ["north v south"]
-        );
-        assert_eq!(page(None, 4), ["kick v late"]);
-        assert_eq!(
-            page(Some((NOW + first.0, first.1.as_str())), 3),
-            ["kick v late"]
-        );
-        assert!(page(None, 5).is_empty());
-    }
-
-    /// Ticket 22: live rows first, latest start first, at one start in
-    /// reverse key order, then the rows to come by start. Pages of 1, read after
-    /// the row before or skipping ahead, read each row once, and a row's
-    /// place counts the rows before it. A match that goes live between two
-    /// reads moves to the top.
-    #[test]
-    fn hub_live_rows_newest_first() {
-        let (_dir, mut conn) = db();
-        let chans: Vec<String> = (1..=5)
-            .map(|id| {
-                format!(
-                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
-                )
-            })
-            .collect();
-        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
-        // Minutes from now.
-        let progs = [
-            (1, -80, "Early v Live"),
-            (2, -10, "Late v Live"),
-            (5, -10, "Same v Start"),
-            (3, 60, "Hour v Away"),
-            (4, 30, "Half v Hour"),
-        ];
-        let body: String = progs
-            .iter()
-            .map(|(ch, at, title)| {
-                let start = NOW + at * 60;
-                format!(
-                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
-                    xmltv_stamp(start, 0),
-                    xmltv_stamp(start + 7200, 0),
-                )
-            })
-            .collect();
-        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
-        let until = NOW + 48 * 3600;
-        let page = |now: i64, after: Option<&store::FixtureRow>, skip, limit| {
-            store::fixtures(
-                &conn,
-                "p",
-                now,
-                until,
-                after.map(|r| (r.start, r.key.as_str())),
-                skip,
-                limit,
-            )
-            .unwrap()
-        };
-        let keys = |rows: &[store::FixtureRow]| -> Vec<String> {
-            rows.iter().map(|r| r.key.clone()).collect()
-        };
-        let all = page(NOW, None, 0, 10);
-        assert_eq!(
-            keys(&all),
-            [
-                "same v start",
-                "late v live",
-                "early v live",
-                "half v hour",
-                "away v hour"
-            ]
-        );
-        // After each row, and skipping 0 to 3 from the top or a row.
-        let mut paged = Vec::new();
-        while let Some(r) = page(NOW, paged.last(), 0, 1).pop() {
-            paged.push(r);
-        }
-        assert_eq!(paged, all);
-        for skip in 0..5 {
-            assert_eq!(page(NOW, None, skip, 1), all[skip..=skip]);
-            assert!(page(NOW, None, 5, 1).is_empty());
-            for (n, r) in all.iter().enumerate() {
-                let want = all.get(n + 1 + skip).map(|r| r.key.clone());
-                assert_eq!(page(NOW, Some(r), skip, 1).pop().map(|r| r.key), want);
-            }
-        }
-        for (n, r) in all.iter().enumerate() {
-            assert_eq!(
-                store::fixture_count(&conn, "p", NOW, until, Some((r.start, &r.key))).unwrap(),
-                n
-            );
-        }
-        // At 30 min, the half-hour match has just gone live: it is first,
-        // its place 0.
-        let later = NOW + 30 * 60;
-        assert_eq!(
-            keys(&page(later, None, 0, 10)),
-            [
-                "half v hour",
-                "same v start",
-                "late v live",
-                "early v live",
-                "away v hour"
-            ]
-        );
-        let half = &all[3];
-        assert_eq!(
-            store::fixture_count(&conn, "p", later, until, Some((half.start, &half.key))).unwrap(),
-            0
-        );
-    }
-
-    /// Sport categories (ticket 10): with none marked the hub lists every
-    /// category's fixtures; with some, only those on their channels, and a
-    /// match on two channels keeps the marked one alone, even when the
-    /// other airs it first. Counted and paged
-    /// over those rows. The marks survive an import that renames, reorders
-    /// or renumbers the categories.
-    #[test]
-    fn hub_lists_only_marked_sport_categories() {
-        let (_dir, mut conn) = db();
-        let channels = |conn: &mut Connection, cats: &[(&str, &str)], of: [&str; 4]| {
-            let cats: Vec<(String, String)> = cats
-                .iter()
-                .map(|(id, name)| (id.to_string(), name.to_string()))
-                .collect();
-            let chans: Vec<String> = (1..=4)
-                .map(|id| {
-                    format!(
-                        r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"{}","epg_channel_id":"e{id}"}}"#,
-                        of[id - 1]
-                    )
-                })
-                .collect();
-            let body = format!("[{}]", chans.join(","));
-            write_channels(conn, ("p", "Provider"), &cats, body.as_bytes(), "ts", NOW).unwrap();
-        };
-        let cats = [("1", "Talk"), ("2", "Sport"), ("3", "Ice Hockey")];
-        channels(&mut conn, &cats, ["1", "2", "2", "3"]);
-        let progs = [
-            (1, 1, "Court v Case"),
-            (1, 2, "North v South"),
-            (2, 2, "North v South"),
-            (3, 3, "East v West"),
-            // An hour earlier on an unmarked channel: with marks it hides
-            // no row (review).
-            (4, 2, "East v West"),
-            (4, 4, "Up v Down"),
-        ];
-        let body: String = progs
-            .iter()
-            .map(|(ch, at, title)| {
-                let start = NOW + at * 3600;
-                format!(
-                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
-                    xmltv_stamp(start, 0),
-                    xmltv_stamp(start + 7200, 0),
-                )
-            })
-            .collect();
-        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
-        let until = NOW + 48 * 3600;
-        let hub = |conn: &Connection| -> Vec<(String, i64, String)> {
-            store::fixtures(conn, "p", NOW, until, None, 0, 10)
-                .unwrap()
-                .into_iter()
-                .map(|r| (r.key, r.channels, r.best.name))
-                .collect()
-        };
-        let row = |key: &str, n: i64, ch: &str| (key.to_string(), n, ch.to_string());
-        let count = |conn: &Connection| store::fixture_count(conn, "p", NOW, until, None).unwrap();
-        let every = [
-            row("case v court", 1, "Channel 1"),
-            row("east v west", 2, "Channel 4"),
-            row("north v south", 2, "Channel 1"),
-            row("down v up", 1, "Channel 4"),
-        ];
-        assert_eq!(hub(&conn), every);
-        assert!(!store::any_sport(&conn, "p").unwrap());
-
-        assert!(store::toggle_sport(&conn, "p", "2").unwrap());
-        assert!(store::any_sport(&conn, "p").unwrap());
-        let marked = [
-            row("north v south", 1, "Channel 2"),
-            row("east v west", 1, "Channel 3"),
-        ];
-        assert_eq!(hub(&conn), marked);
-        assert_eq!(count(&conn), 2);
-        let north = (NOW + 2 * 3600, "north v south");
-        assert_eq!(
-            store::fixture_count(&conn, "p", NOW, until, Some(north)).unwrap(),
-            0
-        );
-        let page = |after, skip| {
-            store::fixtures(&conn, "p", NOW, until, after, skip, 1)
-                .unwrap()
-                .into_iter()
-                .map(|r| r.key)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(page(None, 1), ["east v west"]);
-        assert_eq!(page(Some(north), 0), ["east v west"]);
-        assert!(page(None, 2).is_empty());
-        let carrying: Vec<String> =
-            store::fixture_channels(&conn, "p", NOW, (north.0, north.0 + 7200, north.1), 8)
-                .unwrap()
-                .0
-                .into_iter()
-                .map(|c| c.name)
-                .collect();
-        assert_eq!(carrying, ["Channel 2"]);
-
-        // Renamed and reordered, then renumbered: the mark follows.
-        channels(
-            &mut conn,
-            &[("3", "Ice Hockey"), ("2", "SPORT"), ("1", "Talk")],
-            ["1", "2", "2", "3"],
-        );
-        assert_eq!(hub(&conn), marked);
-        channels(
-            &mut conn,
-            &[("1", "Talk"), ("20", "Sport"), ("3", "Ice Hockey")],
-            ["1", "20", "20", "3"],
-        );
-        assert_eq!(hub(&conn), marked);
-        let sport: Vec<String> =
-            store::managed_categories(&conn, "p", Kind::Live, store::Order::Provider)
-                .unwrap()
-                .into_iter()
-                .filter(|c| c.sport)
-                .map(|c| c.id)
-                .collect();
-        assert_eq!(sport, ["20"]);
-
-        // Unmarked again, every category lists.
-        assert!(!store::toggle_sport(&conn, "p", "20").unwrap());
-        assert_eq!(hub(&conn), every);
-        assert_eq!(count(&conn), 4);
     }
 
     /// A dated title in one slot, such as a replay days later, is not an
-    /// event channel's run: its row is the programme, as in ticket 04.
+    /// event channel's run: its kick-off is the programme's start, as in
+    /// ticket 04.
     #[test]
     fn a_dated_fixture_in_one_slot_is_its_programme() {
         let (_dir, mut conn) = db();
@@ -3427,21 +3127,24 @@ pub(crate) mod tests {
             xmltv_stamp(start + 5400, 0)
         );
         epg_import(&mut conn, body.as_bytes()).unwrap();
-        let rows: Vec<(i64, i64)> = store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10)
-            .unwrap()
-            .into_iter()
-            .map(|r| (r.start, r.stop))
-            .collect();
-        assert_eq!(rows, [(start, start + 5400)]);
+        let kickoff: (i64, bool) = conn
+            .query_row(
+                "SELECT kickoff, kickoff_from_title FROM programme WHERE fixture IS NOT NULL",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kickoff, (start, false));
     }
 
-    /// One hub row per match (ticket 07): an event channel's back-to-back
-    /// run of a fixture is one row at its title's kick-off, `LIVE` from
-    /// it and gone 2 h after; a run without one is a row at its last
-    /// slot; the same match on two event channels is one row; a fixture
-    /// on an ordinary channel is as before. Counted and paged as one.
+    /// One airing per run (ticket 07): an event channel's back-to-back run
+    /// of a fixture is one airing at its title's kick-off, its description
+    /// the run's last slot; a run without one is an airing at its last
+    /// slot; the same match on two event channels is one row with both; a
+    /// fixture on an ordinary channel is its programme (ticket 25 moved
+    /// this to the listed hub).
     #[test]
-    fn hub_has_one_row_per_match() {
+    fn a_run_is_one_airing() {
         let (_dir, mut conn) = db();
         let chans: Vec<String> = (1..=7)
             .map(|id| {
@@ -3512,206 +3215,64 @@ pub(crate) mod tests {
         epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
 
         let kickoff = day + 24 * 3600 + 45 * 60;
-        let hub = |now: i64| -> Vec<(i64, i64, String, i64)> {
-            store::fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10)
+        let event = |id: &str, start: i64, home: &str, away: &str| crate::schedule::Event {
+            id: id.into(),
+            start,
+            title: format!("{home} v {away}"),
+            home: vec![home.into()],
+            away: vec![away.into()],
+        };
+        let listing = crate::schedule::Listing {
+            name: None,
+            short: None,
+            events: vec![
+                event("1", NOW + 3600, "Juniper", "Summit"),
+                event("2", day + 24 * 3600, "Harbour", "Summit"),
+                event("3", kickoff, "Northwind", "Juniper"),
+                event("4", day + 41 * 3600, "Harbour", "Northwind"),
+            ],
+        };
+        store::save_listing(&conn, "fake:cup", "Other", "fake://cup", &listing, NOW).unwrap();
+        store::match_listed(&conn, "p", NOW).unwrap();
+        let names = std::collections::HashMap::new();
+        let rows: Vec<(i64, String, i64)> =
+            store::listed_fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 0, 10, &names)
                 .unwrap()
                 .into_iter()
-                .map(|r| (r.start, r.stop, r.best.name, r.channels))
-                .collect()
-        };
-        let row = |start: i64, stop: i64, ch: &str, n: i64| (start, stop, ch.to_string(), n);
+                .map(|r| (r.start, r.best.name, r.channels))
+                .collect();
+        let row = |start: i64, ch: &str, n: i64| (start, ch.to_string(), n);
         assert_eq!(
-            hub(NOW),
+            rows,
             [
-                row(NOW + 3600, NOW + 3600 + 5400, "Channel 5", 1),
-                row(day + 24 * 3600, day + 26 * 3600, "Channel 2", 1),
-                row(kickoff, kickoff + 7200, "Channel 1", 1),
-                row(day + 41 * 3600, day + 43 * 3600, "Channel 3", 2),
+                row(NOW + 3600, "Channel 5", 1),
+                row(day + 24 * 3600, "Channel 2", 1),
+                row(kickoff, "Channel 1", 1),
+                row(day + 41 * 3600, "Channel 3", 2),
             ]
         );
-        // Not live while its slots air before the match; live from it.
-        assert!(hub(kickoff - 60).iter().any(|r| r.0 == kickoff));
-        assert!(hub(kickoff + 60).iter().any(|r| r.0 == kickoff));
-        // Gone once the match has ended, though a slot still airs.
-        assert!(!hub(kickoff + 7200).iter().any(|r| r.0 == kickoff));
-        assert!(kickoff + 7200 < day + 28 * 3600);
-
-        // The panel's description is the carrying channel's last slot.
-        let carrying = store::fixture_channels(
-            &conn,
-            "p",
-            NOW,
-            (
-                day + 41 * 3600,
-                day + 43 * 3600,
-                &store::fixtures(&conn, "p", NOW, NOW + 48 * 3600, None, 3, 1).unwrap()[0].key,
-            ),
-            8,
-        )
-        .unwrap()
-        .0;
+        // Each channel's airing starts at the kick-off; the panel's
+        // description is its last slot.
+        let (carrying, _) = store::listed_channels(&conn, "p", NOW, "fake:cup\t4", 8).unwrap();
         assert_eq!(
             carrying
                 .iter()
-                .map(|c| (c.name.as_str(), c.slot))
+                .map(|c| (c.name.as_str(), c.start, c.slot))
                 .collect::<Vec<_>>(),
             [
-                ("Channel 3", day + 20 * 3600),
-                ("Channel 4", day + 30 * 3600)
+                ("Channel 3", day + 41 * 3600, day + 20 * 3600),
+                ("Channel 4", day + 41 * 3600, day + 30 * 3600)
             ]
         );
-
-        // Counted and paged as rows, not slots.
-        let until = NOW + 48 * 3600;
-        assert_eq!(
-            store::fixture_count(&conn, "p", NOW, until, None).unwrap(),
-            4
-        );
-        let rows = store::fixtures(&conn, "p", NOW, until, None, 0, 10).unwrap();
-        let third = (rows[2].start, rows[2].key.as_str());
-        assert_eq!(
-            store::fixture_count(&conn, "p", NOW, until, Some(third)).unwrap(),
-            2
-        );
-        let page = |after: Option<(i64, &str)>, skip| {
-            store::fixtures(&conn, "p", NOW, until, after, skip, 1)
-                .unwrap()
-                .into_iter()
-                .map(|r| r.start)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(page(Some(third), 0), [day + 41 * 3600]);
-        assert_eq!(page(None, 2), [kickoff]);
-        assert!(page(None, 4).is_empty());
-    }
-
-    /// One hub row per match across its airings (ticket 09): the same
-    /// match under two competitions at one time is one row; a match aired
-    /// again later is one row at its earliest airing, gone when that ends,
-    /// with an airing beside it listed and its reruns not; replays and
-    /// highlights are no row, and do not make the match a rerun; the same
-    /// teams with title kick-offs a day apart are two matches. Counted
-    /// and paged as rows.
-    #[test]
-    fn hub_has_one_row_per_match_across_airings() {
-        let (_dir, mut conn) = db();
-        let chans: Vec<String> = (1..=6)
-            .map(|id| {
-                format!(
-                    r#"{{"stream_id":{id},"name":"Channel {id}","category_id":"1","epg_channel_id":"e{id}"}}"#
-                )
-            })
-            .collect();
-        import(&mut conn, format!("[{}]", chans.join(",")).as_bytes()).unwrap();
-        let m = |minutes: i64| NOW + minutes * 60;
-        // NOW is 2023-11-14 22:13 UTC; these kick-offs are 12:00 in New
-        // York (17:00 UTC) on the 15th and the 16th.
-        let day = 1_699_920_000;
-        let (bay1, bay2) = (day + 41 * 3600, day + 65 * 3600);
-        let progs = [
-            (1, m(60), "Coastal Cup: Northwind v Juniper"),
-            (2, m(60), "Coastal Cup - Final: Northwind vs Juniper"),
-            (3, m(180), "Harbour v Summit"),
-            (5, m(210), "League: Harbour v Summit"),
-            // A second airing beside it on the same channel.
-            (5, m(270), "Harbour v Summit"),
-            (4, m(480), "Harbour v Summit"),
-            (3, m(1020), "Harbour v Summit"),
-            (6, m(120), "Replay: Quarry v Ridge"),
-            (6, m(240), "Quarry v Ridge (Highlights)"),
-            (6, m(360), "HL: Quarry v Ridge"),
-            (6, m(600), "2022: Quarry v Ridge"),
-            (1, m(720), "Quarry v Ridge"),
-            (2, bay1, "Bay v Cove (2023-11-15 12:00:00)"),
-            (2, bay2, "Bay v Cove (2023-11-16 12:00:00)"),
-        ];
-        let body: String = progs
-            .iter()
-            .map(|(ch, start, title)| {
-                format!(
-                    r#"<programme start="{}" stop="{}" channel="e{ch}"><title>{title}</title></programme>"#,
-                    xmltv_stamp(*start, 0),
-                    xmltv_stamp(start + 7200, 0),
-                )
-            })
-            .collect();
-        epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
-        let hub = |now: i64| -> Vec<(i64, String, i64)> {
-            store::fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10)
-                .unwrap()
-                .into_iter()
-                .map(|r| (r.start, r.key, r.channels))
-                .collect()
-        };
-        let row = |start: i64, key: &str, n: i64| (start, key.to_string(), n);
-        assert_eq!(
-            hub(NOW),
-            [
-                row(m(60), "juniper v northwind", 2),
-                row(m(180), "harbour v summit", 2),
-                row(m(720), "quarry v ridge", 1),
-                row(bay1, "bay v cove", 1),
-                row(bay2, "bay v cove", 1),
-            ]
-        );
-
-        // The panel: the earliest airing and the one beside it, each at
-        // its time; the next first until both air, then a favourite.
-        store::toggle_favourite(&conn, "p", Kind::Live, 5).unwrap();
-        let airings = |now: i64| -> Vec<(String, i64)> {
-            store::fixture_channels(&conn, "p", now, (m(180), m(300), "harbour v summit"), 8)
-                .unwrap()
-                .0
-                .into_iter()
-                .map(|c| (c.name, c.start))
-                .collect()
-        };
-        assert_eq!(
-            airings(NOW),
-            [("Channel 3".into(), m(180)), ("Channel 5".into(), m(210))]
-        );
-        assert_eq!(
-            airings(m(225)),
-            [("Channel 5".into(), m(210)), ("Channel 3".into(), m(180))]
-        );
-        // A channel with two airings shows its earliest, and that one's
-        // slot (for the description), not the other's.
-        let (five, _) =
-            store::fixture_channels(&conn, "p", NOW, (m(180), m(300), "harbour v summit"), 8)
-                .unwrap();
-        assert!(five.iter().all(|c| c.slot == c.start), "{five:?}");
-        // Once the earliest airing ends the match leaves: the later ones
-        // are reruns.
-        assert!(!hub(m(301)).iter().any(|r| r.1 == "harbour v summit"));
-
-        // Counted and paged as rows.
-        let until = NOW + 48 * 3600;
-        assert_eq!(
-            store::fixture_count(&conn, "p", NOW, until, None).unwrap(),
-            5
-        );
-        assert_eq!(
-            store::fixture_count(&conn, "p", NOW, until, Some((bay1, "bay v cove"))).unwrap(),
-            3
-        );
-        let page = |after: Option<(i64, &str)>, skip| {
-            store::fixtures(&conn, "p", NOW, until, after, skip, 1)
-                .unwrap()
-                .into_iter()
-                .map(|r| r.start)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(page(None, 3), [bay1]);
-        assert_eq!(page(Some((m(180), "harbour v summit")), 0), [m(720)]);
-        assert_eq!(page(Some((m(180), "harbour v summit")), 2), [bay2]);
-        assert!(page(None, 5).is_empty());
+        let (run, _) = store::listed_channels(&conn, "p", NOW, "fake:cup\t3", 8).unwrap();
+        assert_eq!((run[0].start, run[0].slot), (kickoff, day + 26 * 3600));
     }
 
     /// Accents and filler words (ticket 09, the user's check): an
-    /// accented and a plain spelling at one time are one row, and a rerun
-    /// under another spelling is not a row.
+    /// accented and a plain spelling, and another without a filler word,
+    /// are one teams key.
     #[test]
-    fn hub_folds_accents_and_fillers() {
+    fn teams_keys_fold_accents_and_fillers() {
         let (_dir, mut conn) = db();
         let chans: Vec<String> = (1..=3)
             .map(|id| {
@@ -3738,23 +3299,15 @@ pub(crate) mod tests {
             })
             .collect();
         epg_import(&mut conn, format!("<tv>{body}</tv>").as_bytes()).unwrap();
-        let hub = |now: i64| -> Vec<(i64, String, i64)> {
-            store::fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10)
-                .unwrap()
-                .into_iter()
-                .map(|r| (r.start, r.key, r.channels))
-                .collect()
-        };
-        assert_eq!(
-            hub(NOW),
-            [(
-                m(60),
-                "harbour city v northwind atletico coast".to_string(),
-                2
-            )]
-        );
-        // Once the live airing ends, the rerun is not a row.
-        assert!(hub(m(181)).is_empty());
+        let keys: Vec<(i64, String)> = conn
+            .prepare("SELECT DISTINCT kickoff, fixture FROM programme ORDER BY 1")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let key = "harbour city v northwind atletico coast".to_string();
+        assert_eq!(keys, [(m(60), key.clone()), (m(300), key)]);
     }
 
     /// Channels `ch0.uk` .. for the fixture benchmarks, each with a guide.
@@ -3805,8 +3358,7 @@ pub(crate) mod tests {
     /// fixtures spread over the window (a sixth with one side respelled),
     /// in three competitions of three sports, so the rows are in sections
     /// (ticket 19), and darts followed from the guide (ticket 17);
-    /// the match, and the
-    /// schedule-first hub read by pages of 100, three times:
+    /// the match, and the hub read by pages of 100, three times:
     /// `cargo test --release listed_read_time -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -3926,7 +3478,7 @@ pub(crate) mod tests {
                 pages.push(p.elapsed().as_secs_f64() * 1000.0);
                 match page.last() {
                     Some(r) => {
-                        let sport = r.sport.clone().unwrap();
+                        let sport = r.sport.clone();
                         let place = sections.iter().find(|s| s.sport == sport).unwrap().place;
                         after = Some((place, sport, r.start, r.key.clone()))
                     }
@@ -3946,169 +3498,6 @@ pub(crate) mod tests {
                 pages[pages.len() - 1],
                 texts.len()
             );
-        }
-    }
-
-    /// Sports hub ticket 22: the guide-first hub read by pages of 100
-    /// while every fixture of a slot of the stress guide is live, 7.4k
-    /// rows at one kick-off; the jump to the last page, the count, and a
-    /// live row's place, as the minute tick reads it, three times:
-    /// `cargo test --release fixture_read_live_time -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn fixture_read_live_time() {
-        let (_dir, mut conn) = db();
-        bench_channels(&mut conn, BENCH_CHANNELS);
-        epg_import(&mut conn, Xmltv::new(BENCH_CHANNELS).with_fixtures()).unwrap();
-        // Half an hour into the first fixture slot after NOW.
-        let now = slot_start(54) + 1800;
-        let until = now + 48 * 3600;
-        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
-        for _ in 0..3 {
-            let (mut after, mut pages, mut live) = (None::<(i64, String)>, Vec::new(), 0);
-            loop {
-                let t = std::time::Instant::now();
-                let page = store::fixtures(
-                    &conn,
-                    "p",
-                    now,
-                    until,
-                    after.as_ref().map(|(s, k)| (*s, k.as_str())),
-                    0,
-                    100,
-                )
-                .unwrap();
-                pages.push(ms(t));
-                live += page.iter().filter(|r| r.start <= now).count();
-                let Some(last) = page.last() else { break };
-                after = Some((last.start, last.key.clone()));
-            }
-            pages.sort_by(f64::total_cmp);
-            let t = std::time::Instant::now();
-            let count = store::fixture_count(&conn, "p", now, until, None).unwrap();
-            let counted = ms(t);
-            let t = std::time::Instant::now();
-            let last = store::fixtures(&conn, "p", now, until, None, count - 100, 100).unwrap();
-            let jump = ms(t);
-            assert_eq!(last.len(), 100);
-            let middle = &store::fixtures(&conn, "p", now, until, None, live / 2, 1).unwrap()[0];
-            let t = std::time::Instant::now();
-            let place =
-                store::fixture_count(&conn, "p", now, until, Some((middle.start, &middle.key)))
-                    .unwrap();
-            let placed = ms(t);
-            assert_eq!(place, live / 2);
-            eprintln!(
-                "{count} rows, {live} live, {} pages: median {:.2} ms, max {:.2} ms; \
-                 count {counted:.1} ms; last page {jump:.1} ms; a live row's place {placed:.1} ms",
-                pages.len(),
-                pages[pages.len() / 2],
-                pages[pages.len() - 1],
-            );
-        }
-    }
-
-    /// Sports hub ticket 03: the hub's window (live and 48 h) read by pages
-    /// of 100 from the import above, about 40k rows:
-    /// `cargo test --release fixture_read_time -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn fixture_read_time() {
-        let (_dir, mut conn) = db();
-        bench_channels(&mut conn, BENCH_CHANNELS);
-        epg_import(&mut conn, Xmltv::new(BENCH_CHANNELS).with_fixtures()).unwrap();
-        let until = NOW + 48 * 3600;
-        let plan: Vec<String> = conn
-            .prepare(&format!(
-                "EXPLAIN QUERY PLAN {}",
-                store::fixtures_query(true, false)
-            ))
-            .unwrap()
-            .query_map(rusqlite::params!["p", 0, 1, 0, "", 100, 0], |r| r.get(3))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        eprintln!("plan: {plan:?}");
-        for _ in 0..3 {
-            let (mut rows, mut pages, mut slowest) = (0, Vec::new(), 0.0f64);
-            // Each page's sport icons (ticket 13), told as the rows are built.
-            let mut sports = Vec::new();
-            let mut after: Option<(i64, String)> = None;
-            let t = std::time::Instant::now();
-            loop {
-                let p = std::time::Instant::now();
-                let page = store::fixtures(
-                    &conn,
-                    "p",
-                    NOW,
-                    until,
-                    after.as_ref().map(|(s, k)| (*s, k.as_str())),
-                    0,
-                    100,
-                )
-                .unwrap();
-                let ms = p.elapsed().as_secs_f64() * 1000.0;
-                slowest = slowest.max(ms);
-                pages.push(ms);
-                let p = std::time::Instant::now();
-                for r in &page {
-                    std::hint::black_box(crate::fixture::sport([
-                        r.best.category.as_deref().unwrap_or_default(),
-                        r.competition.as_deref().unwrap_or_default(),
-                        &r.best.name,
-                        &r.title,
-                    ]));
-                }
-                sports.push(p.elapsed().as_secs_f64() * 1000.0);
-                let Some(last) = page.last() else { break };
-                after = Some((last.start, last.key.clone()));
-                rows += page.len();
-            }
-            pages.sort_by(f64::total_cmp);
-            sports.sort_by(f64::total_cmp);
-            eprintln!(
-                "{rows} rows in {} pages, {} ms in all; page median {:.2} ms, max {slowest:.2} ms; \
-                 a page's sports median {:.3} ms, max {:.3} ms",
-                pages.len(),
-                t.elapsed().as_millis(),
-                pages[pages.len() / 2],
-                sports[sports.len() / 2],
-                sports[sports.len() - 1],
-            );
-            // What opening the hub reads (ticket 04): the count, the first
-            // page, and the last page by offset from the top, as `G` does.
-            let t = std::time::Instant::now();
-            let count = store::fixture_count(&conn, "p", NOW, until, None).unwrap();
-            let counted = t.elapsed();
-            let t = std::time::Instant::now();
-            store::fixtures(&conn, "p", NOW, until, None, 0, 100).unwrap();
-            let first = t.elapsed();
-            let t = std::time::Instant::now();
-            let last = store::fixtures(&conn, "p", NOW, until, None, count - 50, 100).unwrap();
-            assert_eq!(last.len(), 50);
-            eprintln!(
-                "count {count} in {:.1} ms, first page {:.2} ms, last page by offset {:.1} ms",
-                counted.as_secs_f64() * 1000.0,
-                first.as_secs_f64() * 1000.0,
-                t.elapsed().as_secs_f64() * 1000.0,
-            );
-            // The filter (ticket 06): its texts read on `/`, then a match
-            // per keystroke.
-            let t = std::time::Instant::now();
-            let hub = crate::search::Fixtures::read(&conn, "p", NOW, until).unwrap();
-            assert_eq!(hub.rows.len(), count);
-            eprint!(
-                "filter texts in {:.1} ms;",
-                t.elapsed().as_secs_f64() * 1000.0
-            );
-            let mut search = crate::search::Search::new();
-            for query in ["t", "te", "team 9", "league 4 team 27", "channel 1234"] {
-                let t = std::time::Instant::now();
-                let n = hub.matching(&mut search, query).len();
-                let ms = t.elapsed().as_secs_f64() * 1000.0;
-                eprint!(" {query:?} {n} in {ms:.1} ms;");
-            }
-            eprintln!();
         }
     }
 

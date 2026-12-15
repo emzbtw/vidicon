@@ -90,23 +90,21 @@ that sends it back with a 304 (EPG sources ticket 03);
 `/epg/other.xml.xz` is the second feed again, xz-compressed and on time,
 for the playlist below (M3U ticket 05).
 
-The provider's own guide has fixtures too (sports hub ticket 04), so
-the sports hub (`b`) has rows: every `Football Tonight` is a match in
-`/epg/fixtures.xml`'s title shapes, chosen by its start, so channels
-airing one at the same time carry the same match (`+2` in the hub),
-every other channel writing `v` as `vs`, and one match in five all in
-capitals (sports hub ticket 12). Its competitions, `Coast Rugby
-League` and `Northern Hockey Cup`, and the sport channels' names
-(`NORTHWIND SPORT CRICKET`) tell the rows' sports, so the hub shows
-sport icons, and the neutral icon on the rest (ticket 13). With a
-channel count, the generated channels' `Football Tonight`, `Rugby Weekly`, `Boxing
-Night` and `Racing Replay` are matches too, chosen by start and
-channel pair: about 38k hub rows at 50,000 channels before sports hub
-ticket 09, fewer now, as the same pair of teams within 48 h reads as a
-rerun. The teams are 12 places with club words (`Harbour Rovers`).
+The provider's own guide has fixtures too (sports hub ticket 04), for
+the hub to find the schedule source's matches in: every `Football
+Tonight` is a match in `/epg/fixtures.xml`'s title shapes, chosen by
+its start, so channels airing one at the same time carry the same match
+(`+2` in the hub), every other channel writing `v` as `vs`, and one
+match in five all in capitals (sports hub ticket 12). Its competitions,
+`Coast Rugby League` and `Northern Hockey Cup`, and the sport channels'
+names (`NORTHWIND SPORT CRICKET`) tell the fixtures' sports (ticket
+13). With a channel count, the generated channels' `Football Tonight`,
+`Rugby Weekly`, `Boxing Night` and `Racing Replay` are fixtures too,
+chosen by start and channel pair: the stress guide for
+`docs/perf/sports-hub.md`. The teams are 12 places with club words (`Harbour Rovers`).
 
 `/schedule/<competition>/scoreboard?dates=YYYYMMDD` is a schedule
-source for the schedule-first hub (sports hub ticket 19), in ESPN's
+source for the hub (sports hub ticket 19), in ESPN's
 scoreboard shape: a third of the screenshot set's `Football Tonight`
 matches, each in one of five invented competitions by its teams, those
 with a kick-off in the title left out. Builds with the `devtools`
@@ -232,8 +230,8 @@ vidicon --play --screenshot docs/screenshots/main-guide.png \
   real `ffmpeg` (the airing one records from the demo provider) and
   `recordings_dir` as for `player-recording`;
   `sports-hub`: with the `follow` list above in `config.toml`, once the
-  first run has fetched the schedules, 10 `jk` pairs, then `b jjjjj`
-  (a live rugby match on two channels);
+  first run has fetched the schedules, 10 `jk` pairs, then `b` (the
+  first live match; which sport is live depends on the time of day);
   `player-recording`: `jjjjjjj<Enter>`, then `R` and about 5 s of `jk`
   pairs, with `recordings_dir = "/tmp/Videos/Vidicon"` in `config.toml`
   (the status bar shows the path);

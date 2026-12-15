@@ -30,7 +30,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: vidicon [--credentials <path>]";
 #[cfg(feature = "devtools")]
-const DEV_USAGE: &str = " [--screenshot <path>] [--keys <sequence>] [--play] [--probe-archive <stream_id>] [--probe-tables <id,...>] [--probe-vod] [--probe-alternates] [--probe-pause <stream_id>] [--probe-blackout <stream_id>] [--probe-epg <url-or-path>] [--probe-m3u <url-or-path>] [--probe-fixtures [url-or-path] [--poll]] [--probe-runs] [--probe-fixtures-list <path>] [--probe-followed <path>] [--probe-listed]";
+const DEV_USAGE: &str = " [--screenshot <path>] [--keys <sequence>] [--play] [--probe-archive <stream_id>] [--probe-tables <id,...>] [--probe-vod] [--probe-alternates] [--probe-pause <stream_id>] [--probe-blackout <stream_id>] [--probe-epg <url-or-path>] [--probe-m3u <url-or-path>] [--probe-fixtures [url-or-path] [--poll]] [--probe-followed <path>] [--probe-listed]";
 #[cfg(not(feature = "devtools"))]
 const DEV_USAGE: &str = "";
 
@@ -64,13 +64,11 @@ fn run() -> Result<(), String> {
         mut m3u,
         mut fixtures,
         mut poll,
-        mut runs,
-        mut fixtures_list,
         mut followed,
         mut listed,
     ) = (
-        None, None, false, None, None, false, false, None, None, None, None, None, false, false,
-        None, None, false,
+        None, None, false, None, None, false, false, None, None, None, None, None, false, None,
+        false,
     );
     let mut args = std::env::args_os().skip(1).peekable();
     while let Some(arg) = args.next() {
@@ -165,12 +163,6 @@ fn run() -> Result<(), String> {
             #[cfg(feature = "devtools")]
             Some("--poll") => poll = true,
             #[cfg(feature = "devtools")]
-            Some("--probe-runs") => runs = true,
-            #[cfg(feature = "devtools")]
-            Some("--probe-fixtures-list") => {
-                fixtures_list = Some(value()?.to_string_lossy().into_owned())
-            }
-            #[cfg(feature = "devtools")]
             Some("--probe-followed") => followed = Some(value()?.to_string_lossy().into_owned()),
             #[cfg(feature = "devtools")]
             Some("--probe-listed") => listed = true,
@@ -245,17 +237,6 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "devtools")]
     if let Some(source) = fixtures {
         return rt.block_on(probe::fixtures(source, poll));
-    }
-    #[cfg(feature = "devtools")]
-    if runs {
-        return probe::runs(credentials.as_ref().map_err(|setup| setup.message(&path))?);
-    }
-    #[cfg(feature = "devtools")]
-    if let Some(list) = fixtures_list {
-        return probe::fixtures_list(
-            credentials.as_ref().map_err(|setup| setup.message(&path))?,
-            &list,
-        );
     }
     #[cfg(feature = "devtools")]
     if let Some(list) = followed {

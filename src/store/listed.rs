@@ -1,6 +1,6 @@
 //! Listed events for followed competitions (sports hub ticket 16): what
 //! the schedule fetch stores, how each provider's guide is matched to it,
-//! and the schedule-first hub's rows.
+//! and the hub's rows.
 
 use super::{
     FixtureChannel, FixtureRow, FixtureText, LONGEST_MATCH, MATCH_LENGTH, MATCH_STOP, NOT_HIDDEN,
@@ -482,7 +482,7 @@ fn sessions_from() -> String {
     )
 }
 
-/// The schedule-first hub's rows (SPEC 8.2) as `r`: listed events
+/// The hub's rows (SPEC 8.2) as `r`: listed events
 /// starting before `?3` with an airing on a shown channel, one row each.
 /// A row starts at the event's start and ends its sport's length after
 /// it ([`SPORT_LENGTHS`], ticket 21), whether its airings end before or
@@ -495,10 +495,7 @@ fn sessions_from() -> String {
 /// latest start first, then those to come by start; a section's place is
 /// its least rank: its latest live start, or with none live its next
 /// start (ticket 22). A session from the guide
-/// (ticket 17) is read through its programmes. Categories marked sport
-/// (ticket 10) do not apply: the listing already says it is a match, and
-/// on the user's providers 9 of 22 and 9 of 46 rows aired only on
-/// channels no sport word names (`--probe-listed`, 2026-12-13).
+/// (ticket 17) is read through its programmes.
 fn listed_rows() -> String {
     let sport = sport_of_event();
     format!(
@@ -559,7 +556,7 @@ fn rank(start: i64, now: i64) -> i64 {
     if start <= now { -start } else { start }
 }
 
-/// [`super::fixtures`] for the schedule-first hub: up to `limit` listed
+/// The hub's rows (sports hub tickets 16 and 25): up to `limit` listed
 /// events with an airing, in the order of [`listed_rows`], after `after`
 /// and then `skip` more. A row's competition is its source's name for it;
 /// its channels are its matched airings' ([`listed_channels`]).
@@ -614,13 +611,13 @@ pub fn listed_fixtures(
                 key,
                 title,
                 channels,
-                sport: Some(sport),
+                sport,
             })
         })
         .collect()
 }
 
-/// A section of the schedule-first hub (ticket 19): a sport, the earliest
+/// A section of the hub (ticket 19): a sport, the earliest
 /// start of its rows, where it comes, and how many rows it has.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListedSection {
@@ -632,7 +629,7 @@ pub struct ListedSection {
     pub rows: usize,
 }
 
-/// The schedule-first hub's sections for the window, in order.
+/// The hub's sections for the window, in order.
 pub fn listed_sections(
     conn: &Connection,
     provider_id: &str,
@@ -694,8 +691,8 @@ pub fn listed_count(
     .map(|n| n as usize)
 }
 
-/// [`super::fixture_channels`] for a listed row `key`: the shown channels
-/// with one of its matched airings not yet ended, or any while the row
+/// Up to `limit` of the channels airing listed row `key`, and how many
+/// there are: the shown channels with one of its matched airings not yet ended, or any while the row
 /// has not ended (ticket 21), live first, then by start, a favourite
 /// first at one start, ended last.
 pub fn listed_channels(
@@ -780,7 +777,7 @@ pub fn listed_channels(
     Ok((channels, total))
 }
 
-/// [`super::fixture_texts`] for the schedule-first hub: every listed row
+/// What the hub's filter matches (sports hub ticket 06): every listed row
 /// in the window, by section's first start, sport, start and key, with
 /// its channels' names.
 pub fn listed_texts(
@@ -844,7 +841,7 @@ pub fn listed_texts(
 }
 
 /// One airing of a listed event on a shown channel, for
-/// `--probe-listed`: whether the sport-category filter would keep it.
+/// `--probe-listed`.
 #[cfg(feature = "devtools")]
 pub struct ListedAiring {
     /// The row's key, as [`listed_fixtures`] gives it.
@@ -861,14 +858,10 @@ pub struct ListedAiring {
     pub fixture: String,
     pub home: Vec<String>,
     pub away: Vec<String>,
-    /// The channel is in a category marked sport.
-    pub marked: bool,
-    pub category: Option<String>,
-    pub channel: String,
 }
 
-/// Every airing the schedule-first hub would show for `provider_id` from
-/// `now` to `until`, without the sport-category filter (`--probe-listed`).
+/// Every airing the hub would show for `provider_id` from `now` to
+/// `until` (`--probe-listed`).
 /// With `ended`, those that ended before `now` too.
 #[cfg(feature = "devtools")]
 pub fn listed_airings(
@@ -886,11 +879,7 @@ pub fn listed_airings(
     };
     conn.prepare(&format!(
         "SELECT {KEY}, e.start, p.start, p.stop, p.title, p.fixture,
-             e.home_keys, e.away_keys,
-             c.category_id IN ({MARKED}),
-             (SELECT k.name FROM category k
-              WHERE k.provider_id = ?1 AND k.kind = 'live' AND k.category_id = c.category_id),
-             c.name, p.kickoff,
+             e.home_keys, e.away_keys, p.kickoff,
              {SPORT}
          FROM listed_event e
          CROSS JOIN listed_airing m
@@ -904,7 +893,6 @@ pub fn listed_airings(
            AND {NOT_HIDDEN} AND {NOT_RULED}
          ORDER BY e.start, {KEY}",
         AIRING = airing("p"),
-        MARKED = super::MARKED,
         SPORT = sport_of_event(),
     ))?
     .query_map(params![provider_id, now, until, ended], |r| {
@@ -917,11 +905,8 @@ pub fn listed_airings(
             fixture: r.get(5)?,
             home: split(r.get(6)?),
             away: split(r.get(7)?),
-            marked: r.get::<_, Option<bool>>(8)?.unwrap_or(false),
-            category: r.get(9)?,
-            channel: r.get(10)?,
-            kickoff: r.get(11)?,
-            sport: r.get(12)?,
+            kickoff: r.get(8)?,
+            sport: r.get(9)?,
         })
     })?
     .collect()

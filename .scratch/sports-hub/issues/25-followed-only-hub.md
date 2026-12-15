@@ -1,6 +1,6 @@
 # 25: The followed-only hub
 
-Status: open. Blocked by: none.
+Status: done. Blocked by: none. Started from `49f3e18`.
 
 ## Goal
 
@@ -109,9 +109,10 @@ titles.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] `--probe-followed` and `--probe-listed` run on the user's data
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] `--probe-followed` and `--probe-listed` run on the user's data
   after the change.
-- [ ] Screenshot retaken.
-- [ ] `code-review` of the ticket's diff; findings fixed.
-- [ ] Checked by the user.
+- [x] Screenshot retaken.
+- [x] `code-review` of the ticket's diff; findings fixed.
+- [x] Checked by the user.
+

@@ -50,7 +50,7 @@ export struct CategoryItem { name: string }
 // A category in manage mode (ticket 20); `overridden` when its own override,
 // not the rules, shows or hides it.
 // `channels` reads `15 of 20` once name rules hide some.
-export struct ManageItem { name: string, shown: bool, overridden: bool, sport: bool, channels: string }
+export struct ManageItem { name: string, shown: bool, overridden: bool, channels: string }
 // A channel name rule (ticket 25) and how many channels in shown categories
 // it hides.
 export struct NameRuleItem { pattern: string, hidden: int }
@@ -94,11 +94,11 @@ export struct GuideTick { label: string, x: float }
 // `title` the match, its competition and channels left to the detail
 // panel (the badge or icon and the panel say them); `sport` the match's
 // sport icon, a place in
-// `SportTile`'s icons, 0 the neutral one (sports hub ticket 13). In the
-// schedule-first hub a row's `badge` is its competition's short code, in
-// the icon's place, tinted by `tint`, a place in `Palette.tints`; and a
-// `heading` item starts each sport's section: its icon (`sport`), name
-// (`title`), `count` and `next` kick-off (sports hub ticket 19).
+// `SportTile`'s icons, 0 the neutral one (sports hub ticket 13). A row's
+// `badge` is its competition's short code, in the icon's place, tinted by
+// `tint`, a place in `Palette.tints`; and a `heading` item starts each
+// sport's section: its icon (`sport`), name (`title`), `count` and `next`
+// kick-off (sports hub ticket 19).
 export struct HubItem {
     when: string, day: string, live: bool, progress: float, title: string,
     sport: int, badge: string, tint: int,
@@ -1051,18 +1051,17 @@ export component AppWindow inherits Window {
     // `b`: the sports hub (SPEC 8.2) in place of the three panes, its
     // fixtures, the selected one and `1204 fixtures`.
     in property <bool> hub-open;
-    // The header's line: which hub, Tab, failed schedules (ticket 16).
+    // The header's line: the window, or schedules being fetched, and
+    // failed schedules (tickets 16 and 25).
     in property <string> hub-note: "Live now and the next 48 h";
-    in property <bool> hub-listed;
+    // What the hub says with no rows and no filter (ticket 25).
+    in property <string> hub-empty;
     in property <[HubItem]> hub-rows;
     in property <int> hub-selected;
     in property <string> hub-count;
     // The hub's filter (sports hub ticket 06), as the grid's.
     in property <bool> hub-searching;
     in property <string> hub-query;
-    // No category is marked sport, so the hub lists every one's fixtures
-    // (sports hub ticket 10).
-    in property <bool> hub-every-category: true;
     in property <HubDetail> hub-detail;
     // `o` (ticket 05): every channel airing the match, keys on `hub-channel`.
     in property <bool> hub-channels-open;
@@ -1126,9 +1125,6 @@ export component AppWindow inherits Window {
     callback manage-select(int);
     callback manage-select-kind(int);
     callback manage-toggle(int);
-    // Ctrl+S or the `Sport` pill on Live: marks a category as sport for the
-    // hub, or unmarks it (sports hub ticket 10).
-    callback manage-sport(int);
     callback manage-rule();
     callback remove-rule(int);
     callback manage-name-rule();
@@ -2150,28 +2146,6 @@ export component AppWindow inherits Window {
                                             overflow: elide;
                                             horizontal-stretch: 1;
                                         }
-                                        // Marked sport for the hub; a click
-                                        // toggles it. Live only.
-                                        if manage-kind == 0 : Rectangle {
-                                            width: 66px;
-                                            height: 26px;
-                                            y: (parent.height - self.height) / 2;
-                                            border-radius: 13px;
-                                            border-width: 1px;
-                                            border-color: m.sport ? Palette.accent : Palette.line;
-                                            background: sport-area.has-hover ? Palette.hover : transparent;
-                                            sport-area := TouchArea {
-                                                mouse-cursor: MouseCursor.pointer;
-                                                clicked => { manage-sport(i); }
-                                            }
-                                            Text {
-                                                text: m.sport ? "● Sport" : "○ Sport";
-                                                font-size: 12px;
-                                                font-weight: 600;
-                                                color: m.sport ? Palette.accent : Palette.dim;
-                                                vertical-alignment: center;
-                                            }
-                                        }
                                         if m.overridden : Text {
                                             text: "override";
                                             font-size: 11px;
@@ -2197,7 +2171,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: "↑↓ move  ·  " + (has-vod ? "Tab kind  ·  " : "")
                                 + "Enter shows or hides  ·  Ctrl+Enter adds the filter as a rule  ·  "
-                                + (manage-kind == 0 ? "Ctrl+H hides names with it  ·  Ctrl+K keeps it as a tag  ·  Ctrl+S sport  ·  " : "")
+                                + (manage-kind == 0 ? "Ctrl+H hides names with it  ·  Ctrl+K keeps it as a tag  ·  " : "")
                                 + "Esc done";
                             font-size: 12px;
                             color: Palette.dim;
@@ -3151,8 +3125,7 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
                 Text {
-                    text: hub-note
-                        + (hub-every-category ? "  ·  every category: mark sport ones in the list with e, then Ctrl+S" : "");
+                    text: hub-note;
                     font-size: 13px;
                     color: Palette.dim;
                     vertical-alignment: center;
@@ -3321,11 +3294,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 if hub-open && hub-rows.length == 0 : Text {
-                    text: hub-query != "" ? "No fixtures match."
-                        : hub-listed ? "No followed match airs live or in the next 48 h. Tab shows every match."
-                        : hub-every-category
-                        ? "No fixtures in the guide, live or in the next 48 h."
-                        : "No fixtures in the categories marked sport, live or in the next 48 h.";
+                    text: hub-query != "" ? "No fixtures match." : hub-empty;
                     color: Palette.dim;
                 }
             }

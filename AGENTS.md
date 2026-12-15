@@ -137,36 +137,18 @@ active M3U provider's header feeds from the database as `feed 1`,
 `feed 2`, so no URL lands on the command line. `--poll` then fetches
 each every 30 min for 9 h, conditionally, one line per poll (sports hub
 ticket 01).
-`--probe-runs` counts, from the database alone, every provider's event
-channel runs (one fixture back to back on one channel): their length,
-the date and time shapes in their titles, where the kick-off falls
-against the slots and now, and the hub's rows; then the matches by
-teams: replays among the stored fixtures, keys that still split, title
-kick-offs that disagree, and the later airings one row per match leaves
-out (reruns, airings beside it, series); then the upcoming rows by
-what could mark a rerun (channel kind, guide reach, spellings, the
-channel's reruns, hour); then the hub's rows by which source's words
-tell their sport (category, competition, channel, title). Counts and
-title shapes (letters as `a`, digits as `9`) only (sports hub tickets
-07, 09 and 13).
-`--probe-fixtures-list <path>` matches the hub's rows against an
-outside fixtures list in a JSON file a script fetched (`{"events":
-[{"sport", "league", "start", "sides"}]}`, start in UTC) and prints
-counts only: rows matched exactly and loosely by kind of competition,
-and where matched airings fall against the listed kick-off (sports hub
-ticket 11, `research/fixtures-sources.md`). It fetches nothing.
-`--probe-followed <path>` reads the same format with sessions added
-(`{"sport", "league", "start", "session"}`) for the followed
-competitions: listed events with an airing at the start, reruns, the
-hub's rows in those competitions by how they match, and darts, snooker
-and F1 programmes by words, title shape and start hour, against listed
-sessions where there are any (sports hub ticket 15). Counts only; it
-fetches nothing.
-`--probe-listed` counts, from the database alone, the schedule-first
-hub's airings by whether their channel is in a category marked sport,
-or with none marked, whether the channel's category or name has a
-sport word; then by start against the listed start, length, sides
-named and title shape (sports hub ticket 16).
+`--probe-followed <path>` reads a list of followed competitions' events
+in a JSON file a script fetched (`{"events": [{"sport", "league",
+"start", "sides"} | {"sport", "league", "start", "session"}]}`, start
+in UTC) and prints counts only: listed events with an airing at the
+start, reruns, and darts, snooker and F1 programmes by words, title
+shape and start hour, against listed sessions where there are any
+(sports hub ticket 15). It fetches nothing.
+`--probe-listed` counts, from the database alone, the hub's airings by
+start against the listed start, length, sides named and title shape
+(sports hub ticket 16).
+`docs/adding-sports.md` says how to add a competition, a sport, a
+schedule source or a sport icon, and which of these probes to run first.
 
 `VIDICON_FPS=1` scrolls one row per frame (after any `--keys`) and prints
 frame stats every second; `VIDICON_FPS=time` in the guide grid moves the

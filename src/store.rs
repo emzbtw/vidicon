@@ -540,6 +540,9 @@ const MIGRATIONS: &[&str] = &[
          event_id TEXT NOT NULL,
          PRIMARY KEY (provider_id, epg_channel_id, start)) WITHOUT ROWID;
      CREATE INDEX listed_programme_event ON listed_programme (provider_id, follow, event_id);",
+    // 43: the hub lists followed competitions only (sports hub ticket 25),
+    // so the sport marks of migration 38 go.
+    "DROP TABLE category_sport;",
 ];
 
 mod listed;
@@ -942,8 +945,6 @@ pub struct ManagedCategory {
     pub shown: bool,
     /// Shown or hidden by its own override rather than by the rules.
     pub overridden: bool,
-    /// Marked as sport, for the hub (sports hub ticket 10). Live only.
-    pub sport: bool,
     /// How many channels, movies or series it holds.
     pub titles: i64,
     /// Of `titles`, how many the channel rules hide.
@@ -971,14 +972,11 @@ pub fn managed_categories(
             "SELECT k.category_id, k.name, k.shown, o.shown IS NOT NULL,
                     (SELECT count(*) FROM {table} c
                      WHERE c.provider_id = k.provider_id AND c.category_id = k.category_id),
-                    {hidden}, s.category_id IS NOT NULL
+                    {hidden}
              FROM category k
              LEFT JOIN category_override o
                  ON o.provider_id = k.provider_id AND o.kind = k.kind
                 AND o.category_id = k.category_id
-             LEFT JOIN category_sport s
-                 ON s.provider_id = k.provider_id AND s.kind = k.kind
-                AND s.category_id = k.category_id
              WHERE k.provider_id = ?1 AND k.kind = ?2 ORDER BY k.sort",
             table = kind.table(),
         ))?
@@ -990,7 +988,6 @@ pub fn managed_categories(
                 overridden: r.get(3)?,
                 titles: r.get(4)?,
                 hidden: r.get(5)?,
-                sport: r.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1289,36 +1286,6 @@ pub fn toggle_category(
     Ok(!shown)
 }
 
-/// Marks a live category as sport for the hub, or unmarks it (sports hub
-/// ticket 10). Returns whether it is now marked.
-pub fn toggle_sport(
-    conn: &Connection,
-    provider_id: &str,
-    category_id: &str,
-) -> rusqlite::Result<bool> {
-    let removed = conn.execute(
-        "DELETE FROM category_sport WHERE provider_id = ?1 AND kind = 'live' AND category_id = ?2",
-        params![provider_id, category_id],
-    )?;
-    if removed > 0 {
-        return Ok(false);
-    }
-    let added = conn.execute(
-        "INSERT INTO category_sport (provider_id, kind, category_id, name)
-         SELECT provider_id, kind, category_id, name FROM category
-         WHERE provider_id = ?1 AND kind = 'live' AND category_id = ?2",
-        params![provider_id, category_id],
-    )?;
-    Ok(added > 0)
-}
-
-/// Whether any of the provider's live categories is marked sport, so the
-/// hub lists only their channels' matches.
-pub fn any_sport(conn: &Connection, provider_id: &str) -> rusqlite::Result<bool> {
-    conn.prepare_cached(&format!("SELECT EXISTS ({MARKED})"))?
-        .query_row([provider_id], |r| r.get(0))
-}
-
 /// How category rules compare names: case-insensitive, and
 /// compatibility-folded so a rule typed `hd` also matches a name tagged `ᴴᴰ`.
 pub fn fold(s: &str) -> String {
@@ -1469,32 +1436,22 @@ fn apply_category_rules(tx: &Connection, provider_id: &str) -> rusqlite::Result<
 }
 
 /// Like the favourites fallback (SPEC 5), inside an import's transaction:
-/// an override or sport mark of `kind` whose category is gone moves to the
-/// one category of that kind with the same [`name_norm`]. Otherwise it
-/// stays, in case the category comes back. Then their names are brought up
-/// to date, for the next ID change.
-fn repoint_category_marks(tx: &Connection, provider_id: &str, kind: Kind) -> rusqlite::Result<()> {
-    for table in ["category_override", "category_sport"] {
-        repoint_by_name(tx, table, provider_id, kind)?;
-    }
-    Ok(())
-}
-
-/// [`repoint_category_marks`] for one table, `category_override` or
-/// `category_sport`.
-fn repoint_by_name(
+/// an override of `kind` whose category is gone moves to the one category
+/// of that kind with the same [`name_norm`]. Otherwise it stays, in case
+/// the category comes back. Then the overrides' names are brought up to
+/// date, for the next ID change.
+fn repoint_category_overrides(
     tx: &Connection,
-    table: &str,
     provider_id: &str,
     kind: Kind,
 ) -> rusqlite::Result<()> {
     let stale: Vec<(String, String)> = tx
-        .prepare(&format!(
-            "SELECT category_id, name FROM {table} o WHERE provider_id = ?1 AND kind = ?2
+        .prepare(
+            "SELECT category_id, name FROM category_override o WHERE provider_id = ?1 AND kind = ?2
              AND NOT EXISTS (SELECT 1 FROM category k
                              WHERE k.provider_id = o.provider_id AND k.kind = o.kind
-                               AND k.category_id = o.category_id)"
-        ))?
+                               AND k.category_id = o.category_id)",
+        )?
         .query_map(params![provider_id, kind], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     if !stale.is_empty() {
@@ -1510,28 +1467,22 @@ fn repoint_by_name(
             };
             // The new id has an override of its own: that one wins.
             tx.execute(
-                &format!(
-                    "UPDATE OR IGNORE {table} SET category_id = ?4
-                     WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3"
-                ),
+                "UPDATE OR IGNORE category_override SET category_id = ?4
+                 WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3",
                 params![provider_id, kind, old, new],
             )?;
             tx.execute(
-                &format!(
-                    "DELETE FROM {table} WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3"
-                ),
+                "DELETE FROM category_override WHERE provider_id = ?1 AND kind = ?2 AND category_id = ?3",
                 params![provider_id, kind, old],
             )?;
         }
     }
     tx.execute(
-        &format!(
-            "UPDATE {table} SET name = k.name FROM category k
-             WHERE {table}.provider_id = ?1 AND {table}.kind = ?2
-               AND k.provider_id = {table}.provider_id
-               AND k.kind = {table}.kind
-               AND k.category_id = {table}.category_id"
-        ),
+        "UPDATE category_override SET name = k.name FROM category k
+         WHERE category_override.provider_id = ?1 AND category_override.kind = ?2
+           AND k.provider_id = category_override.provider_id
+           AND k.kind = category_override.kind
+           AND k.category_id = category_override.category_id",
         params![provider_id, kind],
     )?;
     Ok(())
@@ -1542,21 +1493,6 @@ fn repoint_by_name(
 /// indexes carry `category_id`, so no channel row is read.
 const NOT_HIDDEN: &str = "(category_id IS NULL OR category_id NOT IN
      (SELECT category_id FROM category WHERE provider_id = ?1 AND kind = 'live' AND NOT shown))";
-
-/// The live categories of provider `?1` marked sport and still listed
-/// (sports hub ticket 10). A mark whose category is gone, kept in case it
-/// comes back, does not count.
-const MARKED: &str = "SELECT s.category_id FROM category_sport s
-     JOIN category k ON k.provider_id = s.provider_id AND k.kind = s.kind
-                    AND k.category_id = s.category_id
-     WHERE s.provider_id = ?1 AND s.kind = 'live'";
-
-/// A channel `ch` the hub lists matches on: in a [`MARKED`] category, or
-/// any when none is. Both sets are built once per query and hold a few
-/// dozen rows at most.
-fn in_sport(ch: &str) -> String {
-    format!("(NOT EXISTS ({MARKED}) OR {ch}.category_id IN ({MARKED}))")
-}
 
 /// A channel no channel rule hides. Like [`NOT_HIDDEN`], a set built once
 /// per query, from `channel_hidden`, which holds hidden channels only.
@@ -2519,9 +2455,6 @@ pub fn programmes(
 const MATCH_STOP: &str = "iif(p.kickoff_from_title, p.kickoff + 7200, p.stop)";
 const _: () = assert!(MATCH_LENGTH == 7200, "MATCH_STOP's 7200 is MATCH_LENGTH");
 
-/// A hub row after the key `(?4, ?5)`.
-const AFTER: &str = "(p.kickoff, p.fixture) > (?4, ?5)";
-
 /// A match that started this long ago has ended: fixture programmes are
 /// 2 h (6.1). The hub reads from `now` less this, so the index skips the
 /// past days the guide keeps and the weeks-old matches event channels
@@ -2547,71 +2480,13 @@ fn airing(x: &str) -> String {
     )
 }
 
-/// How far back an airing of the same teams makes a later one the same
-/// match (ticket 09, SPEC 6.1): reruns came up to two days after.
-const SAME_MATCH: i64 = 48 * 3600;
-
-/// Title kick-offs this far apart are two matches of the same teams, a
-/// series, not a rerun (ticket 09).
-const SERIES: i64 = 6 * 3600;
-
-/// The sports hub's rows (SPEC 8.2), grouped: airings whose match is on
-/// now or starts before until, on the provider's shown channels, read
-/// through each channel's `guide_id` so each source's order and pins
-/// apply. A row is a `(kickoff, fixture)`: a match's earliest airing,
-/// across the channels airing it then (ticket 09). One with an earlier
-/// airing of the same teams, on any shown channel, in the [`SAME_MATCH`]
-/// before it is left out: a rerun if that one ended before it started,
-/// else an airing beside it, which [`fixture_channels`] lists. Titles with
-/// kick-offs [`SERIES`] apart are two matches. That lookup is per row,
-/// after grouping: per programme, an event channel's 13 to 24 slots each,
-/// it took pages to 15 ms on the user's data, against 9. `?1` provider,
-/// `?2` now; `and`, the caller's own conditions, comes before the lookups,
-/// with the bounds on the kick-off: SQLite seeks on one upper bound of
-/// those given, so each caller gives one (ticket 22).
-fn hub_from(and: &str) -> String {
-    format!(
-        "FROM programme p
-         JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
-         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL
-           AND {MATCH_STOP} > ?2
-           AND {and}
-           AND {AIRING_P}
-           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}
-         GROUP BY p.kickoff, p.fixture
-         HAVING NOT EXISTS (
-               SELECT 1 FROM programme e INDEXED BY programme_teams
-               WHERE e.provider_id = p.provider_id AND e.fixture = p.fixture
-                 AND e.kickoff < p.kickoff AND e.kickoff >= p.kickoff - {SAME_MATCH}
-                 -- p.kickoff_from_title is one programme's of the row: a row
-                 -- of a title's kick-off and a start at the same time is rare.
-                 AND NOT (e.kickoff_from_title AND p.kickoff_from_title
-                          AND e.kickoff <= p.kickoff - {SERIES})
-                 AND {AIRING_E}
-                 -- An airing on a hidden channel, or with categories marked
-                 -- outside them, is not the hub's, so it hides no row
-                 -- (ticket 10 review, milestone review).
-                 AND EXISTS (SELECT 1 FROM channel g
-                             WHERE g.provider_id = e.provider_id
-                               AND g.guide_id = e.epg_channel_id AND g.shown
-                               AND (g.category_id IS NULL OR g.category_id NOT IN
-                                    (SELECT category_id FROM category
-                                     WHERE provider_id = ?1 AND kind = 'live' AND NOT shown))
-                               AND {SPORT_G}))",
-        AIRING_P = airing("p"),
-        AIRING_E = airing("e"),
-        IN_SPORT = in_sport("c"),
-        SPORT_G = in_sport("g"),
-    )
-}
-
-/// A fixture programme for `--probe-runs`: `(guide_id, fixture, start,
-/// stop, title, kickoff, kickoff_from_title)`.
+/// A fixture programme for `--probe-followed`: `(guide_id, fixture,
+/// start, stop, title, kickoff, kickoff_from_title)`.
 #[cfg(feature = "devtools")]
 pub(crate) type HubSlot = (String, String, i64, i64, String, i64, bool);
 
 /// Every fixture programme on a shown channel in `from..until`, by
-/// channel, fixture and start: `--probe-runs` (sports hub ticket 07).
+/// channel, fixture and start: `--probe-followed` (sports hub ticket 15).
 #[cfg(feature = "devtools")]
 pub(crate) fn hub_slots(
     conn: &Connection,
@@ -2675,84 +2550,6 @@ pub(crate) fn programmes_with_words(
     .collect()
 }
 
-/// Each guide id's shown channels' live category names, `None` for a
-/// channel whose category the provider does not list: `--probe-runs`
-/// (sports hub ticket 10).
-#[cfg(feature = "devtools")]
-pub(crate) fn guide_categories(
-    conn: &Connection,
-    provider_id: &str,
-) -> rusqlite::Result<std::collections::HashMap<String, Vec<Option<String>>>> {
-    let mut out: std::collections::HashMap<String, Vec<Option<String>>> =
-        std::collections::HashMap::new();
-    let mut stmt = conn.prepare(&format!(
-        "SELECT c.guide_id, k.name FROM channel c
-         LEFT JOIN category k ON k.provider_id = c.provider_id AND k.kind = 'live'
-             AND k.category_id = c.category_id
-         WHERE c.provider_id = ?1 AND c.guide_id IS NOT NULL
-           AND (k.shown IS NULL OR k.shown) AND {NOT_RULED}"
-    ))?;
-    let rows = stmt.query_map([provider_id], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-    })?;
-    for row in rows {
-        let (guide, name) = row?;
-        out.entry(guide).or_default().push(name);
-    }
-    Ok(out)
-}
-
-/// Each guide channel's earliest stored programme: `--probe-runs`
-/// (sports hub ticket 09), to see whether an earlier airing could be out
-/// of reach.
-#[cfg(feature = "devtools")]
-pub(crate) fn guide_reach(
-    conn: &Connection,
-    provider_id: &str,
-) -> rusqlite::Result<std::collections::HashMap<String, i64>> {
-    conn.prepare(
-        "SELECT epg_channel_id, min(start) FROM programme WHERE provider_id = ?1
-         GROUP BY epg_channel_id",
-    )?
-    .query_map(params![provider_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-    .collect()
-}
-
-/// [`fixtures`]' query for one block of the hub (ticket 22), public to the
-/// benchmark that prints its plan: the live rows, latest kick-off first,
-/// ties in reverse key order; or the rows to come, in kick-off and key
-/// order. Either reads after the row `(?4, ?5)` of its block, `?6` rows
-/// from `?7` on; `keys` reads only the rows' keys. The live block reads up
-/// to its key alone, as it starts by `now`; that to come, up to `?3`,
-/// until. The live block's ties are in reverse key order so it reads the
-/// index backwards: in key order, a page sorted the whole block, 35 to 74
-/// ms a page with 7.4k rows live at one kick-off on the stress guide.
-pub(crate) fn fixtures_query(live: bool, keys: bool) -> String {
-    let (after, order) = if live {
-        (
-            format!("p.kickoff > ?2 - {LONGEST_MATCH} AND (p.kickoff, p.fixture) < (?4, ?5)"),
-            "p.kickoff DESC, p.fixture DESC",
-        )
-    } else {
-        (
-            // No bound at `now` beside the key: SQLite would seek on it
-            // and scan from there (ticket 07). The block starts after
-            // `(now + 1, "")`, as no key is empty.
-            format!("{AFTER} AND p.kickoff < ?3"),
-            "p.kickoff, p.fixture",
-        )
-    };
-    let columns = if keys {
-        "p.kickoff, p.fixture".to_owned()
-    } else {
-        format!("p.kickoff, max({MATCH_STOP}), p.fixture, min(p.title), p.competition")
-    };
-    format!(
-        "SELECT {columns} {HUB_FROM} ORDER BY {order} LIMIT ?6 OFFSET ?7",
-        HUB_FROM = hub_from(&after)
-    )
-}
-
 /// One match in the sports hub's window, across the shown channels
 /// airing it (sports hub tickets 03, 04 and 09).
 #[derive(Clone, Debug, PartialEq)]
@@ -2767,13 +2564,13 @@ pub struct FixtureRow {
     /// One channel's title, as the guide gives it.
     pub title: String,
     pub competition: Option<String>,
-    /// How many shown channels air it, at least 1: [`fixture_channels`].
+    /// How many shown channels air it, at least 1: [`listed_channels`].
     pub channels: i64,
-    /// The best of them, as [`fixture_channels`] orders them.
+    /// The best of them, as [`listed_channels`] orders them.
     pub best: FixtureChannel,
-    /// A listed row's sport, its section in the schedule-first hub
-    /// (sports hub ticket 19); `None` for the guide's rows.
-    pub sport: Option<String>,
+    /// Its competition's sport, its section in the hub (sports hub
+    /// ticket 19).
+    pub sport: String,
 }
 
 /// A shown channel airing a match.
@@ -2794,249 +2591,10 @@ pub struct FixtureChannel {
     /// Its live category's name, one of the sources of the row's sport
     /// (ticket 13).
     pub category: Option<String>,
-    /// Its airing's teams key, `programme.fixture`: the row's own in the
-    /// guide-first hub; in the schedule-first one, the spelling this
-    /// channel's guide gives (ticket 16). A recording from the kick-off
-    /// follows it (ticket 14).
+    /// Its airing's teams key, `programme.fixture`: the spelling this
+    /// channel's guide gives (ticket 16), empty for a session's programme
+    /// (ticket 17). A recording from the kick-off follows it (ticket 14).
     pub fixture: String,
-}
-
-/// Up to `limit` matches airing at `now` or starting before `until`, after
-/// `(start, key)` `after` when given and then `skip` more: the live ones,
-/// latest start first, then those to come, by start; ties by key, in
-/// reverse among the live ones (sports hub ticket 22, [`fixtures_query`]).
-/// A row is live when it starts by `now`, so pages read with one `now`
-/// keep one order. Matches only on hidden channels are left out (SPEC
-/// 8.2).
-pub fn fixtures(
-    conn: &Connection,
-    provider_id: &str,
-    now: i64,
-    until: i64,
-    after: Option<(i64, &str)>,
-    skip: usize,
-    limit: usize,
-) -> rusqlite::Result<Vec<FixtureRow>> {
-    let mut after = after.map(|(start, key)| (start, key.to_owned()));
-    if skip > 0 {
-        // Keys only up to the page: counting each skipped row's channels
-        // took 290 ms to the end of 37k rows, this 70 ms.
-        let mut left = skip;
-        if after.as_ref().is_none_or(|(start, _)| *start <= now) {
-            let (start, key) = after.take().unwrap_or((now + 1, String::new()));
-            let mut keys = fixture_keys(
-                conn,
-                provider_id,
-                (now, until),
-                true,
-                (start, &key),
-                left,
-                0,
-            )?;
-            if keys.len() == left {
-                after = keys.pop();
-            }
-            left -= keys.len();
-        }
-        if after.as_ref().is_none_or(|(start, _)| *start > now) {
-            let (start, key) = after.unwrap_or((now + 1, String::new()));
-            after = fixture_keys(
-                conn,
-                provider_id,
-                (now, until),
-                false,
-                (start, &key),
-                1,
-                left - 1,
-            )?
-            .pop();
-            if after.is_none() {
-                return Ok(Vec::new());
-            }
-        }
-    }
-    let mut rows = Vec::new();
-    if after.as_ref().is_none_or(|(start, _)| *start <= now) {
-        let (start, key) = after.take().unwrap_or((now + 1, String::new()));
-        rows = fixture_block(conn, provider_id, (now, until), true, (start, &key), limit)?;
-    }
-    if rows.len() < limit {
-        let (start, key) = after.unwrap_or((now + 1, String::new()));
-        let more = limit - rows.len();
-        rows.extend(fixture_block(
-            conn,
-            provider_id,
-            (now, until),
-            false,
-            (start, &key),
-            more,
-        )?);
-    }
-    Ok(rows)
-}
-
-/// The keys of up to `limit` rows of one block of [`fixtures`], after
-/// `after` and `offset` more.
-fn fixture_keys(
-    conn: &Connection,
-    provider_id: &str,
-    (now, until): (i64, i64),
-    live: bool,
-    (start, key): (i64, &str),
-    limit: usize,
-    offset: usize,
-) -> rusqlite::Result<Vec<(i64, String)>> {
-    conn.prepare_cached(&fixtures_query(live, true))?
-        .query_map(
-            params![
-                provider_id,
-                now,
-                until,
-                start,
-                key,
-                limit as i64,
-                offset as i64
-            ],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?
-        .collect()
-}
-
-/// Up to `limit` rows of one block of [`fixtures`] after `after`, each
-/// with its best channel.
-fn fixture_block(
-    conn: &Connection,
-    provider_id: &str,
-    (now, until): (i64, i64),
-    live: bool,
-    (after_start, after_key): (i64, &str),
-    limit: usize,
-) -> rusqlite::Result<Vec<FixtureRow>> {
-    let rows: Vec<(i64, i64, String, String, Option<String>)> = conn
-        .prepare_cached(&fixtures_query(live, false))?
-        .query_map(
-            params![
-                provider_id,
-                now,
-                until,
-                after_start,
-                after_key,
-                limit as i64,
-                0
-            ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    rows.into_iter()
-        .map(|(start, stop, key, title, competition)| {
-            let (mut best, channels) =
-                fixture_channels(conn, provider_id, now, (start, stop, &key), 1)?;
-            Ok(FixtureRow {
-                start,
-                stop,
-                best: best.pop().ok_or(rusqlite::Error::QueryReturnedNoRows)?,
-                key,
-                title,
-                competition,
-                channels,
-                sport: None,
-            })
-        })
-        .collect()
-}
-
-/// Up to `limit` of the shown channels airing the match of the hub row
-/// `(start, stop, key)`, and how many there are (ticket 09): its earliest
-/// airing and those starting before it ends, not yet ended. Live ones
-/// first, then by start; at one start a favourite first, in Favourites'
-/// order, then the provider's. The limit is written into the statement:
-/// bound as a parameter, a page's 100 lookups took 10 ms instead of 2
-/// (ticket 07). Hidden channels are left out by each one's own row and
-/// category, not [`NOT_HIDDEN`]'s set: built for each of a page's 100
-/// lookups, that took 58 ms against 13 on the user's data (ticket 09).
-pub fn fixture_channels(
-    conn: &Connection,
-    provider_id: &str,
-    now: i64,
-    (start, stop, key): (i64, i64, &str),
-    limit: usize,
-) -> rusqlite::Result<(Vec<FixtureChannel>, i64)> {
-    let mut total = 0;
-    let channels = conn
-        .prepare_cached(&format!(
-            "SELECT c.rowid, c.name, c.icon_url, c.guide_id, a.slot, min(a.kickoff),
-                 count(*) OVER (),
-                 (SELECT k.name FROM category k
-                  WHERE k.provider_id = ?1 AND k.kind = 'live' AND k.category_id = c.category_id)
-             FROM (SELECT c.rowid AS channel, p.kickoff, max(p.start) AS slot
-                   FROM programme p INDEXED BY programme_teams
-                   JOIN channel c ON c.provider_id = p.provider_id
-                                 AND c.guide_id = p.epg_channel_id
-                   WHERE p.provider_id = ?1 AND p.fixture = ?3
-                     AND p.kickoff >= ?4 AND p.kickoff < ?5
-                     AND {MATCH_STOP} > ?2 AND {AIRING} AND c.shown AND {IN_SPORT}
-                     AND NOT EXISTS (SELECT 1 FROM category k
-                                     WHERE k.provider_id = ?1 AND k.kind = 'live'
-                                       AND k.category_id = c.category_id AND NOT k.shown)
-                   GROUP BY c.rowid, p.kickoff) a
-             JOIN channel c ON c.rowid = a.channel
-             -- One per channel, its earliest airing: SQLite takes the bare
-             -- `a.slot` from the row `min(a.kickoff)` picks, so the slot
-             -- (for the description) is that airing's (ticket 09 review).
-             GROUP BY c.rowid
-             ORDER BY iif(min(a.kickoff) <= ?2, 0, min(a.kickoff)),
-                      (SELECT position FROM favourite f
-                       WHERE f.provider_id = ?1 AND f.kind = 'live' AND f.stream_id = c.stream_id)
-                      NULLS LAST,
-                      c.num, c.category_id, c.rowid
-             LIMIT {limit}",
-            AIRING = airing("p"),
-            IN_SPORT = in_sport("c"),
-        ))?
-        .query_map(params![provider_id, now, key, start, stop], |r| {
-            total = r.get(6)?;
-            Ok(FixtureChannel {
-                key: r.get(0)?,
-                name: r.get(1)?,
-                icon_url: r.get(2)?,
-                guide_id: r.get(3)?,
-                slot: r.get(4)?,
-                start: r.get(5)?,
-                category: r.get(7)?,
-                fixture: key.to_owned(),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok((channels, total))
-}
-
-/// How many fixtures [`fixtures`] reads for the window, or with `before`,
-/// how many come before that `(start, key)` in its order: a row's place
-/// after a re-read. Before a row to come are every live row and those to
-/// come before it; before a live row, the live rows that started later or
-/// at its start with a later key (ticket 22).
-pub fn fixture_count(
-    conn: &Connection,
-    provider_id: &str,
-    now: i64,
-    until: i64,
-    before: Option<(i64, &str)>,
-) -> rusqlite::Result<usize> {
-    let (before_start, before_key) = before.unwrap_or((i64::MAX, ""));
-    let before = if before_start <= now {
-        "(p.kickoff, p.fixture) > (?4, ?5) AND p.kickoff <= ?2"
-    } else {
-        "(p.kickoff, p.fixture) < (?4, ?5) AND p.kickoff < ?3"
-    };
-    conn.prepare_cached(&format!(
-        "SELECT count(*) FROM (SELECT 1 {HUB_FROM})",
-        HUB_FROM = hub_from(&format!("p.kickoff > ?2 - {LONGEST_MATCH} AND {before}"))
-    ))?
-    .query_row(
-        params![provider_id, now, until, before_start, before_key],
-        |r| r.get::<_, i64>(0),
-    )
-    .map(|n| n as usize)
 }
 
 /// A hub row and what the hub's filter matches it on (sports hub ticket
@@ -3049,80 +2607,11 @@ pub struct FixtureText {
     /// One channel's title, as the guide gives it.
     pub title: String,
     pub competition: Option<String>,
-    /// The names of the shown channels airing it, as [`fixture_channels`]
-    /// finds them, sorted and without repeats.
+    /// The names of the shown channels airing it, sorted and without
+    /// repeats.
     pub channels: Vec<String>,
     /// As [`FixtureRow::sport`].
-    pub sport: Option<String>,
-}
-
-/// Every row [`fixtures`] reads for the window, in start and key order
-/// (the order the filter keeps for rows that match equally, ticket 22),
-/// with the names of the channels airing each: what the hub's filter
-/// matches (sports hub ticket 06). Two queries, not a lookup per row: the rows,
-/// then every airing in the window with its channel's name.
-pub fn fixture_texts(
-    conn: &Connection,
-    provider_id: &str,
-    now: i64,
-    until: i64,
-) -> rusqlite::Result<Vec<FixtureText>> {
-    let mut airings: HashMap<String, Vec<(i64, String)>> = HashMap::new();
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT DISTINCT p.fixture, p.kickoff, c.name
-         FROM programme p
-         JOIN channel c ON c.provider_id = p.provider_id AND c.guide_id = p.epg_channel_id
-         WHERE p.provider_id = ?1 AND p.fixture IS NOT NULL
-           -- An airing beside a row starts before the row's match ends.
-           AND p.kickoff > ?2 - {LONGEST_MATCH} AND p.kickoff < ?3 + {LONGEST_MATCH}
-           AND {MATCH_STOP} > ?2 AND {AIRING}
-           AND {NOT_HIDDEN} AND {NOT_RULED} AND {IN_SPORT}",
-        AIRING = airing("p"),
-        IN_SPORT = in_sport("c"),
-    ))?;
-    let rows = stmt.query_map(params![provider_id, now, until], |r| {
-        Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
-    })?;
-    for row in rows {
-        let (fixture, kickoff, name) = row?;
-        airings.entry(fixture).or_default().push((kickoff, name));
-    }
-    conn.prepare_cached(&format!(
-        "SELECT p.kickoff, max({MATCH_STOP}), p.fixture, min(p.title), p.competition
-         {HUB_FROM}
-         ORDER BY p.kickoff, p.fixture",
-        HUB_FROM = hub_from(&format!("{AFTER} AND p.kickoff < ?3"))
-    ))?
-    .query_map(
-        params![provider_id, now, until, now - LONGEST_MATCH, ""],
-        |r| {
-            Ok(FixtureText {
-                start: r.get(0)?,
-                stop: r.get(1)?,
-                key: r.get(2)?,
-                title: r.get(3)?,
-                competition: r.get(4)?,
-                channels: Vec::new(),
-                sport: None,
-            })
-        },
-    )?
-    .map(|row| {
-        let mut row = row?;
-        // As `fixture_channels` reads a row's airings.
-        let mut names: Vec<String> = airings
-            .get(&row.key)
-            .into_iter()
-            .flatten()
-            .filter(|(kickoff, _)| (row.start..row.stop).contains(kickoff))
-            .map(|(_, name)| name.clone())
-            .collect();
-        names.sort_unstable();
-        names.dedup();
-        row.channels = names;
-        Ok(row)
-    })
-    .collect()
+    pub sport: String,
 }
 
 /// The description of a channel's programme starting at `start`, if the
@@ -3623,7 +3112,6 @@ pub fn remove_provider(
             "download",
             "category_rule",
             "category_override",
-            "category_sport",
             "channel_rule",
             "kept_tag",
             "source_mapping",
@@ -3832,7 +3320,7 @@ pub fn finish_vod_import(
 ) -> rusqlite::Result<()> {
     repoint_favourites(tx, provider_id, kind)?;
     drop_gone_history(tx, provider_id, kind)?;
-    repoint_category_marks(tx, provider_id, kind)?;
+    repoint_category_overrides(tx, provider_id, kind)?;
     apply_category_rules(tx, provider_id)?;
     let column = match kind {
         Kind::Movie => "last_movies_refresh",
@@ -4021,7 +3509,7 @@ pub fn set_playlist_guides(
 pub fn finish_channel_import(tx: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<()> {
     repoint_favourites(tx, provider_id, Kind::Live)?;
     repoint_guide_choices(tx, provider_id)?;
-    repoint_category_marks(tx, provider_id, Kind::Live)?;
+    repoint_category_overrides(tx, provider_id, Kind::Live)?;
     apply_category_rules(tx, provider_id)?;
     apply_channel_rules(tx, provider_id)?;
     drop_gone_history(tx, provider_id, Kind::Live)?;
@@ -6036,7 +5524,6 @@ mod tests {
                  VALUES ('{p}', 'movie', 8, 'Film', 'mkv', 'queued', 1), ('{p}', 'movie', 8, 'Film', 'mkv', 'done', 1);
              INSERT INTO category_rule (provider_id, kind, pattern) VALUES ('{p}', 'live', 'uk');
              INSERT INTO category_override (provider_id, kind, category_id, name, shown) VALUES ('{p}', 'live', '1', 'News', 0);
-             INSERT INTO category_sport (provider_id, kind, category_id, name) VALUES ('{p}', 'live', '1', 'News');
              INSERT INTO channel_rule (provider_id, pattern) VALUES ('{p}', 'fr:');
              INSERT INTO kept_tag (provider_id, tag) VALUES ('{p}', 'uk');
              INSERT INTO app_state (key, value) VALUES ('continue_cleared:{p}', '1');",
@@ -6062,7 +5549,6 @@ mod tests {
             "download",
             "category_rule",
             "category_override",
-            "category_sport",
             "channel_rule",
             "kept_tag",
         ]
@@ -6115,7 +5601,7 @@ mod tests {
         for (table, n) in &kept {
             let want = match *table {
                 "favourite" | "progress" | "history" | "category_rule" | "category_override"
-                | "category_sport" | "channel_rule" | "kept_tag" | "app_state" | "download" => 1,
+                | "channel_rule" | "kept_tag" | "app_state" | "download" => 1,
                 "recording" => 2,
                 _ => 0,
             };
@@ -6404,7 +5890,6 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN competition;
                  ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
-                 DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
@@ -6440,7 +5925,6 @@ mod tests {
                      ('p', 'a', 0, 60, 'Coastal Cup | Northwind VS Juniper'),
                      ('p', 'a', 60, 120, 'Evening News'),
                      ('q', 'b', 0, 60, 'Harbour Town @ Juniper');
-                 DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
@@ -6484,7 +5968,6 @@ mod tests {
                      fixture, competition, kickoff, kickoff_from_title) VALUES
                      ('p', 'a', 0, 60, 'Northwind Atlético de Coast v Juniper',
                          'juniper v northwind atlético de coast', NULL, 0, 0);
-                 DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
@@ -6514,7 +5997,6 @@ mod tests {
                          'northwind v juniper ᴸᶦᵛᵉ', NULL, 0, 0),
                      ('p', 'a', 60, 120, 'Cup - Northwind v Juniper Hls',
                          'northwind v juniper hls', NULL, 60, 0);
-                 DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
@@ -6548,7 +6030,6 @@ mod tests {
                          'replay: northwind v juniper', 'Replay', 60, 0),
                      ('p', 'a', 120, 180, 'Evening News', NULL, NULL, NULL, NULL);
                  DROP INDEX programme_teams;
-                 DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
@@ -6580,6 +6061,47 @@ mod tests {
         );
     }
 
+    /// Migration 43 (sports hub ticket 25): a database with sport marks
+    /// loses `category_sport` and keeps its overrides.
+    #[test]
+    fn migration_43_drops_sport_marks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let conn = open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE category_sport (
+                     provider_id TEXT NOT NULL,
+                     kind TEXT NOT NULL,
+                     category_id TEXT NOT NULL,
+                     name TEXT NOT NULL,
+                     PRIMARY KEY (provider_id, kind, category_id));
+                 INSERT INTO category_sport VALUES ('p', 'live', '1', 'Sport');
+                 INSERT INTO category_override (provider_id, kind, category_id, name, shown)
+                     VALUES ('p', 'live', '1', 'Sport', 0);
+                 PRAGMA user_version = 42;",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        let tables: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'category_sport'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0);
+        let overrides: i64 = conn
+            .query_row("SELECT count(*) FROM category_override", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(overrides, 1);
+    }
+
     /// Migrations 33 and 34 fill the kick-off of the fixtures already
     /// stored, and whether it is the title's, from before either and from
     /// between them; a replay is at its start.
@@ -6591,7 +6113,6 @@ mod tests {
              ALTER TABLE programme DROP COLUMN kickoff;
              CREATE INDEX programme_fixture ON programme (provider_id, start, fixture, stop)
                  WHERE fixture IS NOT NULL;
-             DROP TABLE category_sport;
              ALTER TABLE recording DROP COLUMN fixture;
              DROP TABLE listed_event; DROP TABLE listed_fetch;
              DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
@@ -6603,7 +6124,6 @@ mod tests {
                  ON programme (provider_id, kickoff, fixture, stop, start)
                  WHERE fixture IS NOT NULL;
              UPDATE programme SET kickoff = start WHERE fixture IS NOT NULL;
-             DROP TABLE category_sport;
              ALTER TABLE recording DROP COLUMN fixture;
              DROP TABLE listed_event; DROP TABLE listed_fetch;
              DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
@@ -6688,7 +6208,6 @@ mod tests {
                  ALTER TABLE programme DROP COLUMN competition;
                  ALTER TABLE programme DROP COLUMN kickoff_from_title;
                  ALTER TABLE programme DROP COLUMN kickoff;
-                 DROP TABLE category_sport;
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;

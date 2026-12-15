@@ -4,6 +4,13 @@ The sports hub milestone (`docs/milestones/sports-hub.md`). Same machine
 as `docs/perf/v1.md`. Release build, from the ignored tests in
 `src/import.rs`, against a generated guide, not the demo.
 
+Since sports hub ticket 25 (2026-12-15) the hub lists followed
+competitions only. The guide-first hub's budgets below (`fixture_read_*`,
+counting the window's rows, `G` from the top, sport categories) no
+longer apply: their queries and tests are gone, and the numbers stay as
+history. The schedule-first (listed) budgets, from ticket 16 on, are
+the hub's. Marking fixtures on import (ticket 03) still applies.
+
 ## Ticket 03: marking fixtures on import
 
 Measured 2026-12-07. The generated XMLTV file of SPEC 11 (`Xmltv` in the

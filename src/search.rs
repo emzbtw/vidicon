@@ -248,20 +248,6 @@ pub struct Fixtures {
 }
 
 impl Fixtures {
-    pub fn read(
-        conn: &Connection,
-        provider_id: &str,
-        now: i64,
-        until: i64,
-    ) -> rusqlite::Result<Self> {
-        Ok(Self::of(store::fixture_texts(
-            conn,
-            provider_id,
-            now,
-            until,
-        )?))
-    }
-
     /// The filter over `rows`, the hub's in its order.
     pub fn of(rows: Vec<store::FixtureText>) -> Self {
         let index = Index::of(rows.iter().map(|r| {
@@ -373,7 +359,9 @@ fn score<'a>(
 /// A database for the sports hub's filter (ticket 06): Kestrel Sport and
 /// Driftwood TV, both airing `Coastal League: Northwind v Juniper` an
 /// hour after the time returned, Kestrel Sport `Summit Cup | Quarry v
-/// Ridge` after it, and a programme that is no fixture.
+/// Ridge` after it, and a programme that is no fixture. Both matches are
+/// listed, of followed competitions named so (ticket 25), and so is
+/// `Harbour v Quarry` 20,800 s after, with no airing yet.
 #[cfg(test)]
 pub(crate) fn hub_db() -> (tempfile::TempDir, Connection, i64) {
     let dir = tempfile::tempdir().unwrap();
@@ -418,6 +406,37 @@ pub(crate) fn hub_db() -> (tempfile::TempDir, Connection, i64) {
     }
     store::resolve_guides(&tx, "p").unwrap();
     tx.commit().unwrap();
+    let event = |id: &str, start: i64, home: &str, away: &str| crate::schedule::Event {
+        id: id.into(),
+        start,
+        title: format!("{home} v {away}"),
+        home: vec![home.into()],
+        away: vec![away.into()],
+    };
+    for (follow, name, events) in [
+        (
+            "fake:coastal",
+            "Coastal League",
+            vec![event("1", now + 3600, "Northwind", "Juniper")],
+        ),
+        (
+            "fake:summit",
+            "Summit Cup",
+            vec![
+                event("1", now + 3 * 3600, "Quarry", "Ridge"),
+                event("2", now + 20_800, "Harbour", "Quarry"),
+            ],
+        ),
+    ] {
+        let listing = crate::schedule::Listing {
+            name: Some(name.into()),
+            short: None,
+            events,
+        };
+        let url = format!("fake://{follow}");
+        store::save_listing(&conn, follow, "Football", &url, &listing, now).unwrap();
+    }
+    store::match_listed(&conn, "p", now).unwrap();
     (dir, conn, now)
 }
 
@@ -736,7 +755,9 @@ mod tests {
     #[test]
     fn the_hub_filters_on_teams_competitions_and_channels() {
         let (_dir, conn, now) = hub_db();
-        let hub = Fixtures::read(&conn, "p", now, now + 48 * 3600).unwrap();
+        let until = now + 48 * 3600;
+        let names = std::collections::HashMap::new();
+        let hub = Fixtures::of(store::listed_texts(&conn, "p", now, until, &names).unwrap());
         let rows: Vec<(&str, Option<&str>, Vec<&str>)> = hub
             .rows
             .iter()
@@ -749,17 +770,17 @@ mod tests {
             rows,
             [
                 (
-                    "juniper v northwind",
+                    "fake:coastal\t1",
                     Some("Coastal League"),
                     vec!["Driftwood TV", "Kestrel Sport"]
                 ),
-                ("quarry v ridge", Some("Summit Cup"), vec!["Kestrel Sport"]),
+                ("fake:summit\t1", Some("Summit Cup"), vec!["Kestrel Sport"]),
             ]
         );
         // The same rows the hub pages, in its order.
-        let paged = store::fixtures(&conn, "p", now, now + 48 * 3600, None, 0, 10).unwrap();
+        let paged = store::listed_fixtures(&conn, "p", now, until, None, 0, 10, &names).unwrap();
         let keys: Vec<&str> = paged.iter().map(|r| r.key.as_str()).collect();
-        assert_eq!(keys, ["juniper v northwind", "quarry v ridge"]);
+        assert_eq!(keys, ["fake:coastal\t1", "fake:summit\t1"]);
         // Driftwood TV is not the first match's best channel.
         assert_eq!(paged[0].best.name, "Kestrel Sport");
 

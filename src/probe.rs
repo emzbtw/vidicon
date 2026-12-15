@@ -9,11 +9,9 @@
 //! `--probe-epg` how an external guide matches (EPG sources ticket 01),
 //! `--probe-m3u` what a playlist holds (M3U ticket 01), and
 //! `--probe-fixtures` how fixtures look in a guide (sports hub ticket 01),
-//! `--probe-runs` how event channels repeat them (ticket 07), and
-//! `--probe-fixtures-list` how many of them an outside list has (ticket 11),
 //! `--probe-followed` how followed competitions' schedules match the
-//! guide (ticket 15), and `--probe-listed` where the schedule-first hub's
-//! airings are against the categories marked sport.
+//! guide (ticket 15), and `--probe-listed` where the hub's airings fall
+//! against the listed starts (ticket 16).
 //! Never URLs, hosts, credentials or titles, so the output can be pasted
 //! anywhere. Every request to the provider's API goes through the client's
 //! gate (SPEC 6.2).
@@ -35,26 +33,41 @@ use tokio::sync::mpsc;
 mod blackout;
 mod epg;
 mod fixtures;
-mod fixtures_list;
 mod followed;
 mod listed;
 mod m3u;
 mod pause;
-mod runs;
 mod vod;
 
 pub use blackout::run as blackout;
 pub use epg::run as epg;
 pub use fixtures::run as fixtures;
-pub use fixtures_list::run as fixtures_list;
 pub use followed::run as followed;
 pub use listed::run as listed;
 pub use m3u::run as m3u;
 pub use pause::run as pause;
-pub use runs::run as runs;
 pub use vod::run as vod;
 
 const GAP: Duration = Duration::from_secs(2);
+
+/// Letters as `a`, digits as `9`, repeats collapsed: a title's shape
+/// without its words (`--probe-followed`, `--probe-listed`).
+fn mask(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.chars() {
+        let m = if c.is_alphabetic() {
+            'a'
+        } else if c.is_ascii_digit() {
+            '9'
+        } else {
+            c
+        };
+        if !(out.ends_with(m) && (m == 'a' || m == '9')) {
+            out.push(m);
+        }
+    }
+    out
+}
 
 /// Each channel's `get_simple_data_table`: how many programmes, how far
 /// back and ahead (on the server's clock, so a couple of hours out), and

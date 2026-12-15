@@ -1,23 +1,24 @@
 //! `--probe-followed <path>` (`devtools` only, sports hub ticket 15): how
 //! the competitions the user follows would match the guide if the hub
 //! took their events from a schedule source. The list is a JSON file a
-//! script fetched outside the app, `--probe-fixtures-list`'s format with
-//! sessions added: `{"events": [{"sport", "league", "start", "sides":
-//! [[names], [names]]} | {"sport", "league", "start", "session"}]}`,
-//! `start` in UTC. Matches (football, NFL, NBA): listed events with an
-//! airing and where their airings fall; the hub's rows in those
-//! competitions that match no listed event. Sessions (F1, darts,
+//! script fetched outside the app: `{"events": [{"sport", "league",
+//! "start", "sides": [[names], [names]]} | {"sport", "league", "start",
+//! "session"}]}`, `start` in UTC (`2026-12-08T20:00Z`). Matches
+//! (football, NFL, NBA): listed events with an airing and where their
+//! airings fall. Sessions (F1, darts,
 //! snooker): guide programmes with the sport's words, by title shape and
 //! words, and for a listed sport where they fall against its sessions.
 //! Counts and shapes only: no titles, team, channel or provider names.
 
-use super::fixtures_list::{GENERIC, Side, candidates, pct, side_level, utc, words};
-use super::runs::mask;
+use super::mask;
 use crate::config::{Provider, Source};
 use crate::import::unix_now;
+// The list's times are in ESPN's shape, UTC as its format says.
+use crate::schedule::espn::utc;
 use crate::store;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use unicode_normalization::UnicodeNormalization;
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 86_400;
@@ -56,45 +57,6 @@ struct Session {
     kind: &'static str,
     start: i64,
 }
-
-/// Words that put a hub row in a followed competition when no listed
-/// event matches it, by competition. No provider data.
-const FOLLOWED: [(&str, &[&str]); 3] = [
-    ("nfl", &["nfl"]),
-    ("nba", &["nba"]),
-    (
-        "football",
-        &[
-            "premier league",
-            "epl",
-            "la liga",
-            "laliga",
-            "serie a",
-            "bundesliga",
-            "ligue 1",
-            "super lig",
-            "superlig",
-            "champions league",
-            "europa league",
-            "conference league",
-            "uefa",
-            "fa cup",
-            "carabao",
-            "efl cup",
-            "league cup",
-            "copa del rey",
-            "coppa italia",
-            "dfb pokal",
-            "coupe de france",
-            "turkiye kupasi",
-            "turkish cup",
-            "nations league",
-            "world cup",
-            "euro 2028",
-            "friendly",
-        ],
-    ),
-];
 
 /// A session sport's words in a title, first match wins.
 const SESSION_SPORTS: [(&str, &[&str]); 3] = [
@@ -197,24 +159,6 @@ pub fn run(providers: &[Provider], path: &str) -> Result<(), String> {
         let slots = store::hub_slots(&db, &p.id, now - BACK - DAY, now + AHEAD)
             .map_err(|e| e.to_string())?;
         airings(&slots, &matches, &index, now);
-        let mut rows = Vec::new();
-        let mut after: Option<(i64, String)> = None;
-        loop {
-            let page = store::fixtures(
-                &db,
-                &p.id,
-                now,
-                now + AHEAD,
-                after.as_ref().map(|(s, k)| (*s, k.as_str())),
-                0,
-                500,
-            )
-            .map_err(|e| e.to_string())?;
-            let Some(last) = page.last() else { break };
-            after = Some((last.start, last.key.clone()));
-            rows.extend(page);
-        }
-        hub_rows(&rows, &matches, &index);
         let like: Vec<&str> = SESSION_SPORTS
             .iter()
             .flat_map(|(_, w)| w.iter().copied())
@@ -362,61 +306,6 @@ fn airings(
     }
 }
 
-/// The hub's rows today (live and 48 h) against the followed list: a
-/// listed match at its start, a rerun of one, a followed team but not a
-/// listed match, a followed competition by words only, or not followed.
-fn hub_rows(rows: &[store::FixtureRow], matches: &[Match], index: &HashMap<&str, Vec<usize>>) {
-    let mut tally: BTreeMap<&str, [usize; 7]> = BTreeMap::new();
-    for r in rows {
-        let text = format!("{} {}", r.title, r.competition.as_deref().unwrap_or(""));
-        let by_words = followed_by_words(&text);
-        let Some((a, b)) = key_sides(&r.key) else {
-            if let Some(comp) = by_words {
-                tally.entry(comp).or_default()[5] += 1;
-            } else {
-                tally.entry("not followed").or_default()[6] += 1;
-            }
-            continue;
-        };
-        if let Some((_, i)) = best(&a, &b, r.start, matches, index) {
-            let slot = bucket(r.start - matches[i].start);
-            tally.entry(matches[i].comp).or_default()[slot] += 1;
-            continue;
-        }
-        // Listed matches naming one side exactly: the team is followed. One
-        // at the row's time means the other side's spelling missed it.
-        let team: Vec<usize> = candidates(&a, index)
-            .into_iter()
-            .chain(candidates(&b, index))
-            .filter(|&i| {
-                matches[i]
-                    .sides
-                    .iter()
-                    .any(|s| side_level(&a, s) == 2 || side_level(&b, s) == 2)
-            })
-            .collect();
-        let at_time = team
-            .iter()
-            .find(|&&i| bucket(r.start - matches[i].start) == 0);
-        if let Some(&i) = at_time {
-            tally.entry(matches[i].comp).or_default()[3] += 1;
-        } else if let Some(&i) = team.first() {
-            tally.entry(matches[i].comp).or_default()[4] += 1;
-        } else if let Some(comp) = by_words {
-            tally.entry(comp).or_default()[5] += 1;
-        } else {
-            tally.entry("not followed").or_default()[6] += 1;
-        }
-    }
-    println!(
-        "  hub rows ({}): a listed match at its start, later (rerun), earlier; a followed team listed at this time (a spelling missed), not at it; followed words only; not followed",
-        rows.len()
-    );
-    for (comp, t) in &tally {
-        println!("    {comp:<12} {t:?}");
-    }
-}
-
 /// A title's [`words`] joined, with a space at each end for [`has_word`].
 fn padded(title: &str) -> String {
     format!(" {} ", words(title).join(" "))
@@ -425,19 +314,6 @@ fn padded(title: &str) -> String {
 /// Whether `padded` holds `w` as whole words.
 fn has_word(padded: &str, w: &str) -> bool {
     padded.contains(&format!(" {w} "))
-}
-
-fn followed_by_words(text: &str) -> Option<&'static str> {
-    let padded = padded(text);
-    let has = |w: &&str| has_word(&padded, w);
-    // `Premier League` and `World Cup` are darts events too.
-    if SESSION_SPORTS.iter().any(|(_, ws)| ws.iter().any(has)) {
-        return None;
-    }
-    FOLLOWED
-        .iter()
-        .find(|(_, ws)| ws.iter().any(has))
-        .map(|(c, _)| *c)
 }
 
 fn session_sport(title: &str) -> Option<&'static str> {
@@ -615,16 +491,107 @@ fn sessions_against(
     );
 }
 
+/// One side of a listed match: each name it goes by, as words.
+type Side = Vec<Vec<String>>;
+
+/// Words that name no team on their own.
+const GENERIC: [&str; 23] = [
+    "ac",
+    "cd",
+    "ca",
+    "club",
+    "de",
+    "and",
+    "of",
+    "united",
+    "city",
+    "town",
+    "state",
+    "real",
+    "sporting",
+    "athletic",
+    "athletico",
+    "county",
+    "rovers",
+    "women",
+    "womens",
+    "men",
+    "mens",
+    "university",
+    "st",
+];
+
+/// Listed events sharing a team word with one side.
+fn candidates(side: &[String], index: &HashMap<&str, Vec<usize>>) -> HashSet<usize> {
+    side.iter()
+        .filter(|w| !GENERIC.contains(&w.as_str()))
+        .filter_map(|w| index.get(w.as_str()))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// 2 when the guide's side is one of the listed side's names, 1 when the
+/// words of one hold the other's and they share a word that is not
+/// generic, 0 otherwise.
+fn side_level(guide: &[String], listed: &Side) -> u8 {
+    let mut level = 0;
+    for name in listed {
+        if guide == name.as_slice() {
+            return 2;
+        }
+        let has = |a: &[String], b: &[String]| a.iter().all(|w| b.contains(w));
+        let shared = guide
+            .iter()
+            .any(|w| w.len() >= 3 && !GENERIC.contains(&w.as_str()) && name.contains(w));
+        // A women's side is not the club's men's side.
+        let women = |a: &[String]| {
+            a.iter()
+                .any(|w| matches!(w.as_str(), "women" | "womens" | "w"))
+        };
+        if shared && women(guide) == women(name) && (has(guide, name) || has(name, guide)) {
+            level = 1;
+        }
+    }
+    level
+}
+
+/// Lowercase words, accents and punctuation off, club tags dropped.
+fn words(s: &str) -> Vec<String> {
+    let folded: String = s
+        .nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .to_lowercase();
+    folded
+        .split_whitespace()
+        .filter(|w| !matches!(*w, "fc" | "sc" | "afc" | "cf" | "fk" | "sk" | "the"))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn pct(n: usize, of: usize) -> String {
+    if of == 0 {
+        return "0 %".into();
+    }
+    format!("{:.0} %", n as f64 * 100.0 / of as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn rows_are_followed_by_words_not_darts() {
-        assert_eq!(followed_by_words("Premier League: A v B"), Some("football"));
-        assert_eq!(followed_by_words("Premier League Darts: A v B"), None);
-        assert_eq!(followed_by_words("NBA: A @ B"), Some("nba"));
-        assert_eq!(followed_by_words("Coastal Cup: A v B"), None);
+    fn sides_match_exactly_or_loosely() {
+        let side: Side = vec![words("Northwind Rovers FC"), words("NWR")];
+        assert_eq!(side_level(&words("northwind rovers"), &side), 2);
+        assert_eq!(side_level(&words("northwind"), &side), 1);
+        assert_eq!(side_level(&words("rovers"), &side), 0);
+        assert_eq!(side_level(&words("eastmere rovers"), &side), 0);
+        let women: Side = vec![words("Northwind Rovers Women")];
+        assert_eq!(side_level(&words("northwind rovers"), &women), 0);
+        assert_eq!(side_level(&words("northwind women"), &women), 1);
     }
 
     #[test]

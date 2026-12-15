@@ -338,8 +338,8 @@ pub struct Settings {
     pub record_after: u32,
     pub theme: Theme,
     /// Followed competitions (sports hub ticket 16): `<source>:<id>`
-    /// entries, `crate::schedule::Follow`. The hub turns schedule-first
-    /// with any.
+    /// entries, `crate::schedule::Follow`. The hub lists their matches
+    /// (ticket 25).
     pub follow: Vec<String>,
 }
 

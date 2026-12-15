@@ -201,3 +201,15 @@ is higher; the guide-first hub stays one key away.
   competition badge, picked by the user from a mockup. Grouping stays
   out of the guide-first hub (ticket 13's reasons); listed rows all
   have a sport.
+
+## Followed competitions only (2026-12-15)
+
+The user's call during ticket 08: followed is the default, the
+every-match list goes unused, and missing sports will be followed as
+they come. **Ticket 25** drops the guide-first hub, its Tab toggle, the
+sport categories that filtered it (migration 43 drops `category_sport`)
+and the probes that served only it (`--probe-runs`,
+`--probe-fixtures-list`; their counts stay in SPEC 6.1). With nothing
+followed the hub offers the follow picker once, then points to Settings
+› Sports. `docs/adding-sports.md` says how to add a competition, sport,
+source or icon.

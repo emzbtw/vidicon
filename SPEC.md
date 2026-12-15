@@ -70,8 +70,8 @@ look poor and slow down with large provider lists.
   (`docs/milestones/epg-sources.md`).
 - M3U playlists as a second source type, by URL or path, live channels
   only: `docs/milestones/m3u.md` (done 2026-10-22).
-- Sports hub: fixtures from the guide and listed events from followed
-  competitions' schedule sources, live and in the next 48 h: `docs/milestones/sports-hub.md`
+- Sports hub: listed events from followed competitions' schedule
+  sources that air in the guide, live and in the next 48 h: `docs/milestones/sports-hub.md`
   (planned 2026-12-05).
 
 ## 3. Architecture
@@ -411,8 +411,6 @@ progress   (provider_id, kind, stream_id INTEGER, series_id INTEGER NULL,
 category_rule     (provider_id, kind, pattern, PK (provider_id, kind, pattern))
 category_override (provider_id, kind, category_id TEXT, name, shown INTEGER,
                    PK (provider_id, kind, category_id))
-category_sport    (provider_id, kind, category_id TEXT, name,
-                   PK (provider_id, kind, category_id))
 channel_rule      (provider_id, pattern, PK (provider_id, pattern))
 listed_event  (follow, event_id, start INTEGER, title, home_keys, away_keys,
                request, PK (follow, event_id))   -- not provider data (6.5)
@@ -645,15 +643,10 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   its name, if exactly one exists; otherwise it is kept in case the category returns.
   `category_override.name` is refreshed by each import. Rules and overrides
   are written on the writer connection like favourites.
-- **Sport categories** (sports hub ticket 10), per provider, live only,
-  none by default: `category_sport` holds the live categories the user
-  marks as sport (8.2, manage mode). With any marked, the hub lists only
-  matches on channels in them (8.2); a mark whose category is gone does
-  not count. A word list could not tell them: event and PPV categories
-  rarely name a sport, and channels without one air court shows and game
-  shows with ` vs ` titles (6.1). `kind` is always `live`, there so marks
-  are re-pointed after an ID change and renamed by each import exactly
-  as overrides are.
+- **Sport categories** (sports hub ticket 10) marked the live categories
+  whose channels the guide-first hub read, in `category_sport`. The hub
+  lists followed competitions only since sports hub ticket 25, and
+  migration 43 drops the table and its marks.
 - **Listed events** (sports hub ticket 16): the followed competitions'
   matches from their schedule sources (6.5), not a provider's. `follow`
   is the `config.toml` entry; `home_keys` and `away_keys` each side's
@@ -1086,6 +1079,10 @@ in about 14 s by a debug build, then polled every 30 min for 9 h.
   retimed: titles hold the time, so a moved fixture reads as dropped
   and added. A fixture's title is not stable across updates.
 
+The counts from here to ticket 14's are of the guide-first hub's rows,
+every fixture in the guide; that hub, `--probe-runs` and
+`--probe-fixtures-list` went in sports hub ticket 25, the counts stay.
+
 **Fixtures in the hub window, counted 2026-12-08 (after sports hub
 ticket 04)**, from the database read-only, counts only, live and the
 next 48 h on shown channels:
@@ -1127,7 +1124,7 @@ fixture; figures are the Xtream provider's, then the M3U provider's.
   of them were over 40 days old, so their zone is not measured: they are
   read in Eastern time with the rest. Day first suggests a European
   source, up to 6 h off, but a match that old never reaches the hub's
-  window. Measure again with `--probe-runs` if current ones appear.
+  window. Measure again with `--probe-fixtures` if current ones appear.
 - **The match against its run:** read in Eastern time, a stamp falls
   after the run's last slot for about 86 and 78 %, inside it for 12 and
   20 % (the last slot 4 and 13 %), before it for 2 %. So neither the
@@ -1174,8 +1171,9 @@ Figures are the Xtream provider's, then the M3U provider's, over ticket
   300 under 6 h after the first, 190 and 490 6 to 24 h, 80 and 210 24 to
   48 h), with no replay word: reruns. About 45 and 65 start beside an earlier one, before it ends.
   Only 4 and 4 have title kick-offs 6 h or more from the earlier one's, a
-  series. So a later airing is a rerun unless the titles say otherwise
-  (8.2, decided with the user 2026-12-08).
+  series. So a later airing was a rerun unless the titles said otherwise
+  (decided with the user 2026-12-08); listed events now tell reruns by
+  their start (8.2).
 - **Hub rows:** one per match at its earliest airing, about 1.02k and
   1.36k; the hub reads about 990 and 1,340, as it also counts an earlier
   airing on a hidden channel.
@@ -1856,8 +1854,7 @@ branch).
   they hide in all, and a button saying what Ctrl+K does with the filter
   when it is a tag (`Keep tag “uk” · hides 9800` for the first, `Also keep
   “fr” · shows 410` after, both counting live, or `Stop keeping “uk”`); then
-  one row per category with a `Shown`/`Hidden` pill, the name, on Live a
-  `Sport` pill (accent and `●` when marked, sports hub ticket 10), `override`
+  one row per category with a `Shown`/`Hidden` pill, the name, `override`
   when its own override decides it, and its channel count (`5 of 8` once
   channel rules or kept tags hide some), or its movie or series count. The rows of chips wrap onto more
   lines rather than push their button out of view. Each edit is saved at once and the library behind is
@@ -2131,34 +2128,66 @@ branch).
   `x` cancels in the Recordings view and `y` and `z` suggest yank and
   undo; `b` suggests ball. The active provider only. The header reads
   `Sports` and `Live now and the next 48 h`, with `82 fixtures` on the
-  right. Rows are the matches (5, "Fixtures") on now or starting in the
-  next 48 h, one row per match, keyed by its teams
-  (ticket 09), at its earliest airing. An airing (ticket 07): an event
-  channel's back-to-back run of one
-  fixture is one airing at its title's kick-off, 2 h long, `LIVE` only from
-  it and gone when it ends, though slots still air; a run whose title
-  gives no day and time is one airing at its last slot; a fixture on an
-  ordinary channel is its programme. Live rows come first, latest
-  kick-off first, so a match just gone live is at the top, then the rows
-  to come in kick-off order (sports hub ticket 22); at one kick-off, live
-  rows in reverse key order, rows to come in key order. A match that goes
-  live at the minute tick moves to the top; the selection stays on its
-  match, and the list scrolls only to keep it in view. The row is the
-  airings of the earliest start, across channels; one with an airing of
-  the same teams starting in the 48 h before it, on any shown channel
-  (an airing on a hidden channel hides no row), is no row of its own:
-  beside the earlier one when it starts before that ends (listed in
-  the panel), else a rerun, not shown or counted. So a match leaves the
-  hub when its earliest airing ends. Two airings whose titles give
-  kick-offs 6 h or more apart are two matches (a series). Replays and
-  highlights are not fixtures (7.1). The fixtures fill the left, the
+  right. Rows are the followed competitions' (4.2) listed events (6.5)
+  live or starting in the next 48 h with an airing on a shown channel,
+  one row each at the listed start, titled as the source lists them,
+  the competition its name (sports hub ticket 16). Guide matches no
+  listed event names are not shown: the guide-first hub, every fixture
+  in the guide with Tab to switch, went in sports hub ticket 25 (the
+  user's call, 2026-12-15), as did the sport categories that filtered
+  it. An airing (ticket 07) is one showing of a fixture (5, "Fixtures")
+  on one channel: an event channel's back-to-back run of one fixture is
+  one airing at its title's kick-off, 2 h long, though slots still air;
+  a run whose title gives no day and time is one airing at its last
+  slot; a fixture on an ordinary channel is its programme. Replays and
+  highlights are not fixtures (7.1). An airing is a listed event's when
+  a side of its teams key is exactly one of that event's sides' folded
+  names, and it starts from 2 h before to 30 min after the listed start
+  (the build-up to a late kick-off; sports hub ticket 21); both sides
+  named beat one, then the nearer start. One side is enough, as a short
+  name or a city for the club is common (6.1), unless the other side is
+  a side of another listed event, any day stored: then it is that other
+  team's match. Youth and women's sides are named otherwise. Later
+  airings are reruns or delayed showings and not the match's. A match's
+  row ends its sport's length after the listed start, a usual length
+  with a margin: football 2 h 15 min, basketball 2 h 30 min, ice hockey
+  2 h 45 min, baseball 3 h 15 min, American football 3 h 30 min, any
+  other 2 h. Until then the row stays, with its airings in the panel
+  even once they have ended (a title's kick-off gives an airing 2 h); an
+  airing still on then does not keep it. A session from the guide
+  (sports hub ticket 17, 6.5) is a row the same way, its airings its
+  programmes; its section's heading counts `3 sessions`, and darts and
+  snooker have their own icons.
+  The rows are in sections per sport, the competition's (sports hub
+  ticket 19). Within a section, live rows first, latest start first,
+  then those to come in start order, ties by key; sections with a live
+  row first, by their latest live start, latest first, then those with
+  none by their next start, ties by name (ticket 22). Live matches stay
+  in their sport's section. A match that goes live at the minute tick
+  moves up; the selection stays on its match, and the list scrolls only
+  to keep it in view. Each section starts with a heading as tall as a
+  row: the sport's icon, its name in Inter Display 17 px, `8 matches`,
+  and on the right its next kick-off, `Live now`, `Next 22:15`, `Next
+  00:30 tomorrow` or `Next 13:30 Tue`. A section's first row says its
+  day. `j`/`k`, page keys, `g`/`G` and the mouse skip headings: the
+  selection is always a match, `k` from a section's first row going to
+  the previous section's last. The header's count is matches only. Rows
+  are ordered in SQL, `(first start, sport, start, key)` the row value
+  pages seek after; a competition's sport is stored on `followed` by
+  every fetch pass. The fixtures fill the left, the
   selected one's detail panel (420 px) the right, as the main screen's
   list and detail do. A row is the start (`20:30`, with `Today`,
   `Tomorrow` or the weekday under it in accent on the first row of each
   day), or `LIVE` in accent with a progress bar under it (the guide gives the
   match's start, not its clock); the match's sport icon (ticket 13); the
   match, on one line: the competition and the channels are the detail
-  panel's (the user's call, 2026-12-13). The match is its two teams (ticket 12): the sides the key
+  panel's (the user's call, 2026-12-13). In the sport icon's place, a
+  badge, 44 by 26 px, with the competition's short code (6.5, else the
+  first letters of its name, at most 5) on a tint of it, one per
+  competition within a section, by the competitions' order in
+  `follow`: the accent, then its hue turned 120, 240, 60, 180 and 300
+  degrees, so it follows the theme; a sport with more than six followed
+  repeats them. The match is its two teams (ticket 12): the sides the key
   finds, as the title spells them and in its order, joined by `v`
   (`Coastal League | Northwind @ Juniper Dec 8 7:30 PM ET` is
   `Northwind v Juniper`), so dates, times, labels, ranks and tags are
@@ -2169,7 +2198,7 @@ branch).
   or fewer is a code and stays (`NWC`). When the key finds no sides, the
   title less the competition prefix, a trailing kick-off stamp
   (`(2026-12-08 19:45:00)`), `(Live)` or kick-off time (`19:45`), with
-  `vs` and `vs.` written `v`. The filter still matches the provider's
+  `vs` and `vs.` written `v`. The filter still matches the whole
   title. The panel reads top to bottom: `LIVE` in accent while it
   airs and the competition; the two teams large, either side of the
   row's `v` (or `@` in the title's fallback, the whole match when it has
@@ -2178,21 +2207,15 @@ branch).
   played · 55 min left` in accent with a progress bar, or `Starts in
   2 h 15 min`, all of the match, not a slot; the best channel's
   description of it (of a run, its last slot's), up to six lines;
-  then `ON 3 CHANNELS` and the channels airing it with their logos, best
+  then `ON 3 CHANNELS` and the event's airings' channels with their logos, best
   first and marked `Enter plays`, up to eight, then `and 4 more`, each
   with its airing's start (`20:15`) when that is not the row's. The best
   channel is one airing it live, else the next to start; at one start a
   favourite first (by its place in Favourites), then the provider's
-  order. The heading counts these channels. Channels hidden by category rules, overrides, channel rules or
-  kept tags are left out, and a fixture with none left is not shown.
-  Once any live category is marked sport (5, ticket 10), channels
-  outside the marked ones are left out too (this hub only, not the
-  schedule-first one below), event channels included,
-  and their airings hide no row as earlier ones; with none marked every
-  category counts, and the header adds `· every category: mark sport
-  ones in the list with e, then Ctrl+S` after `Live now and the next
-  48 h`.
-  The sport icon (ticket 13), 30 px: the sport of the first of the best
+  order; an ended airing last. The heading counts these channels. Channels hidden by category rules, overrides, channel rules or
+  kept tags are left out, and a match with none left is not shown.
+  The sport icon (ticket 13), 30 px, on a row with no badge (a
+  competition no longer followed, until the next fetch drops it): the sport of the first of the best
   channel's category name, the competition, the best channel's name and
   the title whose words name exactly one sport (`fixture::sport`, 21
   sports' sport, league and competition words, whole words, American
@@ -2203,12 +2226,12 @@ branch).
   sport, or none told, shows a dimmer neutral one (a trophy), never the
   channel's logo, so the column does not mix the two. About 55 and 35 %
   of rows show it, counting the sports without an icon (6.1). The panel keeps the channels' logos.
-  The rows are paged (ADR 0003): a count, then pages of 100 read as
-  Slint asks for them, each after the last row of the nearest page held,
-  so a jump (`G`) reads keys only up to its page. The minute tick reads
-  them again: a row leaves when its match ends and `LIVE` progress bars
-  move on, the selection staying on its fixture (or the next, once it
-  has ended); a guide import does the same, a provider switch starts at
+  The rows are paged (ADR 0003): a count of each section's rows, then
+  pages of 100 read as Slint asks for them, each after the last row of
+  the nearest page held. The minute tick reads them again: a row leaves
+  when its match ends and `LIVE` progress bars move on, the selection
+  staying on its fixture (or the next, once it has ended); a guide
+  import and a schedule fetch do the same, a provider switch starts at
   the top. Enter plays the best channel live. `j`/`k`, arrows, page keys
   and `g`/`G` move; `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the
   Player keys work as in the list; other keys do nothing there.
@@ -2218,33 +2241,42 @@ branch).
   the one chosen live and the list stays open so the next can be tried,
   and Esc or `o` closes it; any other key closes it first, then acts. On a match
   one channel airs, the status bar says no other channels carry it.
-  `R` records the best channel's programme for the match (of a run, its
-  last slot), or cancels it, with the grid's rules (9.5). Where that
+  `R` records the best channel's airing (of a run, its last slot), or
+  cancels it, with the grid's rules (9.5). Where that
   programme's title gives the kick-off and the programme does not cover
   it and 2 h after, as a run's slots before the match do (6.1), `R`
-  records the kick-off to 2 h after instead, titled as the slot (sports
-  hub ticket 14); the panel shows
+  records the kick-off to 2 h after instead, titled as the slot,
+  following that channel's teams key (sports hub ticket 14); the panel
+  shows
   `○ Scheduled to record 22:58 – 00:05` or `● Recording` under the
   status line. `S` plays the best channel's programme (the slot, not
   the kick-off) from its start, as catch-up (catch-up ticket 04), once it has started; before then, or on
   a channel without an archive, the status bar says why. `START OVER` in accent
   beside the status line shows where it does; on a provider without
   catch-up (M3U) `S` does nothing and the hint never shows.
-  `/` filters the rows (sports hub ticket 06, 8.5) on the provider's
-  title (so the teams, and words the row's name leaves out), the
-  competition and the names of all the channels airing it, not only the
-  best one's. Typing shows the matching rows best match first, from the
-  top, each non-live row with its day under the start, as neighbours
-  may be days apart; Enter keeps the filter, Esc clears it, back on the
+  `/` filters the rows (sports hub ticket 06, 8.5) on the listed title,
+  the competition and the names of all the channels airing it, not only
+  the best one's. Typing shows the matching rows best match first, from
+  the top, each non-live row with its day under the start, as neighbours
+  may be days apart; they stay in sections, each section where its best
+  row falls, its rows best match first, and a section with no match left
+  has no heading. Enter keeps the filter, Esc clears it, back on the
   selected fixture among them all. The header shows the field (`Team,
   competition or channel…` while empty), `Enter keeps the filter · Esc
   clears it` while typing, and the count as `18 of 81 fixtures`; with
   none matching, "No fixtures match." The minute tick and a guide import
   keep a filter and match again, the selection on its fixture if it
   still matches; `b` out and a provider switch drop it.
-  With no fixtures: "No fixtures in the guide, live or in the next
-  48 h.", or with categories marked "No fixtures in the categories
-  marked sport, live or in the next 48 h." The status bar's hints read `j k move  Enter play  / search  b list
+  A competition whose last fetch failed is named in the header with why
+  (`Premier League: ESPN answered 503`, `and 2 more failed`), its stored
+  events still listed. With no rows (sports hub ticket 25): with nothing
+  followed, "Nothing followed. Follow competitions in Settings ›
+  Sports." under the plain header, once the follow picker (below) is
+  closed; with none of the followed competitions' events stored, the
+  header reads `Fetching schedules` and the hub "Fetching schedules.",
+  or with a fetch failed `No schedules` with the failure, and "No
+  schedules."; with events stored, "No followed match airs live or in
+  the next 48 h." The status bar's hints read `j k move  Enter play  / search  b list
   r refresh  p provider  ? keys  q quit`,
   and while something plays `b list` and the Player's. While
   something plays, the detail panel ends with the NOW PLAYING card and
@@ -2254,75 +2286,6 @@ branch).
   more`, and `o` scrolls the full list in that space. The status bar
   shows no compact `▶ name` then, as on the main screen; with no rows,
   and so no panel, it does. Mouse: 8.4.
-- **Schedule-first hub** (sports hub ticket 16): with competitions
-  followed (4.2) and any of their events stored, the hub's rows are the
-  listed events (6.5) live or starting in the next 48 h with an airing
-  on a shown channel, one row each at the listed start, titled as the
-  source lists them, the competition its name. The rows are in sections
-  per sport, the competition's (sports hub ticket 19). Within a section,
-  live rows first, latest start first, then those to come in start
-  order, ties by key; sections with a live row first, by their latest
-  live start, latest first, then those with none by their next start,
-  ties by name (ticket 22). Live matches stay in their sport's section.
-  Each section starts with a heading as tall as a row:
-  the sport's icon, its name in Inter Display 17 px, `8 matches`, and on
-  the right its next kick-off, `Live now`, `Next 22:15`, `Next 00:30
-  tomorrow` or `Next 13:30 Tue`. A section's first row says its day. A
-  row has no sport icon (the heading has it): in its place, a badge, 44
-  by 26 px, with the competition's short code (6.5, else the first
-  letters of its name, at most 5) on a tint of it, one per competition
-  within a section, by the competitions' order in `follow`: the accent,
-  then its hue turned 120, 240, 60, 180 and 300 degrees, so it follows
-  the theme; a sport with more than six followed repeats them.
-  The competition's full name is the detail panel's. `j`/`k`, page
-  keys, `g`/`G` and the mouse skip headings: the selection is always a
-  match, `k` from a section's first row going to the previous section's
-  last. The header's count is matches only. With the filter, the
-  matching rows stay in sections, each section where its best row
-  falls, its rows best match first; a section with no match left has
-  no heading. Rows are ordered in SQL, `(first start, sport, start,
-  key)` the row value pages seek after; a competition's sport is stored
-  on `followed` by every fetch pass. Categories marked sport
-  (ticket 10) do not apply: the listing already says it is a match, and
-  9 of 22 and 9 of 46 rows aired only on channels whose category and
-  name have no sport word (`--probe-listed`, 2026-12-13), so marking
-  would have lost them. Rows from competitions not
-  followed, and guide matches no listed event names, are not shown. An
-  airing is a listed event's when a side of its teams key is exactly one
-  of that event's sides' folded names, and it starts from 2 h before to
-  30 min after the listed start (the build-up to a late kick-off; sports
-  hub ticket 21); both sides named beat one, then the nearer start. One
-  side is enough, as a short name or a city for the club is common
-  (6.1), unless the other side is a side of another listed event, any
-  day stored: then it is that other team's match. Youth and women's
-  sides are named otherwise. Later airings are reruns or delayed
-  showings and not the match's. A match's row ends its sport's length
-  after the listed start, a usual length with a margin: football
-  2 h 15 min, basketball 2 h 30 min, ice hockey 2 h 45 min, baseball
-  3 h 15 min, American football 3 h 30 min, any other 2 h. Until then
-  the row stays, with its airings in the panel even once they have
-  ended (a title's kick-off gives an airing 2 h); an airing still on
-  then does not keep it. A
-  session from the guide (sports hub ticket 17, 6.5) is a row the same
-  way, its airings its programmes; its section's heading counts
-  `3 sessions`, and darts and snooker have their own icons. `R` and `S`
-  take the best channel's programme. The
-  panel lists the event's airings, the best first as above; `R`
-  records the best channel's airing, a run's from its own kick-off
-  (ticket 14) following that channel's teams key; `S`, `o`, `/` and
-  paging work as in the guide-first hub. Tab and Shift-Tab switch to the
-  guide-first hub (every match, as above) and back; the header says
-  which is on: `Live now and the next 48 h, followed only · Tab: every
-  match`, or `…, every match · Tab: followed only`. With nothing
-  followed, Tab says to follow competitions in Settings › Sports, the
-  header too (`Live now and the next 48 h · follow competitions in
-  Settings › Sports`), and the hub is as above. A competition whose last fetch failed is named in the
-  header with why (`Premier League: ESPN answered 503`, `and 2 more
-  failed`), its stored events still listed. With none of the followed
-  competitions' events stored, the guide-first rows show and the header
-  says why: `Fetching schedules, every match meanwhile`, or `No
-  schedules, so every match` with the failure. With no row: "No
-  followed match airs live or in the next 48 h. Tab shows every match."
 - **Follow picker** (sports hub ticket 18): `b` with nothing followed
   opens a 560 px card over the hub, `Follow competitions`: Settings ›
   Sports' competitions grouped under each sport's heading (sports in
@@ -2678,7 +2641,7 @@ configurable later.
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
-| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), Tab and Shift-Tab switch between followed competitions' matches and every match (ticket 16), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there. With nothing followed, `b` opens the follow picker over the hub, once: `j`/`k`, arrows, page keys and `g`/`G` move, Enter follows or unfollows, Esc or `q` closes it for good (ticket 18) |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there. With nothing followed, `b` opens the follow picker over the hub, once: `j`/`k`, arrows, page keys and `g`/`G` move, Enter follows or unfollows, Esc or `q` closes it for good (ticket 18) |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |
@@ -2720,11 +2683,10 @@ to what the rules say, the override is dropped. Ctrl+Enter adds the filter
 as a rule, or removes it if that rule exists already. Ctrl+H does the
 same with a channel rule (ticket 25). Ctrl+K keeps the filter as a region
 tag, or stops keeping it (ticket 26); it does nothing unless the filter is
-2 or 3 letters, with or without a trailing `:` or `|`. Ctrl+S marks the
-selected live category as sport for the hub, or unmarks it (sports hub
-ticket 10). Ctrl+H, Ctrl+K and Ctrl+S do nothing on Movies or Series.
-Esc leaves. Mouse: a click selects, a click on the pill or a double
-click toggles, a click on the `Sport` pill marks or unmarks.
+2 or 3 letters, with or without a trailing `:` or `|`. Ctrl+H and Ctrl+K
+do nothing on Movies or Series. Esc leaves. Mouse: a click selects, a
+click on the pill or a double click toggles. (Ctrl+S and a `Sport` pill
+marked categories for the guide-first hub until sports hub ticket 25.)
 
 ### 8.4 Mouse
 
