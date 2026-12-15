@@ -3,7 +3,7 @@
 //! (`tools/demo/`, on its usual port 47811). The demo answers in ESPN's
 //! shape, so ESPN's parser reads it.
 
-use super::espn::c;
+use super::espn::{EUROPE, LEAGUES, c, football};
 use super::{Competition, DAY, Listing, Request, Source};
 use std::ops::Range;
 
@@ -14,10 +14,10 @@ pub struct Demo;
 pub const ORIGIN: &str = "http://127.0.0.1:47811";
 
 const CATALOGUE: [Competition; 5] = [
-    c("coast-league", "CL", "Coast League", "Football"),
-    c("continental", "CC", "Continental Champions", "Football"),
+    football("coast-league", "CL", "Coast League", LEAGUES),
+    football("continental", "CC", "Continental Champions", EUROPE),
     c("basketball", "CBA", "Continental Basketball", "Basketball"),
-    c("hockey", "NHC", "Northern Hockey Cup", "Ice hockey"),
+    c("hockey", "NHC", "Northern Hockey Cup", "Ice Hockey"),
     c("rugby", "CRL", "Coast Rugby League", "Rugby"),
 ];
 

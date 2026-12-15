@@ -356,15 +356,21 @@ removed later) is reported where it is used.
 `follow` (sports hub ticket 16) lists followed competitions, each
 `<source>:<id>`: a schedule source (6.5) and its id for the competition.
 An unknown source is refused at load, naming the sources there are. It
-is edited in Settings › Sports: a switch per competition the sources'
-catalogues list (ESPN's 32 and the guide's darts and snooker, grouped
-by sport), and one per entry no catalogue has, added by hand, named as
-its source calls it with its id in the note. Each switch saves the
-whole list; the fetch (7.2) starts on it at once, and an open hub reads
-again. Each row's note gives the sport and source, and once followed
-`12 matches · fetched 14:02` (`3 sessions · read 14:02` for the
-guide's), or `fetching`; a failed last fetch shows its reason under
-it.
+is edited in Settings › Sports (sports hub ticket 26): a switch per
+followed competition, in `follow` order, an entry no catalogue has
+(added by hand) named as its source calls it with its id in the note;
+then `Follow competitions…`, which opens the follow picker (8.2) over
+Settings, offering the sources' catalogues (ESPN's 32 and the guide's
+darts and snooker). One followed there adds a row. A row switched off
+stays, off, until Settings is left, so a slip can be switched back.
+With nothing followed the button's note says the sports hub lists only
+the competitions followed. Each switch saves the whole list; the fetch
+(7.2) starts on it at once, and an open hub reads again. Each row's
+note gives the sport and source, and once followed `12 matches ·
+fetched 14:02` (`3 sessions · read 14:02` for the guide's), or
+`fetching`; a failed last fetch shows its reason under it. Sport and
+competition names of two words capitalise both (`Ice Hockey`,
+`College Football`), here, in the picker and in the hub's headings.
 
 Start provider (ticket 10): `active_provider` if set, which pins it; else the
 provider last switched to with `p` (kept in the database, never written to
@@ -1483,9 +1489,10 @@ most 5 letters for the hub's badge (sports hub ticket 19); a source can
 tell an entry no catalogue has a sport from its id. A new source is a
 new module and one entry in `schedule::SOURCES`. Builds with the
 `devtools` feature also have `demo`, invented competitions served by
-`tools/demo/` for screenshots; Settings lists them only while the
-provider shown is the demo's (or one is followed, so it can be turned
-off).
+`tools/demo/` for screenshots; the follow picker offers them only while
+the provider shown is the demo's, and then offers none of ESPN's, so a
+screenshot names no real broadcaster or competition (sports hub ticket
+26). One followed stays listed either way, so it can be turned off.
 
 - **ESPN** (`espn`, `research/fixtures-sources.md`): unofficial and
   keyless, `site.api.espn.com/apis/site/v2/sports/<id>/scoreboard
@@ -2286,19 +2293,33 @@ branch).
   more`, and `o` scrolls the full list in that space. The status bar
   shows no compact `▶ name` then, as on the main screen; with no rows,
   and so no panel, it does. Mouse: 8.4.
-- **Follow picker** (sports hub ticket 18): `b` with nothing followed
-  opens a 560 px card over the hub, `Follow competitions`: Settings ›
-  Sports' competitions grouped under each sport's heading (sports in
-  the order the catalogues first name them), each with its source,
-  `Following` on the right once followed. Enter or a click follows or
+- **Follow picker** (sports hub tickets 18 and 26): `b` with nothing
+  followed opens it over the hub, and Settings › Sports' `Follow
+  competitions…` over Settings (4.2). A card up to 1180 px wide,
+  centred, `Follow competitions` and a hint, every competition the
+  sources' catalogues offer at once, as chips in a box per sport (the
+  user's pick from a mockup, C1, 2026-12-15): Football alone across the
+  top, its competitions in four kinds two by two (Leagues, Europe, Cups,
+  Internationals, a catalogue entry's `kind`); the other sports below
+  in boxes of one width, three a row, in the order the catalogues first
+  name them (American Football, Basketball, Ice Hockey; Baseball,
+  Darts, Snooker). Entries added by hand go in an `Other` box after the
+  rest, named as Settings names them. Each box: the sport's icon (the
+  hub's), its name, `1 of 2 followed` once any is, and its first
+  competition's source on the right (`ESPN`, `Guide`). Chips wrap, 8 px apart across and down;
+  a followed one is ticked and tinted in the accent, the selected one
+  outlined. At the foot `4 followed` (`Nothing followed`) and `Done`.
+  At the default window size it all fits; in a shorter window the boxes
+  scroll, keeping the selected chip in view. Enter or a click follows or
   unfollows the selected one, saved as Settings › Sports saves (4.2),
-  the hub behind it reading again; `Done`, Esc or a click outside
-  closes it, and it opens again on the next `b` while nothing is
-  followed (sports hub ticket 08, the user's call 2026-12-15: with the
-  guide-first hub gone, an empty hub has nothing else to offer).
+  the hub behind it reading again; `Done`, Esc, `q` or a click outside
+  closes it. Over the hub it opens again on the next `b` while nothing
+  is followed (sports hub ticket 08, the user's call 2026-12-15: with
+  the guide-first hub gone, an empty hub has nothing else to offer).
   Migration 44 drops ticket 18's dismissal from `app_state`. With
   `config.toml` managed the hint says why and nothing saves. Not
-  opened when no source offers a competition.
+  opened when no source offers a competition; from Settings the status
+  bar says so.
 - **Account dashboard** (ticket 21): `i`, or a click on the status bar's
   dot or account, opens a 480 px card over everything, closed by Esc, `i`, `q`,
   the × button or a click outside. Top to bottom: the provider's name, with
@@ -2644,7 +2665,7 @@ configurable later.
 | `e` | Manage mode: which categories and channels show (8.2) |
 | `E` | Guide card: where the selected live channel's guide comes from, its pin and mappings (8.2, EPG sources ticket 05); in the list or the guide grid |
 | `?` | Keys panel (8.2) |
-| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there. With nothing followed, `b` opens the follow picker over the hub, each time: `j`/`k`, arrows, page keys and `g`/`G` move, Enter follows or unfollows, Esc or `q` closes it until the next `b` (tickets 18 and 08) |
+| `b` | Sports hub, or back to the list (8.2, sports hub ticket 04). In the hub `j`/`k`, arrows, page keys and `g`/`G` move, Enter plays the best channel, `/` filters and Esc clears the filter (sports hub ticket 06), `o` lists the channels airing the match, `R` records or cancels it and `S` starts it over (ticket 05), `r`, `p`, `i`, `v`, `,`, `?`, `q`, `-` and the Player keys work as in the list; other keys do nothing there. With nothing followed, `b` opens the follow picker over the hub, each time (tickets 18 and 08); in it ← and → (`h`/`l`) move to the chip before or after, across lines and boxes, ↓ and ↑ (`j`/`k`) to the nearest chip on the line below or above, by position across boxes, `g`/`G` (Home/End) to the first and last, Enter follows or unfollows, Esc or `q` closes it (ticket 26) |
 | `t` | Guide grid, or back to the list (8.2); live only, so with Movies or Series chosen the status bar says so. In the grid `j`/`k`, arrows, page keys and `g`/`G` move between channels at the selected time; Enter, `/`, Esc, `f`, `r`, `p`, `i`, `?`, `q`, `-` and the Player keys work as in the list; `a`, `e`, `c` and `J`/`K` do nothing there |
 | `n` | In the guide grid: back to now |
 | `<` / `>` | In the guide grid: a day back / ahead, the span moving by the day |
@@ -2732,9 +2753,10 @@ wheel and a drag scroll the list. A click on a channel in the panel
 plays it, the list `o` opens included, which the wheel and a drag
 scroll (ticket 05). Recording and catch-up have keys only, as in the
 guide grid. A click on a section's heading does nothing (ticket 19).
-In the follow picker (ticket 18), a click on a competition follows or
-unfollows it, a double click the same, a click on a heading does nothing, and `Done` or a click
-outside closes it.
+In the follow picker (tickets 18 and 26), a click on a chip selects it
+and follows or unfollows it, so a double click does it twice; a click
+elsewhere in the card does nothing, the wheel and a drag scroll the
+boxes when they do not fit, and `Done` or a click outside closes it.
 
 ### 8.5 Search
 

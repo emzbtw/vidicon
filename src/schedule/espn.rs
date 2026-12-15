@@ -16,86 +16,81 @@ pub struct Espn;
 /// are names (`UEFA Champions League`), so those are the usual initials
 /// (sports hub ticket 19, checked 2026-12-13).
 const CATALOGUE: [Competition; 32] = [
-    c("soccer/eng.1", "PL", "Premier League", "Football"),
-    c("soccer/esp.1", "LL", "LaLiga", "Football"),
-    c("soccer/ita.1", "SA", "Serie A", "Football"),
-    c("soccer/ger.1", "BL", "Bundesliga", "Football"),
-    c("soccer/fra.1", "L1", "Ligue 1", "Football"),
-    c("soccer/tur.1", "SL", "Süper Lig", "Football"),
-    c(
-        "soccer/uefa.champions",
-        "UCL",
-        "Champions League",
-        "Football",
-    ),
-    c("soccer/uefa.europa", "UEL", "Europa League", "Football"),
-    c(
+    football("soccer/eng.1", "PL", "Premier League", LEAGUES),
+    football("soccer/esp.1", "LL", "LaLiga", LEAGUES),
+    football("soccer/ita.1", "SA", "Serie A", LEAGUES),
+    football("soccer/ger.1", "BL", "Bundesliga", LEAGUES),
+    football("soccer/fra.1", "L1", "Ligue 1", LEAGUES),
+    football("soccer/tur.1", "SL", "Süper Lig", LEAGUES),
+    football("soccer/uefa.champions", "UCL", "Champions League", EUROPE),
+    football("soccer/uefa.europa", "UEL", "Europa League", EUROPE),
+    football(
         "soccer/uefa.europa.conf",
         "UECL",
         "Conference League",
-        "Football",
+        EUROPE,
     ),
-    c("soccer/eng.fa", "FAC", "FA Cup", "Football"),
-    c("soccer/eng.league_cup", "EFL", "EFL Cup", "Football"),
-    c("soccer/esp.copa_del_rey", "CDR", "Copa del Rey", "Football"),
-    c("soccer/ita.coppa_italia", "CI", "Coppa Italia", "Football"),
-    c("soccer/ger.dfb_pokal", "DFB", "DFB-Pokal", "Football"),
-    c(
-        "soccer/fra.coupe_de_france",
-        "CDF",
-        "Coupe de France",
-        "Football",
-    ),
-    c("soccer/fifa.world", "WC", "World Cup", "Football"),
-    c(
+    football("soccer/eng.fa", "FAC", "FA Cup", CUPS),
+    football("soccer/eng.league_cup", "EFL", "EFL Cup", CUPS),
+    football("soccer/esp.copa_del_rey", "CDR", "Copa del Rey", CUPS),
+    football("soccer/ita.coppa_italia", "CI", "Coppa Italia", CUPS),
+    football("soccer/ger.dfb_pokal", "DFB", "DFB-Pokal", CUPS),
+    football("soccer/fra.coupe_de_france", "CDF", "Coupe de France", CUPS),
+    football("soccer/fifa.world", "WC", "World Cup", INTERNATIONALS),
+    football(
         "soccer/fifa.worldq.uefa",
         "WCQ",
         "World Cup qualifying, UEFA",
-        "Football",
+        INTERNATIONALS,
     ),
-    c("soccer/uefa.nations", "UNL", "Nations League", "Football"),
-    c(
+    football(
+        "soccer/uefa.nations",
+        "UNL",
+        "Nations League",
+        INTERNATIONALS,
+    ),
+    football(
         "soccer/uefa.euro",
         "EURO",
         "European Championship",
-        "Football",
+        INTERNATIONALS,
     ),
-    c(
+    football(
         "soccer/uefa.euroq",
         "EUROQ",
         "European Championship qualifying",
-        "Football",
+        INTERNATIONALS,
     ),
-    c(
+    football(
         "soccer/fifa.friendly",
         "INTL",
         "International friendlies",
-        "Football",
+        INTERNATIONALS,
     ),
-    c("soccer/eng.2", "ELC", "Championship", "Football"),
-    c("soccer/sco.1", "SPFL", "Scottish Premiership", "Football"),
-    c("soccer/ned.1", "ERE", "Eredivisie", "Football"),
-    c("soccer/por.1", "LP", "Primeira Liga", "Football"),
-    c("soccer/usa.1", "MLS", "MLS", "Football"),
-    c("football/nfl", "NFL", "NFL", "American football"),
+    football("soccer/eng.2", "ELC", "Championship", LEAGUES),
+    football("soccer/sco.1", "SPFL", "Scottish Premiership", LEAGUES),
+    football("soccer/ned.1", "ERE", "Eredivisie", LEAGUES),
+    football("soccer/por.1", "LP", "Primeira Liga", LEAGUES),
+    football("soccer/usa.1", "MLS", "MLS", LEAGUES),
+    c("football/nfl", "NFL", "NFL", "American Football"),
     c(
         "football/college-football",
         "NCAAF",
-        "College football",
-        "American football",
+        "College Football",
+        "American Football",
     ),
     c("basketball/nba", "NBA", "NBA", "Basketball"),
     c(
         "basketball/mens-college-basketball",
         "NCAAM",
-        "College basketball",
+        "College Basketball",
         "Basketball",
     ),
-    c("hockey/nhl", "NHL", "NHL", "Ice hockey"),
+    c("hockey/nhl", "NHL", "NHL", "Ice Hockey"),
     c("baseball/mlb", "MLB", "MLB", "Baseball"),
 ];
 
-/// A catalogue entry (also the demo source's).
+/// A catalogue entry (also the demo source's), of no kind.
 pub(super) const fn c(
     id: &'static str,
     short: &'static str,
@@ -107,16 +102,36 @@ pub(super) const fn c(
         short,
         name,
         sport,
+        kind: "",
     }
 }
+
+/// A football catalogue entry of `kind` (also the demo source's).
+pub(super) const fn football(
+    id: &'static str,
+    short: &'static str,
+    name: &'static str,
+    kind: &'static str,
+) -> Competition {
+    Competition {
+        kind,
+        ..c(id, short, name, "Football")
+    }
+}
+
+/// Football's kinds in the follow picker (sports hub ticket 26).
+pub(super) const LEAGUES: &str = "Leagues";
+pub(super) const EUROPE: &str = "Europe";
+pub(super) const CUPS: &str = "Cups";
+pub(super) const INTERNATIONALS: &str = "Internationals";
 
 /// The sport of a competition by its id's first segment, ESPN's own
 /// (`soccer/eng.1`), for an entry no catalogue has.
 const SEGMENTS: [(&str, &str); 5] = [
     ("soccer", "Football"),
-    ("football", "American football"),
+    ("football", "American Football"),
     ("basketball", "Basketball"),
-    ("hockey", "Ice hockey"),
+    ("hockey", "Ice Hockey"),
     ("baseball", "Baseball"),
 ];
 

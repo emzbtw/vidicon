@@ -383,7 +383,7 @@ const KEY_NOTES: [(&str, &str); 9] = [
     ),
     (
         "Follow picker",
-        "Opens over the sports hub while nothing is followed · j / k move · Enter or a click follows or unfollows · Esc, q or Done closes it until the next b",
+        "Opens over the sports hub while nothing is followed, and from Settings › Sports · arrows or h j k l move to the nearest · g / G first and last · Enter or a click follows or unfollows · Esc, q or Done closes it",
     ),
     (
         "Guide sources",
@@ -4221,6 +4221,8 @@ struct SettingsView {
     /// The Theme picker's options, read when Settings opens (built-in
     /// themes ticket 01).
     themes: Vec<theme::ThemeChoice>,
+    /// Settings › Sports' rows ([`sports_rows`]).
+    sports: Vec<String>,
 }
 
 impl SettingsView {
@@ -4566,58 +4568,246 @@ impl Card {
 }
 
 /// The sports hub's follow picker (sports hub ticket 18): the sources'
-/// catalogues by sport, as Settings › Sports offers them.
+/// catalogues as Settings › Sports offered them, in a box per sport with
+/// each competition a chip (ticket 26).
 struct FollowCard {
-    rows: Vec<FollowRow>,
+    boxes: Vec<FollowBox>,
+    /// The chips, box by box and kind by kind: `selected` and the moves
+    /// count in it.
+    chips: Vec<FollowChip>,
     selected: usize,
     /// Why nothing saves: `config.toml` is managed (SPEC 4.2).
     managed: Option<String>,
 }
 
-/// A follow picker row: a sport's heading, or a competition.
+/// A competition in the follow picker.
 #[derive(Debug, PartialEq)]
-enum FollowRow {
-    Sport(&'static str),
-    Entry {
-        /// Its `follow` entry.
-        entry: String,
-        name: String,
-        /// Its source's label.
-        source: &'static str,
-    },
+struct FollowChip {
+    /// Its `follow` entry.
+    entry: String,
+    name: String,
 }
 
-/// The follow picker's rows: [`sports_entries`] grouped by sport, the
-/// sports in the order they first come.
-fn follow_rows(entries: Vec<(String, String, &'static str)>) -> Vec<FollowRow> {
-    let mut sports: Vec<(&'static str, Vec<FollowRow>)> = Vec::new();
+/// A sport's box in the follow picker: its kinds in order, each its
+/// heading (empty for none) and its chips' range in [`FollowCard::chips`].
+#[derive(Debug, PartialEq)]
+struct FollowBox {
+    sport: &'static str,
+    /// Its first competition's source's label (`ESPN`, `Guide`).
+    source: String,
+    kinds: Vec<(&'static str, std::ops::Range<usize>)>,
+}
+
+impl FollowBox {
+    /// Whether its chips are under kinds' headings: then it spans the
+    /// card, its kinds two by two.
+    fn has_kinds(&self) -> bool {
+        self.kinds.iter().any(|k| !k.0.is_empty())
+    }
+
+    fn chips(&self) -> std::ops::Range<usize> {
+        let start = self.kinds.first().map_or(0, |k| k.1.start);
+        start..self.kinds.last().map_or(start, |k| k.1.end)
+    }
+}
+
+/// The follow picker's boxes and chips from [`sports_entries`], each
+/// `(entry, name, sport)`: a box per sport in the order they first come,
+/// those with kinds first,
+/// its chips in its catalogue's kinds in the order they first come (ticket
+/// 26); entries no catalogue has (no sport) in [`crate::schedule::OTHER`]
+/// after the rest.
+fn follow_boxes(entries: Vec<(String, String, &'static str)>) -> (Vec<FollowBox>, Vec<FollowChip>) {
+    type Kinds = Vec<(&'static str, Vec<FollowChip>)>;
+    let mut sports: Vec<(&'static str, &'static str, Kinds)> = Vec::new();
+    let mut other: Vec<FollowChip> = Vec::new();
+    let mut other_source = "";
     for (entry, name, sport) in entries {
-        let source = entry.split_once(':').map_or("", |(s, _)| s);
-        let source = crate::schedule::source(source).map_or("", |s| s.label());
-        let row = FollowRow::Entry {
-            entry,
-            name,
-            source,
+        let follow = crate::schedule::Follow::parse(&entry).ok();
+        let kind = follow.and_then(|f| f.known()).map_or("", |c| c.kind);
+        let label = follow.map_or("", |f| f.source.label());
+        let (source, chips) = if sport.is_empty() {
+            (&mut other_source, &mut other)
+        } else {
+            let at = match sports.iter().position(|s| s.0 == sport) {
+                Some(at) => at,
+                None => {
+                    sports.push((sport, "", Vec::new()));
+                    sports.len() - 1
+                }
+            };
+            let (_, source, kinds) = &mut sports[at];
+            let k = match kinds.iter().position(|k| k.0 == kind) {
+                Some(k) => k,
+                None => {
+                    kinds.push((kind, Vec::new()));
+                    kinds.len() - 1
+                }
+            };
+            (source, &mut kinds[k].1)
         };
-        match sports.iter_mut().find(|(s, _)| *s == sport) {
-            Some((_, rows)) => rows.push(row),
-            None => sports.push((sport, vec![row])),
+        if source.is_empty() {
+            *source = label;
+        }
+        chips.push(FollowChip { entry, name });
+    }
+    // A box with kinds first, as the window draws it across the top, so
+    // the chips' order is the window's.
+    sports.sort_by_key(|(_, _, kinds)| kinds.iter().all(|k| k.0.is_empty()));
+    if !other.is_empty() {
+        sports.push((crate::schedule::OTHER, other_source, vec![("", other)]));
+    }
+    let mut boxes = Vec::new();
+    let mut all = Vec::new();
+    for (sport, source, kinds) in sports {
+        let kinds = kinds
+            .into_iter()
+            .map(|(kind, chips)| {
+                let start = all.len();
+                all.extend(chips);
+                (kind, start..all.len())
+            })
+            .collect();
+        boxes.push(FollowBox {
+            sport,
+            source: source.to_owned(),
+            kinds,
+        });
+    }
+    (boxes, all)
+}
+
+/// Names each entry of `entries` no catalogue has (no sport) as Settings
+/// › Sports names it: its source's name for it once fetched (`status`),
+/// else the entry itself.
+fn name_hand_entries(
+    entries: &mut [(String, String, &'static str)],
+    status: &[store::FollowedStatus],
+) {
+    for (entry, name, _) in entries.iter_mut().filter(|e| e.2.is_empty()) {
+        if let Some(n) = status
+            .iter()
+            .find(|s| &s.follow == entry)
+            .and_then(|s| s.name.clone())
+        {
+            *name = n;
         }
     }
-    sports
-        .into_iter()
-        .flat_map(|(sport, rows)| std::iter::once(FollowRow::Sport(sport)).chain(rows))
-        .collect()
 }
 
-/// The follow picker's rows when the hub offers it (ticket 18): nothing
-/// followed and a source offering a competition.
-fn follow_picker(follow: &[String], provider_url: &str) -> Option<Vec<FollowRow>> {
-    if !follow.is_empty() {
-        return None;
+/// A chip's place in the window as last laid out: x, y, width, height.
+type ChipPlace = [f32; 4];
+
+/// Where `j`/`k` or ↓/↑ (`down` or not) go from chip `from` (ticket 26):
+/// the nearest chip on a line below or above, by how far down or up it
+/// is plus twice how far across, so a move keeps to its column across
+/// boxes. `None` with none that way, or no places known yet.
+fn chip_toward(places: &[Option<ChipPlace>], from: usize, down: bool) -> Option<usize> {
+    let [x, y, w, h] = (*places.get(from)?)?;
+    places
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let [px, py, pw, _] = (*p)?;
+            let dy = if down { py - y } else { y - py };
+            // On another line: at least half a chip away.
+            if dy < h / 2.0 {
+                return None;
+            }
+            let dx = (px - (x + w)).max(x - (px + pw)).max(0.0);
+            Some((dy + 2.0 * dx, i))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, i)| i)
+}
+
+/// Where a move key goes from chip `at` of `places`' (ticket 26): ← and
+/// → the chip before or after, which is the next line's first from a
+/// line's last; ↓ and ↑ by [`chip_toward`], or before the chips are laid
+/// out the next or the one before; Home and End the first and last.
+fn chip_move(places: &[Option<ChipPlace>], at: usize, action: Action) -> Option<usize> {
+    let last = places.len().checked_sub(1)?;
+    let step = |d: isize| Some(at.saturating_add_signed(d).min(last));
+    match action {
+        Action::Category(d) => step(d),
+        Action::Move(d) if places.get(at).is_some_and(Option::is_none) => step(d),
+        Action::Move(d) => chip_toward(places, at, d > 0),
+        Action::Top => Some(0),
+        Action::Bottom => Some(last),
+        _ => None,
     }
-    let rows = follow_rows(sports_entries(follow, provider_url));
-    (!rows.is_empty()).then_some(rows)
+}
+
+/// The follow picker's boxes for the window, in rows: a box with kinds
+/// across the card with its kinds two by two, the others three a row,
+/// a short row filled with blank boxes so each keeps its width (ticket
+/// 26).
+fn follow_rows_model(card: &FollowCard, follow: &[String]) -> Vec<FollowBoxRow> {
+    let chip = |i: usize| {
+        let c = &card.chips[i];
+        FollowChipItem {
+            label: c.name.as_str().into(),
+            on: follow.contains(&c.entry),
+            index: i as i32,
+        }
+    };
+    let item = |b: &FollowBox| {
+        let chips = b.chips();
+        let n = chips.len();
+        let on = chips
+            .filter(|&i| follow.contains(&card.chips[i].entry))
+            .count();
+        let kinds: Vec<FollowKindItem> = b
+            .kinds
+            .iter()
+            .map(|(kind, r)| FollowKindItem {
+                name: kind.to_uppercase().into(),
+                chips: ModelRc::new(VecModel::from(r.clone().map(chip).collect::<Vec<_>>())),
+            })
+            .collect();
+        let per_row = if b.has_kinds() { 2 } else { 1 };
+        let rows: Vec<FollowKindRow> = kinds
+            .chunks(per_row)
+            .map(|k| FollowKindRow {
+                kinds: ModelRc::new(VecModel::from(k.to_vec())),
+            })
+            .collect();
+        FollowBoxItem {
+            sport: b.sport.into(),
+            icon: SPORT_ICONS
+                .iter()
+                .position(|&s| s == b.sport.to_lowercase())
+                .map_or(0, |i| i as i32 + 1),
+            count: if on > 0 {
+                format!("{on} of {n} followed").into()
+            } else {
+                Default::default()
+            },
+            source: b.source.as_str().into(),
+            rows: ModelRc::new(VecModel::from(rows)),
+        }
+    };
+    let row = |boxes: Vec<FollowBoxItem>, blanks: usize| FollowBoxRow {
+        boxes: ModelRc::new(VecModel::from(boxes)),
+        blanks: blanks as i32,
+    };
+    let mut rows = Vec::new();
+    let mut small: Vec<FollowBoxItem> = Vec::new();
+    for b in &card.boxes {
+        if b.has_kinds() {
+            rows.push(row(vec![item(b)], 0));
+            continue;
+        }
+        small.push(item(b));
+        if small.len() == 3 {
+            rows.push(row(std::mem::take(&mut small), 0));
+        }
+    }
+    if !small.is_empty() {
+        let blanks = 3 - small.len();
+        rows.push(row(small, blanks));
+    }
+    rows
 }
 
 /// `follow` with `entry` added at its end, or taken out when there.
@@ -4739,7 +4929,6 @@ fn source_card_row(s: &store::ChannelSource, label: &str) -> CardRow {
         mark: mark.join(" · ").into(),
         warn: s.ambiguous,
         action: if s.pin.is_some() { "Unpin" } else { "Pin" }.into(),
-        heading: false,
     }
 }
 
@@ -5346,9 +5535,9 @@ fn theme_options(
     (themes, at)
 }
 
-/// Settings › Sports' rows (sports hub ticket 16): each followed
-/// competition no source's catalogue has, then each source's catalogue, as
-/// `(entry, name, sport)`.
+/// The follow picker's competitions (sports hub tickets 16 and 26): each
+/// followed competition no source's catalogue has, then each source's
+/// catalogue, as `(entry, name, sport)`.
 fn sports_entries(follow: &[String], provider_url: &str) -> Vec<(String, String, &'static str)> {
     let mut rows: Vec<(String, String, &'static str)> = follow
         .iter()
@@ -5373,19 +5562,52 @@ fn sports_entries(follow: &[String], provider_url: &str) -> Vec<(String, String,
     rows
 }
 
-/// Settings › Sports' fields: a switch per [`sports_entries`] row, its
-/// note the sport, the source and how its last fetch went.
+/// Settings › Sports' rows (sports hub ticket 26): `rows` as followed
+/// when Settings opened, then what was followed since, so one switched
+/// off stays until Settings is left.
+fn sports_rows(rows: &mut Vec<String>, follow: &[String]) {
+    for e in follow {
+        if !rows.contains(e) {
+            rows.push(e.clone());
+        }
+    }
+}
+
+/// The button that opens the follow picker from Settings › Sports.
+const FOLLOW_BUTTON: &str = "Follow competitions…";
+
+/// Settings › Sports' fields: a switch per entry of `rows`, its note the
+/// sport, the source and how its last fetch went; then
+/// [`FOLLOW_BUTTON`], which says what following does while no row is
+/// shown (ticket 26).
 fn sports_items(
+    rows: &[String],
     follow: &[String],
-    provider_url: &str,
     status: &[store::FollowedStatus],
     now: i64,
 ) -> Vec<SettingItem> {
     let options: Vec<slint::SharedString> = vec!["Off".into(), "Follow".into()];
     let options = ModelRc::new(VecModel::from(options));
-    sports_entries(follow, provider_url)
-        .into_iter()
-        .map(|(entry, name, sport)| {
+    let button = SettingItem {
+        label: FOLLOW_BUTTON.into(),
+        note: if rows.is_empty() {
+            "The sports hub lists only the competitions followed"
+        } else {
+            ""
+        }
+        .into(),
+        kind: SettingKind::Row,
+        ..Default::default()
+    };
+    rows.iter()
+        .map(|entry| {
+            let known = crate::schedule::Follow::parse(entry)
+                .ok()
+                .and_then(|f| f.known());
+            let (entry, name, sport) = match known {
+                Some(c) => (entry.clone(), c.name.to_owned(), c.sport),
+                None => (entry.clone(), entry.clone(), ""),
+            };
             let followed = follow.contains(&entry);
             let s = status
                 .iter()
@@ -5430,6 +5652,7 @@ fn sports_items(
                 ..Default::default()
             }
         })
+        .chain([button])
         .collect()
 }
 
@@ -5586,6 +5809,10 @@ struct Screen {
     picking: Option<usize>,
     /// The guide card (EPG sources ticket 05).
     card: Card,
+    /// The follow picker's chips' places as the window lays them out,
+    /// told by the window (ticket 26). Apart from the screen, as the
+    /// window tells them while drawing.
+    chip_places: Rc<RefCell<Vec<Option<ChipPlace>>>>,
     /// The account dashboard is open.
     dashboard: Option<Dashboard>,
     /// The keys panel is open.
@@ -9906,6 +10133,7 @@ impl Screen {
             managed: config::managed(&self.settings_path),
             providers_managed: config::managed(&self.credentials_path),
             themes: theme::choices(),
+            sports: self.settings.follow.clone(),
             ..Default::default()
         });
         self.show_settings();
@@ -9988,8 +10216,8 @@ impl Screen {
                 Vec::new()
             });
             return sports_items(
+                &view.sports,
                 &self.settings.follow,
-                &self.provider().url,
                 &status,
                 import::unix_now(),
             );
@@ -10134,6 +10362,7 @@ impl Screen {
                 managed: view.managed.take(),
                 providers_managed: view.providers_managed.take(),
                 themes: std::mem::take(&mut view.themes),
+                sports: std::mem::take(&mut view.sports),
                 ..Default::default()
             };
             if SETTINGS_SECTIONS[view.section] == "EPG" {
@@ -10206,6 +10435,9 @@ impl Screen {
                     None if self.setup.is_some() => {
                         let i = view.field;
                         return self.setup_row(i);
+                    }
+                    None if SETTINGS_SECTIONS[view.section] == "Sports" => {
+                        return self.open_follow_picker();
                     }
                     None if view.field == self.sources.len() => return self.open_provider_form(),
                     None => {
@@ -10402,9 +10634,7 @@ impl Screen {
             return self.show_settings();
         }
         if view.locked().is_none() && SETTINGS_SECTIONS[view.section] == "Sports" {
-            let url = &self.sources[self.active].provider.url;
-            let entries = sports_entries(&self.settings.follow, url);
-            if let Some((entry, ..)) = entries.get(view.field) {
+            if let Some(entry) = view.sports.get(view.field) {
                 let mut follow = self.settings.follow.clone();
                 let followed = follow.contains(entry);
                 if option == 1 && !followed {
@@ -11013,6 +11243,11 @@ impl Screen {
     /// The card's top layer, drawn.
     fn show_card(&mut self) {
         let w = self.window();
+        self.show_follow();
+        if self.card.follow.is_some() {
+            w.set_card_open(false);
+            return;
+        }
         let provider = self.provider();
         let feeds = epg_sources::feeds(&self.conn, provider);
         let (title, hint, query, empty, rows, selected) = if let Some(p) = &self.card.picker {
@@ -11067,49 +11302,6 @@ impl Screen {
                 rows,
                 c.selected,
             )
-        } else if let Some(f) = &self.card.follow {
-            let follow = &self.settings.follow;
-            let rows = f
-                .rows
-                .iter()
-                .map(|r| match r {
-                    FollowRow::Sport(sport) => CardRow {
-                        label: sport.to_uppercase().into(),
-                        heading: true,
-                        ..Default::default()
-                    },
-                    FollowRow::Entry {
-                        entry,
-                        name,
-                        source,
-                    } => CardRow {
-                        label: name.as_str().into(),
-                        note: (*source).into(),
-                        mark: if follow.contains(entry) {
-                            "Following"
-                        } else {
-                            ""
-                        }
-                        .into(),
-                        ..Default::default()
-                    },
-                })
-                .collect();
-            let hint = match &f.managed {
-                Some(why) => why.clone(),
-                None => {
-                    "The hub lists their matches · Enter follows or unfollows · Esc skips"
-                        .to_owned()
-                }
-            };
-            (
-                "Follow competitions".to_owned(),
-                hint,
-                None,
-                "No schedule source offers any".to_owned(),
-                rows,
-                f.selected,
-            )
         } else {
             w.set_card_open(false);
             return;
@@ -11121,20 +11313,12 @@ impl Screen {
         w.set_card_empty(empty.into());
         w.set_card_rows(ModelRc::new(VecModel::from(rows)));
         w.set_card_selected(selected as i32);
-        w.set_card_done(
-            if self.card.follow.is_some() {
-                "Done"
-            } else {
-                ""
-            }
-            .into(),
-        );
         w.set_card_open(true);
         w.invoke_show_card_selected();
     }
 
     /// The top layer's selection moved to `to`, kept in range.
-    fn card_select(&mut self, mut to: usize) {
+    fn card_select(&mut self, to: usize) {
         let (selected, len) = if let Some(p) = &mut self.card.picker {
             let len = p.len();
             (&mut p.selected, len)
@@ -11142,16 +11326,6 @@ impl Screen {
             (&mut a.selected, a.shown.len())
         } else if let Some(c) = &mut self.card.sources {
             (&mut c.selected, c.sources.len())
-        } else if let Some(f) = &mut self.card.follow {
-            // A heading is passed over, the way the move went; the first
-            // row is one.
-            to = to.min(f.rows.len().saturating_sub(1));
-            to = match f.rows.get(to) {
-                Some(FollowRow::Sport(_)) if to < f.selected && to > 0 => to - 1,
-                Some(FollowRow::Sport(_)) => to + 1,
-                _ => to,
-            };
-            (&mut f.selected, f.rows.len())
         } else {
             return;
         };
@@ -11168,8 +11342,6 @@ impl Screen {
             p.selected
         } else if let Some(a) = &self.card.ambiguous {
             a.selected
-        } else if let Some(f) = &self.card.follow {
-            f.selected
         } else {
             self.card.sources.as_ref().map_or(0, |c| c.selected)
         }
@@ -11184,7 +11356,11 @@ impl Screen {
             self.load_epg();
             self.show_settings();
         } else if self.card.follow.take().is_some() {
-            // Back to the hub, which says where to follow later.
+            // Back to the hub, which says where to follow later, or to
+            // Settings › Sports, a row for each followed there.
+            if self.settings_view.is_some() {
+                self.show_settings();
+            }
         } else {
             self.card.sources = None;
         }
@@ -11196,9 +11372,6 @@ impl Screen {
     fn card_activate(&mut self) {
         if self.card.picker.is_some() {
             return self.pick_channel();
-        }
-        if self.card.follow.is_some() {
-            return self.follow_toggle();
         }
         let provider = self.provider().clone();
         let target = if let Some(a) = &self.card.ambiguous {
@@ -11381,6 +11554,9 @@ impl Screen {
     /// `j`/`k`, map with Enter, pin with `p` and shift with `h`/`l`. The
     /// card is modal: other keys do nothing.
     fn card_key(&mut self, text: &str, ctrl: bool) -> bool {
+        if self.card.follow.is_some() {
+            return self.follow_key(text, ctrl);
+        }
         let at = self.card_selected() as isize;
         let page = 8;
         let nav = |this: &mut Self, a: &Action| match a {
@@ -11428,8 +11604,6 @@ impl Screen {
             Some(Action::Play) => self.card_activate(),
             Some(Action::Providers) => self.card_pin(),
             Some(Action::Category(d)) => self.card_shift(d),
-            // `E` is the guide card's own key, not the follow picker's.
-            Some(Action::GuideSources) if self.card.follow.is_some() => {}
             Some(Action::ClearFilter | Action::GuideSources | Action::Quit) => self.close_card(),
             Some(a) => nav(self, &a),
             None => {}
@@ -11438,15 +11612,8 @@ impl Screen {
     }
 
     /// A click on the card's row `i`: selected, and on a second click of
-    /// a double click, as Enter. In the follow picker one click is Enter.
+    /// a double click, as Enter.
     fn card_click(&mut self, i: usize, activate: bool) {
-        if self.card.follow.is_some() {
-            // Each click of a double click toggled it, so the double
-            // click toggles it again: it acts once, as one click.
-            self.card_select(i);
-            self.follow_toggle();
-            return;
-        }
         self.card_select(i);
         if activate {
             self.card_activate();
@@ -11454,36 +11621,136 @@ impl Screen {
     }
 
     /// `b` opening the hub with nothing followed (sports hub ticket 18):
-    /// the follow picker over it, each time (ticket 08), unless no source
-    /// offers a competition.
+    /// the follow picker over it, each time (ticket 08).
     fn offer_follow_picker(&mut self) {
+        if self.settings.follow.is_empty() {
+            self.open_follow_picker();
+        }
+    }
+
+    /// The follow picker, over the hub or Settings (ticket 26), on its
+    /// first chip; with no source offering a competition the status says
+    /// so.
+    fn open_follow_picker(&mut self) {
         let url = &self.sources[self.active].provider.url;
-        let Some(rows) = follow_picker(&self.settings.follow, url)
-        else {
+        let mut entries = sports_entries(&self.settings.follow, url);
+        if entries.iter().any(|e| e.2.is_empty()) {
+            let status = store::followed_status(&self.conn).unwrap_or_else(|e| {
+                log::error!("reading schedules: {e}");
+                Vec::new()
+            });
+            name_hand_entries(&mut entries, &status);
+        }
+        let (boxes, chips) = follow_boxes(entries);
+        if chips.is_empty() {
+            // Over the hub it opens no more, as before (ticket 18).
+            if self.settings_view.is_some() {
+                self.set_status("No schedule source offers any competition");
+            }
             return;
-        };
+        }
+        *self.chip_places.borrow_mut() = vec![None; chips.len()];
         self.card.follow = Some(FollowCard {
-            rows,
-            selected: 1,
+            boxes,
+            chips,
+            selected: 0,
             managed: config::managed(&self.settings_path),
         });
-        self.window().invoke_card_to_top();
+        self.window().invoke_follow_to_top();
         self.show_card();
     }
 
-    /// Enter on a follow picker row: its competition followed or not,
-    /// saved to `config.toml` as Settings › Sports saves it.
+    /// The follow picker drawn, or hidden when closed.
+    fn show_follow(&self) {
+        let w = self.window();
+        let Some(f) = &self.card.follow else {
+            if w.get_follow_open() {
+                w.set_follow_open(false);
+                w.set_follow_rows(ModelRc::default());
+            }
+            return;
+        };
+        let follow = &self.settings.follow;
+        let hint = match &f.managed {
+            Some(why) => why.clone(),
+            None => "The hub lists their matches · arrows or h j k l move · g / G first and last · Enter or a click follows or unfollows · Esc or q closes".to_owned(),
+        };
+        w.set_follow_hint(hint.into());
+        w.set_follow_rows(ModelRc::new(VecModel::from(follow_rows_model(f, follow))));
+        w.set_follow_count(
+            match follow.len() {
+                0 => "Nothing followed".to_owned(),
+                n => format!("{n} followed"),
+            }
+            .into(),
+        );
+        w.set_follow_selected(f.selected as i32);
+        w.set_follow_open(true);
+    }
+
+    /// A key while the follow picker is open (ticket 26): ← and → (`h`
+    /// and `l`) the chip before or after, across lines and boxes; ↓ and ↑
+    /// (`j` and `k`) the nearest on the line below or above
+    /// ([`chip_toward`]); `g` and `G` the first and last. Enter follows or
+    /// unfollows; Esc or `q` closes it. Modal: other keys do nothing.
+    fn follow_key(&mut self, text: &str, ctrl: bool) -> bool {
+        let Some(f) = &self.card.follow else {
+            return true;
+        };
+        let at = f.selected;
+        let to = match action(text, ctrl) {
+            Some(a @ (Action::Category(_) | Action::Move(_) | Action::Top | Action::Bottom)) => {
+                chip_move(&self.chip_places.borrow(), at, a)
+            }
+            Some(Action::Play) => {
+                self.follow_toggle();
+                None
+            }
+            Some(Action::ClearFilter | Action::Quit) => {
+                self.close_card();
+                None
+            }
+            #[cfg(feature = "devtools")]
+            Some(Action::Snapshot) => {
+                crate::devtools::snapshot(&self.window());
+                None
+            }
+            _ => None,
+        };
+        if let Some(to) = to {
+            self.follow_select(to);
+        }
+        true
+    }
+
+    /// Chip `i` selected in the follow picker.
+    fn follow_select(&mut self, i: usize) {
+        if let Some(f) = &mut self.card.follow {
+            f.selected = i.min(f.chips.len().saturating_sub(1));
+            let at = f.selected as i32;
+            self.window().set_follow_selected(at);
+        }
+    }
+
+    /// A click on chip `i`: selected, and followed or not.
+    fn follow_click(&mut self, i: usize) {
+        self.follow_select(i);
+        self.follow_toggle();
+    }
+
+    /// Enter on a chip: its competition followed or not, saved to
+    /// `config.toml` as Settings › Sports saves it.
     fn follow_toggle(&mut self) {
         let Some(f) = &self.card.follow else {
             return;
         };
-        let Some(FollowRow::Entry { entry, .. }) = f.rows.get(f.selected) else {
+        let Some(chip) = f.chips.get(f.selected) else {
             return;
         };
         if let Some(why) = &f.managed {
             return self.set_status(&why.clone());
         }
-        let follow = toggle_follow(&self.settings.follow, entry);
+        let follow = toggle_follow(&self.settings.follow, &chip.entry);
         let value: toml_edit::Array = follow.iter().collect();
         match config::save_setting(&self.settings_path, "follow", Some(value.into())) {
             Ok(settings) => self.apply_settings(settings),
@@ -11493,6 +11760,9 @@ impl Screen {
             }
         }
         self.show_card();
+        if self.settings_view.is_some() {
+            self.show_settings();
+        }
     }
 
     /// The Pin / Unpin button of the `E` card's row `i`.
@@ -12038,6 +12308,9 @@ impl Screen {
         let theme_changed = settings.theme != self.settings.theme;
         let follow_changed = settings.follow != self.settings.follow;
         self.settings = settings;
+        if let Some(view) = &mut self.settings_view {
+            sports_rows(&mut view.sports, &self.settings.follow);
+        }
         if theme_changed {
             self.watch_theme();
         }
@@ -13537,6 +13810,7 @@ pub fn run(
             dashboard: None,
             keys_open: false,
             card: Card::default(),
+            chip_places: Rc::default(),
             recordings: None,
             settings_view: None,
             settings: settings.clone(),
@@ -13945,6 +14219,21 @@ pub fn run(
     }
     {
         let screen = screen.clone();
+        window.on_follow_clicked(move |i| screen.borrow_mut().follow_click(i as usize));
+    }
+    {
+        let places = screen.borrow().chip_places.clone();
+        window.on_follow_chip_at(move |i, x, y, w, h| {
+            // Never while Rust reads them: it calls the window only after.
+            if let Ok(mut places) = places.try_borrow_mut()
+                && let Some(p) = places.get_mut(i as usize)
+            {
+                *p = Some([x, y, w, h]);
+            }
+        });
+    }
+    {
+        let screen = screen.clone();
         window.on_open_picker(move || screen.borrow_mut().open_picker());
     }
     {
@@ -14296,7 +14585,7 @@ mod tests {
         assert_eq!(
             items,
             [
-                "# Ice hockey (2 matches)",
+                "# Ice Hockey (2 matches)",
                 "Halcyon Foxes v Mariner Lions []",
                 "Cascade Owls v Willow Bears []",
                 "# Basketball (2 matches)",
@@ -14341,6 +14630,10 @@ mod tests {
         assert_eq!(heading("Darts", 1), ("1 session".into(), at("darts")));
         assert_eq!(heading("Snooker", 3), ("3 sessions".into(), at("snooker")));
         assert_eq!(heading("Football", 2), ("2 matches".into(), at("football")));
+        // Ticket 26: a sport stored as spelled before, until a fetch pass
+        // rewrites it, keeps its icon.
+        assert_eq!(heading("Ice Hockey", 1).1, at("ice hockey"));
+        assert_eq!(heading("Ice hockey", 1).1, at("ice hockey"));
     }
 
     /// Ticket 19: a filter keeps the sections that still have a match,
@@ -14603,7 +14896,10 @@ mod tests {
         let mut notes = Vec::new();
         let (note, empty) = hub_note(&[], &stored(3, None), &names);
         assert_eq!(note, "Live now and the next 48 h");
-        assert!(empty.ends_with("Follow competitions in Settings › Sports."), "{empty}");
+        assert!(
+            empty.ends_with("Follow competitions in Settings › Sports."),
+            "{empty}"
+        );
         notes.push(note);
         let (note, empty) = hub_note(&follow, &stored(3, None), &names);
         assert_eq!(note, "Live now and the next 48 h");
@@ -14619,7 +14915,10 @@ mod tests {
         assert_eq!(empty, "No schedules.");
         notes.push(note);
         let (note, empty) = hub_note(&follow, &[], &names);
-        assert_eq!((note.as_str(), empty), ("Fetching schedules", "Fetching schedules."));
+        assert_eq!(
+            (note.as_str(), empty),
+            ("Fetching schedules", "Fetching schedules.")
+        );
         notes.push(note);
         // Ticket 17: a sport from the guide, read, with no session today:
         // stored all the same, as nothing is being fetched.
@@ -14636,36 +14935,174 @@ mod tests {
         assert!(!keys.contains("Tab"), "{keys}");
     }
 
-    /// Ticket 18: with nothing followed, `b` offers the follow picker, the
-    /// catalogues by sport, each sport once and a heading first; on every
-    /// `b` (ticket 08), as nothing remembers it closed; with something
-    /// followed, not offered.
+    /// Ticket 26: the follow picker's boxes: Football first with its
+    /// four kinds, the other sports in catalogue order, an entry no
+    /// catalogue has in `Other` after them, named as Settings names it.
     #[test]
-    fn follow_picker_offered_while_nothing_followed() {
-        use super::{FollowRow, follow_picker};
-        let url = "http://provider.invalid";
-        let rows = follow_picker(&[], url).expect("offered");
-        assert!(matches!(rows[0], FollowRow::Sport(_)));
-        let sports: Vec<&str> = rows
-            .iter()
-            .filter_map(|r| match r {
-                FollowRow::Sport(s) => Some(*s),
-                FollowRow::Entry { .. } => None,
-            })
-            .collect();
-        let mut once = sports.clone();
-        once.dedup();
-        assert_eq!(sports, once, "a sport's competitions together");
-        assert!(
-            rows.windows(2)
-                .all(|w| !matches!(w, [FollowRow::Sport(_), FollowRow::Sport(_)]))
+    fn follow_picker_boxes_per_sport() {
+        use super::{FollowChip, follow_boxes, sports_entries};
+        let follow = vec!["espn:soccer/hbr.9".to_string()];
+        let (boxes, chips) = follow_boxes(sports_entries(&follow, "http://provider.invalid"));
+        let sports: Vec<&str> = boxes.iter().map(|b| b.sport).collect();
+        assert_eq!(
+            sports,
+            [
+                "Football",
+                "American Football",
+                "Basketball",
+                "Ice Hockey",
+                "Baseball",
+                "Darts",
+                "Snooker",
+                "Other"
+            ]
         );
-        assert!(
-            rows.iter()
-                .any(|r| matches!(r, FollowRow::Entry { entry, source: "ESPN", .. } if entry.starts_with("espn:")))
+        let kinds: Vec<&str> = boxes[0].kinds.iter().map(|k| k.0).collect();
+        assert_eq!(kinds, ["Leagues", "Europe", "Cups", "Internationals"]);
+        let names = |r: std::ops::Range<usize>| -> Vec<&str> {
+            chips[r].iter().map(|c| c.name.as_str()).collect()
+        };
+        assert_eq!(
+            names(boxes[0].kinds[1].1.clone()),
+            ["Champions League", "Europa League", "Conference League"]
         );
+        // Leagues in catalogue order, those added later after.
+        let leagues = names(boxes[0].kinds[0].1.clone());
+        assert_eq!(leagues[..2], ["Premier League", "LaLiga"]);
+        assert_eq!(leagues.last(), Some(&"MLS"));
+        assert_eq!(boxes[0].source, "ESPN");
+        assert_eq!(names(boxes[1].chips()), ["NFL", "College Football"]);
+        assert_eq!(boxes[1].kinds, [("", boxes[1].chips())]);
+        assert_eq!(boxes[5].source, "Guide");
+        assert_eq!(
+            chips[boxes[7].chips()],
+            [FollowChip {
+                entry: "espn:soccer/hbr.9".into(),
+                name: "espn:soccer/hbr.9".into(),
+            }]
+        );
+        // Once fetched, by the name its source gives it.
+        let mut entries = sports_entries(&follow, "http://provider.invalid");
+        let status = [crate::store::FollowedStatus {
+            follow: "espn:soccer/hbr.9".into(),
+            name: Some("Harbour League".into()),
+            ..Default::default()
+        }];
+        super::name_hand_entries(&mut entries, &status);
+        let (boxes, chips) = follow_boxes(entries);
+        assert_eq!(chips[boxes[7].chips()][0].name, "Harbour League");
+        assert_eq!(chips[0].name, "Premier League");
+        // Every chip once, box after box.
+        assert_eq!(boxes.last().unwrap().chips().end, chips.len());
+        assert!(
+            boxes
+                .windows(2)
+                .all(|w| w[0].chips().end == w[1].chips().start)
+        );
+    }
 
-        assert!(follow_picker(&["espn:x".into()], url).is_none());
+    /// Ticket 26: the picker's boxes in rows: Football alone, its kinds
+    /// two by two; the rest three a row, the last filled with blanks.
+    #[test]
+    fn follow_picker_rows() {
+        use super::{FollowCard, follow_boxes, follow_rows_model, sports_entries};
+        use slint::Model;
+        let (boxes, chips) = follow_boxes(sports_entries(&[], "http://provider.invalid"));
+        let card = FollowCard {
+            boxes,
+            chips,
+            selected: 0,
+            managed: None,
+        };
+        let follow = ["espn:basketball/nba".to_string()];
+        let rows = follow_rows_model(&card, &follow);
+        let widths: Vec<usize> = rows.iter().map(|r| r.boxes.row_count()).collect();
+        assert_eq!(widths, [1, 3, 3]);
+        let football = rows[0].boxes.row_data(0).unwrap();
+        assert_eq!(football.rows.row_count(), 2);
+        assert_eq!(football.rows.row_data(0).unwrap().kinds.row_count(), 2);
+        assert_eq!(
+            football
+                .rows
+                .row_data(0)
+                .unwrap()
+                .kinds
+                .row_data(0)
+                .unwrap()
+                .name,
+            "LEAGUES"
+        );
+        let basketball = rows[1].boxes.row_data(1).unwrap();
+        assert_eq!(basketball.sport, "Basketball");
+        assert_eq!(basketball.count, "1 of 2 followed");
+        assert_eq!(rows[1].boxes.row_data(0).unwrap().count, "");
+        let nba = basketball
+            .rows
+            .row_data(0)
+            .unwrap()
+            .kinds
+            .row_data(0)
+            .unwrap()
+            .chips
+            .row_data(0)
+            .unwrap();
+        assert!(nba.on);
+        assert_eq!(card.chips[nba.index as usize].name, "NBA");
+        assert_eq!(rows[0].blanks, 0);
+        assert_eq!(rows[2].blanks, 0);
+    }
+
+    /// Ticket 26: the moves. ← and → go by order, from a line's last chip
+    /// to the next line's first; ↓ from Football's last line lands in the
+    /// box below by position, ↑ from a small box in Football.
+    #[test]
+    fn follow_picker_moves() {
+        use super::{Action, chip_move};
+        // As C1 lays them out: Football's Leagues (two lines) and Europe
+        // side by side, then Cups under Leagues; the small boxes below.
+        let p = |x: f32, y: f32, w: f32| Some([x, y, w, 32.0]);
+        let places = [
+            p(390.0, 330.0, 140.0),  // 0 Leagues, line 1
+            p(540.0, 330.0, 70.0),   // 1
+            p(390.0, 370.0, 90.0),   // 2 Leagues, line 2
+            p(490.0, 370.0, 110.0),  // 3
+            p(960.0, 330.0, 160.0),  // 4 Europe
+            p(1130.0, 330.0, 120.0), // 5
+            p(390.0, 470.0, 70.0),   // 6 Cups
+            p(470.0, 470.0, 80.0),   // 7
+            p(780.0, 470.0, 90.0),   // 8
+            p(960.0, 470.0, 300.0),  // 9 Internationals
+            p(390.0, 660.0, 50.0),   // 10 American Football
+            p(450.0, 660.0, 120.0),  // 11
+            p(776.0, 660.0, 70.0),   // 12 Basketball
+            p(1162.0, 660.0, 60.0),  // 13 Ice Hockey
+        ];
+        let go = |at, a| chip_move(&places, at, a);
+        // Right from a line's last chip: the next line's first.
+        assert_eq!(go(1, Action::Category(1)), Some(2));
+        assert_eq!(go(2, Action::Category(-1)), Some(1));
+        assert_eq!(go(13, Action::Category(1)), Some(13));
+        assert_eq!(go(0, Action::Category(-1)), Some(0));
+        // Down within a column, across kinds and boxes.
+        assert_eq!(go(0, Action::Move(1)), Some(2));
+        assert_eq!(go(4, Action::Move(1)), Some(9), "Europe to Internationals");
+        assert_eq!(
+            go(6, Action::Move(1)),
+            Some(10),
+            "Football's last line into the box below"
+        );
+        assert_eq!(go(7, Action::Move(1)), Some(11));
+        assert_eq!(go(9, Action::Move(1)), Some(13));
+        assert_eq!(go(10, Action::Move(1)), None);
+        // Up from a small box into Football.
+        assert_eq!(go(12, Action::Move(-1)), Some(8));
+        assert_eq!(go(13, Action::Move(-1)), Some(9));
+        assert_eq!(go(0, Action::Move(-1)), None);
+        assert_eq!(go(5, Action::Top), Some(0));
+        assert_eq!(go(5, Action::Bottom), Some(13));
+        // Not laid out yet: the next or the one before.
+        assert_eq!(chip_move(&[None, None, None], 1, Action::Move(1)), Some(2));
+        assert_eq!(chip_move(&[], 0, Action::Move(1)), None);
     }
 
     /// Ticket 18: following one from the picker saves `follow` as Settings
@@ -14700,29 +15137,37 @@ mod tests {
         assert!(settings.follow.is_empty());
     }
 
-    /// Ticket 16: Settings › Sports has a switch per competition a source
-    /// lists, followed ones on, with how their fetch went; an entry no
-    /// catalogue has comes first.
+    /// Ticket 26: Settings › Sports lists the followed only, with how
+    /// their fetch went, an entry no catalogue has by its fetched name;
+    /// one switched off stays until Settings is left; the button last.
     #[test]
-    fn sports_settings_list_the_catalogue() {
+    fn sports_settings_list_the_followed() {
+        use super::{FOLLOW_BUTTON, SettingKind, sports_items, sports_rows};
         use crate::store::FollowedStatus;
-        let follow = vec![
-            "espn:soccer/eng.1".to_string(),
+        let mut follow = vec![
             "espn:soccer/hbr.9".to_string(),
+            "espn:soccer/eng.1".to_string(),
         ];
-        let status = [FollowedStatus {
-            follow: "espn:soccer/eng.1".into(),
-            name: Some("Premier".into()),
-            short: None,
-            ok_at: Some(100),
-            error: Some(("ESPN answered 503".into(), 200)),
-            events: 12,
-        }];
-        let items = super::sports_items(&follow, "http://provider.invalid", &status, 100);
-        let entries = super::sports_entries(&follow, "http://provider.invalid");
-        assert_eq!(entries[0].0, "espn:soccer/hbr.9");
-        assert_eq!(items[0].chosen, 1);
-        assert_eq!(items[1].label, "Premier League");
+        let status = [
+            FollowedStatus {
+                follow: "espn:soccer/eng.1".into(),
+                ok_at: Some(100),
+                error: Some(("ESPN answered 503".into(), 200)),
+                events: 12,
+                ..Default::default()
+            },
+            FollowedStatus {
+                follow: "espn:soccer/hbr.9".into(),
+                name: Some("Harbour League".into()),
+                ..Default::default()
+            },
+        ];
+        // As Settings opens.
+        let mut rows = follow.clone();
+        let items = sports_items(&rows, &follow, &status, 100);
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Harbour League", "Premier League", FOLLOW_BUTTON]);
+        assert_eq!(items[0].note, "ESPN · soccer/hbr.9 · fetching");
         assert_eq!(items[1].chosen, 1);
         assert!(
             items[1]
@@ -14732,24 +15177,81 @@ mod tests {
             items[1].note
         );
         assert_eq!(items[1].error, "ESPN answered 503");
-        assert_eq!(items[2].chosen, 0);
-        assert_eq!(items[2].note, "Football · ESPN");
-        assert_eq!(items.len(), entries.len());
-        // The demo's competitions only on the demo provider, or followed.
-        #[cfg(feature = "devtools")]
-        {
-            let demo = |follow: &[String], url| {
-                super::sports_entries(follow, url)
-                    .iter()
-                    .filter(|e| e.0.starts_with("demo:"))
-                    .count()
-            };
-            let all = crate::schedule::Source::catalogue(&crate::schedule::demo::Demo).len();
-            assert_eq!(demo(&follow, "http://provider.invalid"), 0);
-            assert_eq!(demo(&follow, crate::schedule::demo::ORIGIN), all);
-            let followed = vec!["demo:rugby".to_string()];
-            assert_eq!(demo(&followed, "http://provider.invalid"), 1);
-        }
+        assert_eq!(items[2].kind, SettingKind::Row);
+        assert_eq!(items[2].note, "");
+        // Switched off: still listed, off, until Settings is left; one
+        // followed from the picker adds a row.
+        follow.remove(1);
+        follow.push("espn:hockey/nhl".into());
+        sports_rows(&mut rows, &follow);
+        let items = sports_items(&rows, &follow, &status, 100);
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Harbour League", "Premier League", "NHL", FOLLOW_BUTTON]
+        );
+        assert_eq!(
+            (items[1].chosen, items[1].note.as_str()),
+            (0, "Football · ESPN")
+        );
+        assert_eq!(items[2].note, "Ice Hockey · ESPN · fetching");
+        // Opened again: the followed only. With none, the button says
+        // what following does.
+        let items = sports_items(&follow, &follow, &status, 100);
+        assert_eq!(items.len(), 3);
+        let items = sports_items(&[], &[], &status, 100);
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].note,
+            "The sports hub lists only the competitions followed"
+        );
+    }
+
+    /// The demo's competitions only on the demo provider, and there none
+    /// of ESPN's; either when followed.
+    #[cfg(feature = "devtools")]
+    #[test]
+    fn demo_competitions_on_the_demo_provider() {
+        let follow = vec!["espn:soccer/eng.1".to_string()];
+        let demo = |follow: &[String], url| {
+            super::sports_entries(follow, url)
+                .iter()
+                .filter(|e| e.0.starts_with("demo:"))
+                .count()
+        };
+        let all = crate::schedule::Source::catalogue(&crate::schedule::demo::Demo).len();
+        // On the demo provider, ESPN's only when followed (ticket 26):
+        // screenshots name no real competition.
+        let entries = super::sports_entries(&[], crate::schedule::demo::ORIGIN);
+        assert!(entries.iter().all(|e| !e.0.starts_with("espn:")));
+        let entries = super::sports_entries(&follow, crate::schedule::demo::ORIGIN);
+        let espn: Vec<&str> = entries
+            .iter()
+            .filter(|e| e.0.starts_with("espn:"))
+            .map(|e| e.0.as_str())
+            .collect();
+        assert_eq!(espn, ["espn:soccer/eng.1"]);
+        // Football first, as drawn, though the guide's darts come first.
+        let (boxes, _) =
+            super::follow_boxes(super::sports_entries(&[], crate::schedule::demo::ORIGIN));
+        let sports: Vec<&str> = boxes.iter().map(|b| b.sport).collect();
+        assert_eq!(
+            sports,
+            [
+                "Football",
+                "Darts",
+                "Snooker",
+                "Basketball",
+                "Ice Hockey",
+                "Rugby"
+            ]
+        );
+        let kinds: Vec<&str> = boxes[0].kinds.iter().map(|k| k.0).collect();
+        assert_eq!(kinds, ["Leagues", "Europe"]);
+        assert_eq!(demo(&follow, "http://provider.invalid"), 0);
+        assert_eq!(demo(&follow, crate::schedule::demo::ORIGIN), all);
+        let followed = vec!["demo:rugby".to_string()];
+        assert_eq!(demo(&followed, "http://provider.invalid"), 1);
     }
 
     /// A hub over `conn`, for its model's tests.

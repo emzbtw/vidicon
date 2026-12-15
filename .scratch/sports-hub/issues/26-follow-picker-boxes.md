@@ -93,12 +93,12 @@ Settled with the user:
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked visually against the demo: the picker over the hub and
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Checked visually against the demo: the picker over the hub and
   over Settings, the default window size and a short one.
-- [ ] `docs/screenshots/`: a new `follow-picker.png` (demo provider),
-  and `settings.png` if it shows Sports.
+- [x] `docs/screenshots/`: a new `follow-picker.png` (demo provider),
+  and `settings.png` if it shows Sports (it shows General: unchanged).
 - [ ] Checked by the user.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 No new fetch or untrusted input: no `security-audit` box.

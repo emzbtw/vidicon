@@ -23,19 +23,21 @@ pub const AFTER: i64 = 30 * 60;
 pub const SPORT_LENGTHS: [(&str, i64); 5] = [
     ("Football", 2 * 3600 + 15 * 60),
     ("Basketball", 2 * 3600 + 30 * 60),
-    ("Ice hockey", 2 * 3600 + 45 * 60),
+    ("Ice Hockey", 2 * 3600 + 45 * 60),
     ("Baseball", 3 * 3600 + 15 * 60),
-    ("American football", 3 * 3600 + 30 * 60),
+    ("American Football", 3 * 3600 + 30 * 60),
 ];
 
 /// The length of a match of `sport`, an SQL expression, as
-/// [`SPORT_LENGTHS`].
+/// [`SPORT_LENGTHS`], case ignored: a sport stored as spelled before
+/// sports hub ticket 26 (`Ice hockey`) keeps its length until the next
+/// fetch pass rewrites it.
 fn length_of(sport: &str) -> String {
     let whens: String = SPORT_LENGTHS
         .iter()
-        .map(|(s, n)| format!(" WHEN '{s}' THEN {n}"))
+        .map(|(s, n)| format!(" WHEN '{}' THEN {n}", s.to_lowercase()))
         .collect();
-    format!("CASE {sport}{whens} ELSE {MATCH_LENGTH} END")
+    format!("CASE lower({sport}){whens} ELSE {MATCH_LENGTH} END")
 }
 
 /// A listed row's key: its competition and the source's event id.

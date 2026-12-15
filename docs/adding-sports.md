@@ -11,15 +11,21 @@ ESPN lists most leagues and cups by an id such as `soccer/ned.1` or
 
 - **Followed once, by one user:** add `espn:<id>` to `follow` in
   `config.toml` (SPEC 4.2). Settings › Sports shows it under its id with
-  a switch. `Espn::sport` gets its sport from the id's first segment
-  where `SEGMENTS` in `src/schedule/espn.rs` has it (football, American
-  football, basketball, ice hockey, baseball), and its badge from
-  ESPN's abbreviation. Another sport needs a catalogue entry.
-- **Offered in Settings:** add a `c(id, short, name, sport)` line to
-  `CATALOGUE` in `src/schedule/espn.rs` and raise the array's length.
-  `short` is the hub's badge, 5 letters at most. `sport` is the section
-  heading, so use a name an existing entry already uses
-  (`"Football"`, `"Ice hockey"`).
+  a switch, and the follow picker in its `Other` box. `Espn::sport`
+  gets its sport from the id's first segment where `SEGMENTS` in
+  `src/schedule/espn.rs` has it (football, American football,
+  basketball, ice hockey, baseball), and its badge from ESPN's
+  abbreviation. Another sport needs a catalogue entry.
+- **Offered in the follow picker:** add a line to `CATALOGUE` in
+  `src/schedule/espn.rs` and raise the array's length:
+  `football(id, short, name, kind)` for football, its `kind` one of
+  `LEAGUES`, `EUROPE`, `CUPS` and `INTERNATIONALS` (the picker's
+  headings in Football's box, ticket 26), or `c(id, short, name, sport)`
+  for another sport, which has no kinds. `short` is the hub's badge, 5
+  letters at most. `sport` is the picker's box and the hub's section
+  heading, so use a name an existing entry already uses (`"Football"`,
+  `"Ice Hockey"`); a name of two words capitalises both, and so does a
+  competition's (`"College Football"`).
 - A sport new to the hub also needs its match length in
   `SPORT_LENGTHS` (`src/store/listed.rs`). Without one a row ends 2 h
   after the listed start.
@@ -76,4 +82,5 @@ A source is a module behind `schedule::Source` (`src/schedule.rs`):
    place in both lists. Raise `SPORT_ICONS`' length.
 3. The sport needs a row in `fixture::SPORTS`. A section heading's icon
    comes from its sport name lowercased, so the catalogue's `sport` must
-   match the `SPORTS` name (`"Ice hockey"` and `"ice hockey"`).
+   match the `SPORTS` name once lowercased (`"Ice Hockey"` and `"ice
+   hockey"`). The follow picker's box takes the same icon.

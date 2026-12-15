@@ -70,8 +70,11 @@ pub struct Competition {
     /// The hub's badge for it (sports hub ticket 19): at most 5 letters.
     pub short: &'static str,
     pub name: &'static str,
-    /// The picker's group.
+    /// The picker's box, and the hub's section.
     pub sport: &'static str,
+    /// Its heading within its sport's box in the follow picker
+    /// (`Leagues`, `Cups`; sports hub ticket 26), or empty for none.
+    pub kind: &'static str,
 }
 
 /// One request for a competition's events.
@@ -113,13 +116,21 @@ pub const SOURCES: [&dyn Source; 2] = [&espn::Espn, &guide::Guide];
 #[cfg(feature = "devtools")]
 pub const SOURCES: [&dyn Source; 3] = [&espn::Espn, &guide::Guide, &demo::Demo];
 
-/// Whether Settings offers `source`'s competitions when the provider
-/// shown is at `provider_url`: the demo's only on the demo provider, so a
-/// devtools build against a real one lists the real sources alone.
+/// Whether the follow picker offers `source`'s competitions when the
+/// provider shown is at `provider_url`: the demo's only on the demo
+/// provider, so a devtools build against a real one lists the real
+/// sources alone; and on the demo provider ESPN's not, so screenshots
+/// name no real broadcaster or competition (sports hub ticket 26).
 pub fn offered(source: &dyn Source, provider_url: &str) -> bool {
     #[cfg(feature = "devtools")]
-    if source.name() == demo::Demo.name() {
-        return provider_url.starts_with(demo::ORIGIN);
+    {
+        let on_demo = provider_url.starts_with(demo::ORIGIN);
+        if source.name() == demo::Demo.name() {
+            return on_demo;
+        }
+        if source.name() == espn::Espn.name() {
+            return !on_demo;
+        }
     }
     let _ = (source, provider_url);
     true
@@ -465,6 +476,7 @@ pub mod fake {
         short: "HC",
         name: "Harbour Cup",
         sport: "Football",
+        kind: "",
     }];
 
     impl Source for Fake {
@@ -551,9 +563,9 @@ mod tests {
     /// id's first segment, else it is `Other`.
     #[test]
     fn sports_of_entries() {
-        assert_eq!(sport_of("espn:hockey/nhl"), "Ice hockey");
+        assert_eq!(sport_of("espn:hockey/nhl"), "Ice Hockey");
         assert_eq!(sport_of("espn:soccer/hbr.1"), "Football");
-        assert_eq!(sport_of("espn:football/hbr-league"), "American football");
+        assert_eq!(sport_of("espn:football/hbr-league"), "American Football");
         assert_eq!(sport_of("espn:rugby/hbr"), OTHER);
         assert_eq!(sport_of("nowhere:x"), OTHER);
     }

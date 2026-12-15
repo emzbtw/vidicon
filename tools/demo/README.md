@@ -108,9 +108,10 @@ source for the hub (sports hub ticket 19), in ESPN's
 scoreboard shape: a third of the screenshot set's `Football Tonight`
 matches, each in one of five invented competitions by its teams, those
 with a kick-off in the title left out. Builds with the `devtools`
-feature have a `demo` source that asks it on port 47811. Settings ›
-Sports lists its competitions only while the demo provider is shown;
-or follow them in `config.toml`:
+feature have a `demo` source that asks it on port 47811. The follow
+picker offers its competitions only while the demo provider is shown,
+and then offers none of ESPN's (sports hub ticket 26), so screenshots
+name no real competition; or follow them in `config.toml`:
 
 ```toml
 follow = ["demo:coast-league", "demo:continental", "demo:basketball", "demo:hockey", "demo:rugby"]
@@ -232,6 +233,10 @@ vidicon --play --screenshot docs/screenshots/main-guide.png \
   `sports-hub`: with the `follow` list above in `config.toml`, once the
   first run has fetched the schedules, 10 `jk` pairs, then `b` (the
   first live match; which sport is live depends on the time of day);
+  `follow-picker`: with no `follow` in `config.toml`, 10 `jk` pairs, `b`,
+  20 `r` (which the picker ignores, so it is laid out before the moves),
+  then `<Enter>l<Enter>l<Enter>ll<Enter>glll` and 20 `r` (four
+  followed, Snooker selected);
   `player-recording`: `jjjjjjj<Enter>`, then `R` and about 5 s of `jk`
   pairs, with `recordings_dir = "/tmp/Videos/Vidicon"` in `config.toml`
   (the status bar shows the path);

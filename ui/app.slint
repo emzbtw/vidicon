@@ -152,9 +152,17 @@ export enum StageTone { waiting, running, done, warn }
 // A row of the guide card (EPG sources ticket 05): a source in the `E`
 // card, a feed channel in the mapping picker, a channel in the ambiguous
 // list. `mark` shows on the right, in accent; `warn` puts the note in amber;
-// `action` is a button at the row's end (Pin, Unpin). A `heading` row is
-// a sport's name in the follow picker (sports hub ticket 18), not a choice.
-export struct CardRow { label: string, note: string, mark: string, warn: bool, action: string, heading: bool }
+// `action` is a button at the row's end (Pin, Unpin).
+export struct CardRow { label: string, note: string, mark: string, warn: bool, action: string }
+// The follow picker (sports hub ticket 26): rows of boxes, a box per
+// sport with its kinds in rows, each kind's competitions as chips. `index`
+// counts the chips across every box; a short row's `blanks` keep its
+// boxes' widths.
+export struct FollowChipItem { label: string, on: bool, index: int }
+export struct FollowKindItem { name: string, chips: [FollowChipItem] }
+export struct FollowKindRow { kinds: [FollowKindItem] }
+export struct FollowBoxItem { sport: string, icon: int, count: string, source: string, rows: [FollowKindRow] }
+export struct FollowBoxRow { boxes: [FollowBoxItem], blanks: int }
 export struct StageItem { name: string, state: string, tone: StageTone, reason: string, source: bool }
 // The account dashboard (ticket 21). Empty strings are rows the provider
 // did not send; `status` empty hides the chip, `ok` colours it.
@@ -965,13 +973,21 @@ export component AppWindow inherits Window {
     in property <string> card-empty;
     in property <[CardRow]> card-rows;
     in property <int> card-selected;
-    // A button at the card's foot when set, closing it as Esc does (the
-    // follow picker's `Done`).
-    in property <string> card-done;
     callback card-clicked(int);
     callback card-activated(int);
     callback card-action(int);
     callback close-card();
+    // The follow picker (sports hub tickets 18 and 26), over the hub or
+    // Settings; `Done` and a click outside close it as `close-card`.
+    in property <bool> follow-open;
+    in property <string> follow-hint;
+    in property <[FollowBoxRow]> follow-rows;
+    in property <int> follow-selected;
+    in property <string> follow-count;
+    callback follow-clicked(int);
+    // Each chip's place in the window, told as it is laid out, so the
+    // keys move by position.
+    callback follow-chip-at(int, length, length, length, length);
     // `?`: the keys panel (ticket 24).
     in property <bool> keys-open;
     in property <[KeyColumn]> key-columns;
@@ -1206,6 +1222,10 @@ export component AppWindow inherits Window {
 
     public function card-to-top() {
         card-list.content-y = 0;
+    }
+
+    public function follow-to-top() {
+        follow-flick.content-y = 0;
     }
 
     // Scrolls the keys panel `across` columns and `rows` keys rows plus
@@ -4655,16 +4675,11 @@ export component AppWindow inherits Window {
                                 background: i == card-selected ? Palette.accent-dim : transparent;
                                 border-width: i == card-selected ? 1px : 0px;
                                 border-color: Palette.accent;
-                                if r.heading : SectionHeading {
-                                    x: 12px;
-                                    y: parent.height - self.height - 6px;
-                                    text: r.label;
-                                }
-                                if !r.heading : TouchArea {
+                                TouchArea {
                                     clicked => { card-clicked(i); }
                                     double-clicked => { card-activated(i); }
                                 }
-                                if !r.heading : HorizontalLayout {
+                                HorizontalLayout {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     spacing: 12px;
@@ -4718,23 +4733,232 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    if card-done != "" : HorizontalLayout {
-                        alignment: end;
-                        padding-top: 6px;
+                }
+            }
+        }
+        // The follow picker (sports hub ticket 26): a box per sport, its
+        // competitions as chips that wrap, as wide as fits; past the
+        // window's height the boxes scroll. Hidden, not conditional, so
+        // `follow-to-top` can reach its Flickable.
+        Rectangle {
+            visible: follow-open;
+            background: Palette.scrim;
+            TouchArea {
+                clicked => { close-card(); }
+            }
+            Rectangle {
+                width: min(1180px, parent.width - 48px);
+                // The boxes' height as laid out: their preferred height
+                // counts the chips' lines at another width.
+                height: min(follow-head.preferred-height + follow-end.y + follow-foot.preferred-height + 38px, parent.height - 64px);
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Palette.line;
+                background: Palette.surface;
+                // Clicks on the card do not close it.
+                TouchArea {}
+                VerticalLayout {
+                    padding: 16px;
+                    padding-top: 22px;
+                    follow-head := VerticalLayout {
+                        spacing: 6px;
+                        padding-bottom: 18px;
+                        Text {
+                            text: "Follow competitions";
+                            font-family: "Inter Display";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Palette.text;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: follow-hint;
+                            font-size: 12px;
+                            color: Palette.dim;
+                            overflow: elide;
+                        }
+                    }
+                    follow-flick := Flickable {
+                        vertical-stretch: 1;
+                        content-height: follow-end.y;
+                        // The chip from `top` to `bottom` scrolled into view.
+                        function show(top: length, bottom: length) {
+                            if top + self.content-y < 0 {
+                                self.content-y = -top;
+                            } else if bottom + self.content-y > self.height {
+                                self.content-y = min(0px, self.height - bottom);
+                            }
+                        }
+                        follow-boxes := VerticalLayout {
+                            width: follow-flick.width;
+                            // Its own, not the viewport's, so `follow-end`
+                            // does not depend on the content height; at
+                            // the top, not centred.
+                            y: 0;
+                            height: self.preferred-height;
+                            spacing: 12px;
+                            alignment: start;
+                            for row in follow-rows : HorizontalLayout {
+                                spacing: 12px;
+                                // As wide as each other, whatever their chips.
+                                for b in row.boxes : Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    border-radius: 10px;
+                                    border-width: 1px;
+                                    border-color: Palette.line;
+                                    background: Palette.surface-2.mix(Palette.surface, 0.5);
+                                    VerticalLayout {
+                                        padding: 14px;
+                                        padding-bottom: 16px;
+                                        spacing: 12px;
+                                        alignment: start;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            SportTile {
+                                                sport: b.icon;
+                                                size: 26px;
+                                            }
+                                            Text {
+                                                text: b.sport;
+                                                font-family: "Inter Display";
+                                                font-size: 15px;
+                                                font-weight: 600;
+                                                color: Palette.text;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: b.count;
+                                                font-size: 12px;
+                                                color: Palette.dim;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: b.source;
+                                                font-size: 12px;
+                                                color: Palette.dim;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        for kinds in b.rows : HorizontalLayout {
+                                            spacing: 26px;
+                                            // Kinds two by two, as wide as each other.
+                                            for k in kinds.kinds : Rectangle {
+                                                horizontal-stretch: 1;
+                                                min-width: 0px;
+                                                preferred-width: 0px;
+                                                VerticalLayout {
+                                                alignment: start;
+                                                spacing: 7px;
+                                                if k.name != "" : SectionHeading {
+                                                    text: k.name;
+                                                }
+                                                FlexboxLayout {
+                                                    flex-wrap: wrap;
+                                                    spacing: 8px;
+                                                    for c in k.chips : Rectangle {
+                                                        property <bool> selected: c.index == follow-selected;
+                                                        // Its place in the viewport, to scroll it into view.
+                                                        property <length> top: self.absolute-position.y - follow-boxes.absolute-position.y;
+                                                        horizontal-stretch: 0;
+                                                        height: 32px;
+                                                        width: chip-row.preferred-width;
+                                                        border-radius: 16px;
+                                                        border-width: 1px;
+                                                        border-color: c.on ? Palette.accent.with-alpha(0.45) : Palette.line;
+                                                        background: c.on ? Palette.accent-dim : chip-area.has-hover ? Palette.surface-2.mix(Palette.highlight, 0.94) : Palette.surface-2;
+                                                        init => {
+                                                            follow-chip-at(c.index, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                                                            if selected { follow-flick.show(self.top, self.top + self.height); }
+                                                        }
+                                                        changed absolute-position => {
+                                                            follow-chip-at(c.index, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                                                        }
+                                                        changed width => {
+                                                            follow-chip-at(c.index, self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                                                        }
+                                                        changed selected => {
+                                                            if selected { follow-flick.show(self.top, self.top + self.height); }
+                                                        }
+                                                        // The selected one outlined, 1 px out.
+                                                        if selected : Rectangle {
+                                                            x: -3px;
+                                                            y: -3px;
+                                                            width: parent.width + 6px;
+                                                            height: parent.height + 6px;
+                                                            border-radius: 19px;
+                                                            border-width: 2px;
+                                                            border-color: Palette.accent;
+                                                        }
+                                                        chip-area := TouchArea {
+                                                            mouse-cursor: MouseCursor.pointer;
+                                                            clicked => { follow-clicked(c.index); }
+                                                        }
+                                                        chip-row := HorizontalLayout {
+                                                            padding-left: 12px;
+                                                            padding-right: 12px;
+                                                            spacing: 8px;
+                                                            if c.on : Text {
+                                                                text: "✓";
+                                                                font-size: 12px;
+                                                                font-weight: 700;
+                                                                color: Palette.accent;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            Text {
+                                                                text: c.label;
+                                                                font-size: 13px;
+                                                                font-weight: 500;
+                                                                color: Palette.text;
+                                                                vertical-alignment: center;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                for _ in row.blanks : Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                }
+                            }
+                            // Where the boxes end.
+                            follow-end := Rectangle {
+                                height: 0px;
+                            }
+                        }
+                    }
+                    follow-foot := HorizontalLayout {
+                        padding-top: 12px;
+                        spacing: 12px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: follow-count;
+                            font-size: 12px;
+                            color: Palette.dim;
+                            vertical-alignment: center;
+                        }
                         // As the manage screen's `Done`.
                         Rectangle {
-                            width: card-done-label.preferred-width + 24px;
+                            width: follow-done-label.preferred-width + 24px;
                             height: 28px;
                             border-radius: 14px;
                             border-width: 1px;
                             border-color: Palette.line;
-                            background: card-done-area.pressed ? Palette.pressed : card-done-area.has-hover ? Palette.hover : transparent;
-                            card-done-area := TouchArea {
+                            background: follow-done-area.pressed ? Palette.pressed : follow-done-area.has-hover ? Palette.hover : transparent;
+                            follow-done-area := TouchArea {
                                 mouse-cursor: MouseCursor.pointer;
                                 clicked => { close-card(); }
                             }
-                            card-done-label := Text {
-                                text: card-done;
+                            follow-done-label := Text {
+                                text: "Done";
                                 font-size: 13px;
                                 color: Palette.text;
                                 horizontal-alignment: center;

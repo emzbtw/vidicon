@@ -2469,6 +2469,7 @@ pub(crate) mod tests {
                     short,
                     name,
                     sport,
+                    kind: "",
                 },
             )
             .unwrap();
@@ -2524,7 +2525,7 @@ pub(crate) mod tests {
             "Redwood Hawks",
             "Bluefin Kings",
         ),
-        ("fake:ice", "Ice hockey", 30, "Cascade Owls", "Willow Bears"),
+        ("fake:ice", "Ice Hockey", 30, "Cascade Owls", "Willow Bears"),
         ("fake:cup", "Football", 3, "Quarry United", "Lodestar Town"),
         (
             "fake:hoops",
@@ -2535,7 +2536,7 @@ pub(crate) mod tests {
         ),
         (
             "fake:ice",
-            "Ice hockey",
+            "Ice Hockey",
             -1,
             "Halcyon Foxes",
             "Mariner Lions",
@@ -2560,8 +2561,8 @@ pub(crate) mod tests {
         assert_eq!(
             rows,
             [
-                row("Ice hockey", -1),
-                row("Ice hockey", 30),
+                row("Ice Hockey", -1),
+                row("Ice Hockey", 30),
                 row("Basketball", 2),
                 row("Basketball", 20),
                 row("Football", 3),
@@ -2578,7 +2579,7 @@ pub(crate) mod tests {
         assert_eq!(
             sections,
             [
-                section("Ice hockey", -1, -(NOW - 3600), 2),
+                section("Ice Hockey", -1, -(NOW - 3600), 2),
                 section("Basketball", 2, NOW + 2 * 3600, 2),
                 section("Football", 3, NOW + 3 * 3600, 2),
             ]
@@ -2589,8 +2590,8 @@ pub(crate) mod tests {
         assert_eq!(
             sports,
             [
-                "Ice hockey",
-                "Ice hockey",
+                "Ice Hockey",
+                "Ice Hockey",
                 "Basketball",
                 "Basketball",
                 "Football",
@@ -2667,10 +2668,10 @@ pub(crate) mod tests {
                 "Meadow Larks",
             ),
             ("fake:hoops", "Basketball", 2, "Ember Wolves", "Tidal Crows"),
-            ("fake:ice", "Ice hockey", 1, "Cascade Owls", "Willow Bears"),
+            ("fake:ice", "Ice Hockey", 1, "Cascade Owls", "Willow Bears"),
             (
                 "fake:ice",
-                "Ice hockey",
+                "Ice Hockey",
                 30,
                 "Halcyon Foxes",
                 "Mariner Lions",
@@ -2694,8 +2695,8 @@ pub(crate) mod tests {
                 row("Basketball", 5),
                 row("Football", -1),
                 row("Football", 3),
-                row("Ice hockey", 1),
-                row("Ice hockey", 30),
+                row("Ice Hockey", 1),
+                row("Ice Hockey", 30),
             ]
         );
         let until = NOW + 48 * 3600;
@@ -2706,7 +2707,7 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(
             order,
-            [("Basketball", -1), ("Football", -1), ("Ice hockey", 1)]
+            [("Basketball", -1), ("Football", -1), ("Ice Hockey", 1)]
         );
         let place = |sport: &str| sections.iter().find(|s| s.sport == sport).unwrap().place;
         let all = store::listed_fixtures(&conn, "p", NOW, until, None, 0, 10, &names).unwrap();
@@ -2736,8 +2737,8 @@ pub(crate) mod tests {
         assert_eq!(
             read(NOW + 3600),
             [
-                row("Ice hockey", 1),
-                row("Ice hockey", 30),
+                row("Ice Hockey", 1),
+                row("Ice Hockey", 30),
                 row("Basketball", 0),
                 row("Basketball", -1),
                 row("Basketball", 2),
@@ -2842,7 +2843,7 @@ pub(crate) mod tests {
     fn a_listed_row_outlasts_a_shorter_airing() {
         let (_dir, conn) = listed_hub_with(
             &[(1, 0, 120, "Northwind Rovers v Juniper Athletic")],
-            "American football",
+            "American Football",
             &[(0, &["Northwind Rovers"], &["Juniper Athletic"])],
         );
         let at = NOW + 150 * 60;
@@ -2920,15 +2921,17 @@ pub(crate) mod tests {
     }
 
     /// Ticket 21: each sport's row ends at its own length; a sport with
-    /// none at `MATCH_LENGTH`.
+    /// none at `MATCH_LENGTH`. A sport stored as spelled before ticket 26
+    /// (`Ice hockey`), until the next fetch pass rewrites it, too.
     #[test]
     fn listed_rows_end_at_their_sport_length() {
         for (sport, minutes) in [
             ("Football", 135),
             ("Basketball", 150),
+            ("Ice Hockey", 165),
             ("Ice hockey", 165),
             ("Baseball", 195),
-            ("American football", 210),
+            ("American Football", 210),
             ("Rugby", store::MATCH_LENGTH / 60),
         ] {
             let (_dir, conn) = listed_hub_with(
@@ -3407,7 +3410,7 @@ pub(crate) mod tests {
         for (n, (follow, sport)) in [
             ("fake:cup", "Football"),
             ("fake:hoops", "Basketball"),
-            ("fake:ice", "Ice hockey"),
+            ("fake:ice", "Ice Hockey"),
         ]
         .into_iter()
         .enumerate()
