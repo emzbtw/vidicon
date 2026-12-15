@@ -2560,7 +2560,7 @@ const SERIES: i64 = 6 * 3600;
 /// through each channel's `guide_id` so each source's order and pins
 /// apply. A row is a `(kickoff, fixture)`: a match's earliest airing,
 /// across the channels airing it then (ticket 09). One with an earlier
-/// airing of the same teams, on any listed channel, in the [`SAME_MATCH`]
+/// airing of the same teams, on any shown channel, in the [`SAME_MATCH`]
 /// before it is left out: a rerun if that one ended before it started,
 /// else an airing beside it, which [`fixture_channels`] lists. Titles with
 /// kick-offs [`SERIES`] apart are two matches. That lookup is per row,
@@ -2588,11 +2588,16 @@ fn hub_from(and: &str) -> String {
                  AND NOT (e.kickoff_from_title AND p.kickoff_from_title
                           AND e.kickoff <= p.kickoff - {SERIES})
                  AND {AIRING_E}
-                 -- With categories marked, an airing outside them is not the
-                 -- hub's, so it hides no row (ticket 10 review).
+                 -- An airing on a hidden channel, or with categories marked
+                 -- outside them, is not the hub's, so it hides no row
+                 -- (ticket 10 review, milestone review).
                  AND EXISTS (SELECT 1 FROM channel g
                              WHERE g.provider_id = e.provider_id
-                               AND g.guide_id = e.epg_channel_id AND {SPORT_G}))",
+                               AND g.guide_id = e.epg_channel_id AND g.shown
+                               AND (g.category_id IS NULL OR g.category_id NOT IN
+                                    (SELECT category_id FROM category
+                                     WHERE provider_id = ?1 AND kind = 'live' AND NOT shown))
+                               AND {SPORT_G}))",
         AIRING_P = airing("p"),
         AIRING_E = airing("e"),
         IN_SPORT = in_sport("c"),

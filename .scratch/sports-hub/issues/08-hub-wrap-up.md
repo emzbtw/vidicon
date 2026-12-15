@@ -1,6 +1,6 @@
 # 08: Screenshot, docs and milestone review
 
-Status: open. Blocked by: 05, 06, 07, 09, 10, 12, 13, 14 (done), 15, 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done).
+Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done). Started from `ad1724d`.
 
 ## Goal
 
@@ -18,8 +18,29 @@ Close the milestone: the hub shown, documented and reviewed whole.
 
 ## Acceptance
 
-- [ ] Screenshot taken and committed.
+- [x] Screenshot taken and committed: the schedule-first hub with the
+  demo competitions followed, a live rugby match on two channels
+  selected (keys in `tools/demo/README.md`).
 - [ ] Checked by the user on both providers.
-- [ ] `code-review` of the ticket's diff; findings fixed.
-- [ ] `code-review` of the whole milestone since 0c634a1 (the commit
-  that planned it); findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed: glossary
+  terms in SPEC 2, the status line's order, the demo recipe's place.
+- [x] `code-review` of the whole milestone since 0c634a1 (the commit
+  that planned it); findings fixed:
+  - In the schedule-first hub, an ended airing (kept since ticket 21)
+    ranked as live, so it could be the best channel ahead of one still
+    airing the match. Now ranked last, with a test.
+  - An earlier airing on a hidden channel still hid a row (left in
+    ticket 10). The lookup now skips hidden channels, with a test;
+    SPEC 8.2 says so. The stress case's count and last page are
+    unchanged (148 and 143 ms).
+  - `fixture.rs` had its own copy of `days_from_civil`, and the
+    fixtures-list probe its own `utc`, which dropped seconds. Both now
+    use the shared ones. `match_sessions` looks up a sport's words once.
+  - CONTEXT.md: the hub's order, marks not applying to the
+    schedule-first hub, sections, and a **Session** entry.
+
+  Left on purpose: four unrelated private `fold` functions; the probes'
+  own sport word lists; `if self.listed` picking between the two query
+  families in `ui.rs` (two modes, a trait would be speculative); the
+  guide-first queries staying in `store.rs`; the stress-size miss
+  recorded under ticket 07.

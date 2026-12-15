@@ -2885,6 +2885,24 @@ pub(crate) mod tests {
         assert!(listed_rows_at(&conn, NOW + 210 * 60).is_empty());
     }
 
+    /// Ticket 21's ended airings stay in the panel but are never the best
+    /// channel while another still airs the match (SPEC 8.2).
+    #[test]
+    fn an_ended_airing_is_not_the_best_channel() {
+        let (_dir, conn) = listed_hub_with(
+            &[
+                (1, 0, 60, "Northwind Rovers v Juniper Athletic"),
+                (2, 0, 120, "Northwind Rovers v Juniper Athletic"),
+            ],
+            "Football",
+            &[(0, &["Northwind Rovers"], &["Juniper Athletic"])],
+        );
+        let at = NOW + 90 * 60;
+        let (channels, n) = store::listed_channels(&conn, "p", at, "fake:cup\t1", 8).unwrap();
+        let names: Vec<&str> = channels.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!((n, names), (2, vec!["Channel 2", "Channel 1"]));
+    }
+
     /// Ticket 21: an event channel's slot from 2 h after the start, titled
     /// live, is not the match.
     #[test]
@@ -3070,6 +3088,12 @@ pub(crate) mod tests {
             (4, 1, "Cup: North v South"),
             (3, 2, "Hidden v Only"),
             (5, 3, "Category v Hidden"),
+            // An earlier airing on a hidden channel hides no row (milestone
+            // review): by a rule, then by its category.
+            (3, 5, "Rule v Early"),
+            (1, 6, "Rule v Early"),
+            (5, 9, "Cat v Early"),
+            (4, 10, "Cat v Early"),
             (1, 47, "Late v Kick"),
             (1, 49, "Too v Far"),
         ];
@@ -3100,12 +3124,14 @@ pub(crate) mod tests {
             [
                 row(-1, "live v now", 2, "Channel 1"),
                 row(1, "north v south", 1, "Channel 4"),
+                row(6, "early v rule", 1, "Channel 1"),
+                row(10, "cat v early", 1, "Channel 4"),
                 row(47, "kick v late", 1, "Channel 1"),
             ]
         );
         assert_eq!(
             store::fixture_count(&conn, "p", NOW, until, None).unwrap(),
-            3
+            5
         );
 
         // A favourite comes first.
@@ -3145,12 +3171,12 @@ pub(crate) mod tests {
             page(Some((NOW + first.0, first.1.as_str())), 0),
             ["north v south"]
         );
-        assert_eq!(page(None, 2), ["kick v late"]);
+        assert_eq!(page(None, 4), ["kick v late"]);
         assert_eq!(
-            page(Some((NOW + first.0, first.1.as_str())), 1),
+            page(Some((NOW + first.0, first.1.as_str())), 3),
             ["kick v late"]
         );
-        assert!(page(None, 3).is_empty());
+        assert!(page(None, 5).is_empty());
     }
 
     /// Ticket 22: live rows first, latest start first, at one start in

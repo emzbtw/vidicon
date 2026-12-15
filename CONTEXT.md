@@ -26,8 +26,8 @@ Glossary for Vidicon, an IPTV player. Terms only; decisions go in `docs/adr/`.
 - **Download**: a movie or episode saved to disk to play later, unlike a recording, which captures live TV as it airs.
 - **Catch-up**: playing a programme that has already aired, or the one airing now from its start, from the channel's archive. Not live, so going live returns to the live stream.
 - **Fixture**: a scheduled match or event, found as a programme in the guide (`A v B`). One fixture can air on several channels.
-- **Sports hub**: the screen listing fixtures that are live or start soon, in start order, where choosing one plays it.
-- **Sport category**: a live category the user marks as sport, per provider. Once any is marked, the sports hub lists only fixtures on their channels.
+- **Sports hub**: the screen listing fixtures that are live or start in the next 48 h, live ones first (latest kick-off first), then the rest in start order, where choosing one plays it.
+- **Sport category**: a live category the user marks as sport, per provider. Once any is marked, the guide-first sports hub lists only fixtures on their channels; the schedule-first hub ignores the marks.
 - **Event channel**: a channel that shows one event at a time and fills its guide with the coming fixture in every slot until it is played. Its back-to-back slots of one fixture are a **run**.
 - **Kick-off**: when a fixture's match starts. For an event channel's run it comes from the title's date and time, not the slots.
 - **Airing**: one showing of a match on one channel: a run with its kick-off, a run's last slot, or a single programme. A match can have several, at one time or later.
@@ -36,7 +36,8 @@ Glossary for Vidicon, an IPTV player. Terms only; decisions go in `docs/adr/`.
 - **Followed competition**: a competition the user follows in Settings › Sports or the hub's follow picker (a league, cup or tour), named by a schedule source and its id. With any followed, the sports hub is schedule-first.
 - **Schedule source**: an outside list of the real matches of followed competitions (ESPN's scoreboards), told only a competition and dates. Not a provider.
 - **Listed event**: a match a schedule source lists, with its start and each side's names. A guide airing is its match when a side is named exactly, the other is no other listed event's team, and it starts from 2 h before to 30 min after the listed start. A later one is a rerun or a **delayed showing** (the match shown later, before its live airing ends), not the match. Its row in the hub ends its sport's length after the listed start.
-- **Schedule-first hub**: the sports hub's rows taken from the listed events that air, one per event; Tab gives the guide-first hub, every fixture in the guide, back.
+- **Schedule-first hub**: the sports hub's rows taken from the listed events that air, one per event, in sections per sport; Tab gives the guide-first hub, every fixture in the guide, back.
+- **Session**: a darts or snooker playing session, a listed event the guide itself gives for a followed sport no schedule source covers: its live programmes of that sport whose times overlap, with no teams.
 - **Best channel**: of the shown channels airing a match, the one the sports hub plays: one airing it live, else the next to start; at one start a favourite first, then the provider's order.
 - **Palette**: the set of colours the app draws with, one for each role (background, text, accent, warnings and so on).
 - **Theme**: a named palette the user picks: the default, Noctalia's (taken from Noctalia's scheme or wallpaper), a built-in theme or a user theme. Not "colour scheme", which is Noctalia's word for its own.

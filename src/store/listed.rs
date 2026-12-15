@@ -375,7 +375,8 @@ const SESSIONS_AHEAD: i64 = 3 * 86_400;
 /// the airings stored.
 pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<usize> {
     let request = format!("guide:{provider_id}");
-    let sports: Vec<(String, &str)> = conn
+    // Each followed sport with its words from `fixture::SPORTS`.
+    let sports: Vec<(String, &str, &[&str])> = conn
         .prepare_cached("SELECT follow FROM followed WHERE follow LIKE 'guide:%' ORDER BY follow")?
         .query_map([], |r| r.get::<_, String>(0))?
         .filter_map(|f| {
@@ -383,23 +384,17 @@ pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlit
                 Ok(f) => f,
                 Err(e) => return Some(Err(e)),
             };
-            let sport = crate::fixture::SPORTS
+            let (sport, words) = *crate::fixture::SPORTS
                 .iter()
-                .find(|(s, _)| Some(*s) == f.strip_prefix("guide:"))?
-                .0;
-            Some(Ok((f, sport)))
+                .find(|(s, _)| Some(*s) == f.strip_prefix("guide:"))?;
+            Some(Ok((f, sport, words)))
         })
         .collect::<rusqlite::Result<_>>()?;
     let mut built: Vec<(&str, crate::schedule::guide::Session)> = Vec::new();
     if !sports.is_empty() {
         let words: Vec<String> = sports
             .iter()
-            .flat_map(|(_, s)| {
-                crate::fixture::SPORTS
-                    .iter()
-                    .filter(move |(n, _)| n == s)
-                    .flat_map(|(_, ws)| ws.iter())
-            })
+            .flat_map(|(_, _, ws)| ws.iter())
             .map(|w| format!("%{w}%"))
             .collect();
         let like = (4..4 + words.len())
@@ -428,7 +423,7 @@ pub fn match_sessions(conn: &Connection, provider_id: &str, now: i64) -> rusqlit
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        for (follow, sport) in &sports {
+        for (follow, sport, _) in &sports {
             for s in crate::schedule::guide::sessions(sport, &programmes) {
                 built.push((follow, s));
             }
@@ -702,7 +697,7 @@ pub fn listed_count(
 /// [`super::fixture_channels`] for a listed row `key`: the shown channels
 /// with one of its matched airings not yet ended, or any while the row
 /// has not ended (ticket 21), live first, then by start, a favourite
-/// first at one start.
+/// first at one start, ended last.
 pub fn listed_channels(
     conn: &Connection,
     provider_id: &str,
@@ -719,7 +714,8 @@ pub fn listed_channels(
                  (SELECT k.name FROM category k
                   WHERE k.provider_id = ?1 AND k.kind = 'live' AND k.category_id = c.category_id),
                  a.fixture
-             FROM (SELECT c.rowid AS channel, p.fixture, p.kickoff, max(p.start) AS slot
+             FROM (SELECT c.rowid AS channel, p.fixture, p.kickoff, max(p.start) AS slot,
+                          max({MATCH_STOP}) AS stop
                    -- CROSS JOIN keeps this order: from the event's airings
                    -- out, not a scan of the provider's fixtures (105 ms a
                    -- row on the stress guide). Without the named index
@@ -742,7 +738,7 @@ pub fn listed_channels(
                    GROUP BY c.rowid, p.fixture, p.kickoff
                    UNION ALL
                    -- A session's programmes (ticket 17): no teams key.
-                   SELECT c.rowid, '', p.start, p.start
+                   SELECT c.rowid, '', p.start, p.start, p.stop
                    FROM listed_programme s
                    CROSS JOIN programme p
                         ON p.provider_id = s.provider_id AND p.epg_channel_id = s.epg_channel_id
@@ -756,7 +752,9 @@ pub fn listed_channels(
                                        AND k.category_id = c.category_id AND NOT k.shown)) a
              JOIN channel c ON c.rowid = a.channel
              GROUP BY c.rowid
-             ORDER BY iif(min(a.kickoff) <= ?2, 0, min(a.kickoff)),
+             -- An ended airing (ticket 21 keeps them) is never the best.
+             ORDER BY max(a.stop) <= ?2,
+                      iif(min(a.kickoff) <= ?2, 0, min(a.kickoff)),
                       (SELECT position FROM favourite f
                        WHERE f.provider_id = ?1 AND f.kind = 'live' AND f.stream_id = c.stream_id)
                       NULLS LAST,

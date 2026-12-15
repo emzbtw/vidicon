@@ -495,13 +495,8 @@ fn list_kind(sport: &str, league: &str) -> &'static str {
     }
 }
 
-/// `2026-12-08T20:00Z` or `2026-12-08T20:00:00Z` as Unix time; the
-/// zone is taken as UTC, as the list's format says.
-pub(super) fn utc(s: &str) -> Option<i64> {
-    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let days = crate::import::days_from_civil(n(0..4)?, n(5..7)?, n(8..10)?);
-    Some(days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60)
-}
+// The list's times are in ESPN's shape, UTC as its format says.
+pub(super) use crate::schedule::espn::utc;
 
 pub(super) fn pct(n: usize, of: usize) -> String {
     if of == 0 {

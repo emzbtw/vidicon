@@ -239,7 +239,7 @@ fn event(e: EspnEvent, soccer: bool) -> Option<Event> {
 }
 
 /// `2026-12-08T20:00Z` or with seconds, UTC.
-fn utc(s: &str) -> Option<i64> {
+pub(crate) fn utc(s: &str) -> Option<i64> {
     let n = |r: Range<usize>| s.get(r)?.parse::<i64>().ok();
     let days = crate::import::days_from_civil(n(0..4)?, n(5..7)?, n(8..10)?);
     let secs = if s.as_bytes().get(16) == Some(&b':') {

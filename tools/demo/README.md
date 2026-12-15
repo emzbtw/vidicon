@@ -231,6 +231,9 @@ vidicon --play --screenshot docs/screenshots/main-guide.png \
   `guide-recording`: `t jjj R j l R`, padded with `jk` pairs, with the
   real `ffmpeg` (the airing one records from the demo provider) and
   `recordings_dir` as for `player-recording`;
+  `sports-hub`: with the `follow` list above in `config.toml`, once the
+  first run has fetched the schedules, 10 `jk` pairs, then `b jjjjj`
+  (a live rugby match on two channels);
   `player-recording`: `jjjjjjj<Enter>`, then `R` and about 5 s of `jk`
   pairs, with `recordings_dir = "/tmp/Videos/Vidicon"` in `config.toml`
   (the status bar shows the path);

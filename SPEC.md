@@ -70,6 +70,9 @@ look poor and slow down with large provider lists.
   (`docs/milestones/epg-sources.md`).
 - M3U playlists as a second source type, by URL or path, live channels
   only: `docs/milestones/m3u.md` (done 2026-10-22).
+- Sports hub: fixtures from the guide and listed events from followed
+  competitions' schedule sources, live and in the next 48 h: `docs/milestones/sports-hub.md`
+  (planned 2026-12-05).
 
 ## 3. Architecture
 
@@ -2142,8 +2145,9 @@ branch).
   live at the minute tick moves to the top; the selection stays on its
   match, and the list scrolls only to keep it in view. The row is the
   airings of the earliest start, across channels; one with an airing of
-  the same teams starting in the 48 h before it, on any listed channel, is no row of its
-  own: beside the earlier one when it starts before that ends (listed in
+  the same teams starting in the 48 h before it, on any shown channel
+  (an airing on a hidden channel hides no row), is no row of its own:
+  beside the earlier one when it starts before that ends (listed in
   the panel), else a rerun, not shown or counted. So a match leaves the
   hub when its earliest airing ends. Two airings whose titles give
   kick-offs 6 h or more apart are two matches (a series). Replays and

@@ -37,6 +37,7 @@ bring your own provider account ([Disclaimer](#disclaimer)).
 
 - Live channels by the provider's categories, with what is on now and next.
 - A guide grid, scrollable through the days the provider sends.
+- A sports hub: the matches of the competitions you follow, or every fixture in the guide, live and in the next 48 h.
 - Fuzzy search over channels, movies and series.
 - Favourites, recently played, and a last-channel key.
 - Catch-up on channels the provider archives.
@@ -52,6 +53,8 @@ under 300 ms from the local database (about 190 ms measured), and search
 filters in under 8 ms a keystroke.
 
 ![The guide grid](docs/screenshots/guide-grid.png)
+
+![The sports hub: followed competitions by sport, a live match on two channels](docs/screenshots/sports-hub.png)
 
 <table>
   <tr>
@@ -235,6 +238,7 @@ guide, catch-up, movies and series.
 | `Enter` | Play |
 | `/` | Search (`Tab` widens it to all channels, and to movies and series where there are any) |
 | `t` | Guide grid, or back to the list |
+| `b` | Sports hub, or back to the list |
 | `f` | Favourite |
 | `-` | Last channel |
 | `Space` | Pause / resume |
