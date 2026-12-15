@@ -1,6 +1,6 @@
 # 08: Screenshot, docs and milestone review
 
-Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25. Started from `ad1724d`.
+Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25 (done). Started from `ad1724d`.
 
 ## Goal
 
@@ -18,9 +18,9 @@ Close the milestone: the hub shown, documented and reviewed whole.
 
 ## Acceptance
 
-- [x] Screenshot taken and committed: the schedule-first hub with the
-  demo competitions followed, a live rugby match on two channels
-  selected (keys in `tools/demo/README.md`).
+- [x] Screenshot taken and committed: the hub with the demo
+  competitions followed, the first live match selected (keys in
+  `tools/demo/README.md`; retaken in ticket 25 without the Tab hint).
 - [ ] Checked by the user on both providers.
 - [x] `code-review` of the ticket's diff; findings fixed: glossary
   terms in SPEC 2, the status line's order, the demo recipe's place.
