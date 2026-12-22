@@ -1,6 +1,6 @@
 # 01: Providers take turns to import
 
-Status: open. Blocked by: none.
+Status: done. Blocked by: none.
 
 ## Goal
 
@@ -57,8 +57,8 @@ Run them with `cargo test another_provider -- --ignored`.
 - While waiting, the status bar and the refresh panel say
   `Waiting for <provider>…`, naming the one whose turn it is.
 - SPEC 6.2, 7.2 and 8.2: the rule and the words.
-- Decide at the start, with the user: a turn per stage or per refresh.
-  Recommended: per stage. Per refresh is simpler, but a provider's
+- Decided with the user at the start, 2026-12-22: a turn per stage, not
+  per refresh. Per refresh is simpler, but a provider's
   channels would wait for the other's movies and series, about 70 MB
   each.
 
@@ -73,14 +73,21 @@ Run them with `cargo test another_provider -- --ignored`.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Checked by hand with two providers on the fake provider in
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Checked by hand with two providers on the fake provider in
   `tools/demo/`: `r` on the second during the first's import shows
   `Waiting for <provider>…`, then finishes.
-- [ ] `code-review` of the ticket's diff (since the commit the ticket
+- [x] `code-review` of the ticket's diff (since the commit the ticket
   starts from, this file as spec); findings fixed.
-- [ ] `security-audit` (guidance mode) of the diff, as it changes when
+- [x] `security-audit` (guidance mode) of the diff, as it changes when
   provider requests are sent; findings fixed.
+- [x] The user's own two providers refresh without a stall. The first
+  try, 2026-12-22, stalled: the schedule task (sports hub) blocked the
+  thread polling the network on the writer an import held, so the
+  download stopped until switching provider woke another. Fixed in
+  `src/schedule.rs` (`locked`), reproduced by
+  `an_answer_during_an_import_does_not_stall_it`; tried again
+  the same day on a new database, no stall.
 
 ## Out of scope
 

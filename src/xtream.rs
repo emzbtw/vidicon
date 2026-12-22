@@ -226,6 +226,9 @@ pub struct Client {
     provider: std::sync::RwLock<Provider>,
     limits: Limits,
     gate: Mutex<Gate>,
+    /// When a 429's or 5xx's backoff ends, readable while a request holds
+    /// the gate.
+    backoff: std::sync::Mutex<Option<Instant>>,
     /// API requests waiting for the gate; logos and guide tables wait until
     /// there are none.
     api_waiting: AtomicU64,
@@ -586,6 +589,7 @@ impl Client {
             provider: std::sync::RwLock::new(provider),
             limits,
             gate: Mutex::new(Gate::new()),
+            backoff: std::sync::Mutex::new(None),
             api_waiting: AtomicU64::new(0),
             api_idle: Notify::new(),
             received: AtomicU64::new(0),
@@ -642,6 +646,46 @@ impl Client {
     pub fn backoff_until(&self) -> Option<Instant> {
         let gate = self.gate.try_lock().ok()?;
         (!gate.backoff.is_zero()).then_some(gate.next_at)
+    }
+
+    /// When the backoff running now ends, a request in flight or not: what
+    /// a refresher waits for before it takes its turn (SPEC 7.2).
+    pub fn backing_off(&self) -> Option<Instant> {
+        self.backoff
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .filter(|&t| t > Instant::now())
+    }
+
+    /// Waits for the request in flight, if any, whose answer may start a
+    /// backoff. True if there is none, so a request now waits for the gap
+    /// at most.
+    pub async fn ready(&self) -> bool {
+        // First, as a request waiting out a backoff holds the gate.
+        if self.backing_off().is_some() {
+            return false;
+        }
+        drop(self.api_gate().await);
+        self.backing_off().is_none()
+    }
+
+    /// The gate for an API request, ahead of logos and guide tables.
+    async fn api_gate(&self) -> tokio::sync::MutexGuard<'_, Gate> {
+        self.api_waiting.fetch_add(1, Ordering::SeqCst);
+        let gate = self.gate.lock().await;
+        if self.api_waiting.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.api_idle.notify_waiters();
+        }
+        gate
+    }
+
+    /// Records a response's status on the gate ([`Gate::record`]) and for
+    /// [`Client::backing_off`].
+    fn record(&self, gate: &mut Gate, status: StatusCode) -> bool {
+        let backing_off = gate.record(status, &self.limits);
+        *self.backoff.lock().unwrap_or_else(|e| e.into_inner()) =
+            backing_off.then_some(gate.next_at);
+        backing_off
     }
 
     pub async fn account(&self) -> Result<Account, String> {
@@ -812,7 +856,7 @@ impl Client {
             let result = get_small(&self.http, url.clone(), max).await;
             gate.next_at = Instant::now() + self.limits.min_gap;
             if let Ok((status, _)) = &result
-                && gate.record(*status, &self.limits)
+                && self.record(&mut gate, *status)
             {
                 log::warn!(
                     "{}: {what} HTTP {status}, backing off {}s",
@@ -1044,11 +1088,7 @@ impl Client {
         track: bool,
         whole: bool,
     ) -> Result<usize, (Option<StatusCode>, String)> {
-        self.api_waiting.fetch_add(1, Ordering::SeqCst);
-        let mut gate = self.gate.lock().await;
-        if self.api_waiting.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.api_idle.notify_waiters();
-        }
+        let mut gate = self.api_gate().await;
         tokio::time::sleep_until(gate.next_at.into()).await;
         let t = Instant::now();
         log::debug!("GET {shown}");
@@ -1106,7 +1146,7 @@ impl Client {
                 return fail(None, msg).await;
             }
         };
-        if gate.record(status, &self.limits) {
+        if self.record(&mut gate, status) {
             log::warn!(
                 "{shown}: HTTP {status}, backing off {}s",
                 gate.backoff.as_secs()

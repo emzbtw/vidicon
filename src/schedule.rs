@@ -317,7 +317,7 @@ pub async fn pass(
     let days = today - BACK_DAYS..today + AHEAD_DAYS + 1;
     let mut plan: Vec<(usize, Request)> = Vec::new();
     {
-        let conn = writer.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = locked(writer);
         if let Err(e) = store::prune_listed(&conn, &keys, now - BACK_DAYS * DAY) {
             log::error!("pruning schedules: {e}");
         }
@@ -389,7 +389,7 @@ pub async fn pass(
                 if !gate.record(status, limits) {
                     // A definite no (a wrong id): asked again when due,
                     // not on every pass.
-                    let conn = writer.lock().unwrap_or_else(|e| e.into_inner());
+                    let conn = locked(writer);
                     let at = crate::import::unix_now();
                     if let Err(e) = store::listed_answered(&conn, &f.key(), &r.url, at) {
                         log::error!("saving schedule: {e}");
@@ -400,7 +400,7 @@ pub async fn pass(
             Err(e) => Err(format!("{} unreachable: {e}", f.source.label())),
         };
         let backing_off = gate.next_at > Instant::now() + limits.min_gap;
-        let conn = writer.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = locked(writer);
         let at = crate::import::unix_now();
         left[*i] -= 1;
         failed[*i] |= outcome.is_err();
@@ -425,7 +425,7 @@ pub async fn pass(
         }
     }
     {
-        let conn = writer.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = locked(writer);
         for (i, f) in follows.iter().enumerate() {
             let asked = plan.iter().any(|(j, _)| *j == i);
             if asked
@@ -440,6 +440,14 @@ pub async fn pass(
     rematch(writer, tx);
 }
 
+/// The writer, which an import can hold for as long as its download takes.
+/// The wait is announced to the runtime, so another thread polls the
+/// network meanwhile: without that the download, and so the wait, may
+/// never end.
+fn locked(writer: &Writer) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
+    tokio::task::block_in_place(|| writer.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Whether a request is due: never fetched, or not settled and fetched
 /// [`FETCH_EVERY`] ago or more.
 pub fn due(fetched: Option<i64>, until: i64, now: i64) -> bool {
@@ -449,7 +457,7 @@ pub fn due(fetched: Option<i64>, until: i64, now: i64) -> bool {
 /// Matches every provider's guide against the listed events and tells
 /// the UI.
 fn rematch(writer: &Writer, tx: &mpsc::UnboundedSender<Fetched>) {
-    let conn = writer.lock().unwrap_or_else(|e| e.into_inner());
+    let conn = locked(writer);
     let now = crate::import::unix_now();
     let providers = store::provider_ids(&conn).unwrap_or_else(|e| {
         log::error!("reading providers: {e}");
@@ -590,7 +598,7 @@ mod tests {
     /// A source that fails: its competition says why, and what it
     /// listed before stays stored (ticket 16). No test fetches: the fake
     /// source answers from `get`.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_failed_fetch_keeps_the_stored_events() {
         let dir = tempfile::tempdir().unwrap();
         let conn = store::open(&dir.path().join("v.db")).unwrap();
@@ -733,7 +741,7 @@ mod tests {
 
     /// A change to the followed list ends a pass before its next request
     /// (ticket 16): the new list does not wait for the old one's days.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_pass_stops_when_asked() {
         let dir = tempfile::tempdir().unwrap();
         let conn = store::open(&dir.path().join("v.db")).unwrap();
@@ -778,6 +786,78 @@ mod tests {
             asked.load(std::sync::atomic::Ordering::Relaxed),
             (BACK_DAYS + AHEAD_DAYS + 1 - 2) as usize
         );
+    }
+
+    /// An answer that lands while an import holds the writer waits for it
+    /// without stopping the import's own download. Blocking the thread that
+    /// polls the network left nothing to poll it, until something outside
+    /// woke another thread (refresh stalls ticket 01).
+    #[test]
+    fn an_answer_during_an_import_does_not_stall_it() {
+        use crate::fake_xtream::{self, FakeXtream, Reply};
+        // The server on a runtime of its own, so it wakes none of the
+        // app's threads.
+        let server = tokio::runtime::Runtime::new().unwrap();
+        let fake = server.block_on(FakeXtream::start_with(|target| {
+            let (status, body) = fake_xtream::active(target);
+            let slow = fake_xtream::action(target) == "get_live_streams";
+            Reply {
+                status,
+                body: body.into_bytes(),
+                delay: Duration::from_millis(if slow { 1000 } else { 0 }),
+            }
+        }));
+        let limits = Limits {
+            min_gap: Duration::ZERO,
+            ..SPEC_LIMITS
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let conn = store::open(&dir.path().join("v.db")).unwrap();
+        let writer: Writer = std::sync::Arc::new(std::sync::Mutex::new(conn));
+
+        let app = tokio::runtime::Runtime::new().unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        let (schedule_writer, schedule_done) = (writer.clone(), done.clone());
+        app.spawn(async move {
+            let follows = [Follow {
+                source: &fake::Fake,
+                id: "cup",
+            }];
+            // Lands while the import waits for its list.
+            let get = |_: String| -> Got {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    Ok((StatusCode::OK, b"[]".to_vec()))
+                })
+            };
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let (asked, mut gate) = (std::sync::atomic::AtomicUsize::new(0), Gate::new());
+            let stop = || asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 2;
+            pass(
+                &schedule_writer,
+                &follows,
+                &get,
+                &stop,
+                &mut gate,
+                &limits,
+                &tx,
+            )
+            .await;
+            schedule_done.send("schedule").unwrap();
+        });
+        let provider = fake.provider();
+        app.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let client = crate::xtream::Client::with_limits(provider.clone(), limits);
+            let n = crate::import::channels(&client, &writer, &provider, "ts").await;
+            assert_eq!(n, Ok(2));
+            done.send("import").unwrap();
+        });
+        let within = Duration::from_secs(5);
+        let ended = [finished.recv_timeout(within), finished.recv_timeout(within)];
+        // Not dropped, which would wait for a blocked thread.
+        app.shutdown_background();
+        assert_eq!(ended, [Ok("import"), Ok("schedule")]);
     }
 
     #[test]

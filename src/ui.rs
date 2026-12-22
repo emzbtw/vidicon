@@ -3062,6 +3062,8 @@ struct Source {
     refresh_error: bool,
     /// A refresh is running.
     busy: bool,
+    /// It waits for another provider's import, as `refresh` says.
+    waiting: bool,
     /// The stages of the refresh running or last run, for the refresh
     /// panel.
     stages: Stages,
@@ -3073,12 +3075,21 @@ struct Source {
     refresher: tokio::task::AbortHandle,
 }
 
+impl Source {
+    /// The refresh panel has something to show.
+    fn has_panel(&self) -> bool {
+        self.waiting || !self.stages.is_empty()
+    }
+}
+
 /// What starting a provider's background work needs: kept, so a provider
 /// added in Settings starts as those read at launch do (onboarding ticket
 /// 01).
 struct Starter {
     rt: Handle,
     writer: import::Writer,
+    /// Shared by every provider's refresher.
+    turns: Arc<refresh::Turns>,
     /// Shared with the recorder, guide tables, info and logos.
     clients: xtream::Clients,
     /// Every provider's refresh updates, by provider id.
@@ -3103,6 +3114,7 @@ impl Starter {
                 Refresher {
                     client: client.clone(),
                     writer: self.writer.clone(),
+                    turns: self.turns.clone(),
                     provider: provider.clone(),
                     max_age,
                     check_every: refresh::CHECK_EVERY,
@@ -3128,6 +3140,7 @@ impl Starter {
             refresh: String::new(),
             refresh_error: false,
             busy: false,
+            waiting: false,
             stages: Stages::new(),
             first_run,
             refresher,
@@ -3180,6 +3193,7 @@ fn refresh_panel(open: bool, event: PanelEvent, has_stages: bool) -> Option<(boo
         }
         PanelEvent::Update(Update::Idle { error: None, .. }) => Some((open, open)),
         // Another refresh started: stay for it.
+        PanelEvent::Update(Update::Waiting(_)) => Some((open, false)),
         PanelEvent::Update(Update::Stages(stages))
             if stages
                 .iter()
@@ -9821,6 +9835,13 @@ impl Screen {
                 source.refresh.clone_from(text);
                 source.refresh_error = false;
                 source.busy = true;
+                source.waiting = false;
+            }
+            Update::Waiting(provider) => {
+                source.refresh = format!("Waiting for {provider}…");
+                source.refresh_error = false;
+                source.busy = true;
+                source.waiting = true;
             }
             Update::Account(a) => {
                 let max = a.user.max_connections;
@@ -9846,6 +9867,7 @@ impl Screen {
                 source.refresh = idle_text(*updated, error, *retry_at, now);
                 source.refresh_error = error.is_some();
                 source.busy = false;
+                source.waiting = false;
             }
             // It may have moved schedules with their programmes.
             Update::Epg(_) => {
@@ -9932,7 +9954,8 @@ impl Screen {
         w.set_account_urgency(urgency);
         w.set_refresh_status(source.refresh.as_str().into());
         w.set_refresh_error(source.refresh_error);
-        w.set_refresh_has_panel(!source.stages.is_empty());
+        w.set_refresh_has_panel(source.has_panel());
+        w.set_refresh_waiting(source.waiting);
         w.set_refreshing(source.busy);
         w.set_first_run(source.first_run);
         self.show_stages();
@@ -13641,6 +13664,7 @@ pub fn run(
     let starter = Starter {
         rt: rt.clone(),
         writer: writer.clone(),
+        turns: Arc::new(refresh::Turns::new()),
         clients: xtream::Clients::default(),
         updates: updates_tx,
     };
@@ -14248,8 +14272,7 @@ pub fn run(
         let screen = screen.clone();
         window.on_open_refresh(move || {
             let screen = screen.borrow();
-            let has_stages = !screen.sources[screen.active].stages.is_empty();
-            if has_stages {
+            if screen.sources[screen.active].has_panel() {
                 screen.refresh_panel(PanelEvent::Asked, true);
             }
         });
@@ -16857,6 +16880,11 @@ mod tests {
         assert_eq!(on(false, &ok), Some((false, false)));
         let busy = Update::Busy("Updating guide…".into());
         assert_eq!(on(false, &busy), None);
+        // Waiting for another provider: on the sweep line too, and an open
+        // panel stays for it.
+        let waiting = Update::Waiting("Demo Lists".into());
+        assert_eq!(on(false, &waiting), Some((false, false)));
+        assert_eq!(on(true, &waiting), Some((true, false)));
         // `r`: opens, and closes by itself after a success.
         assert_eq!(
             refresh_panel(false, PanelEvent::Asked, true),

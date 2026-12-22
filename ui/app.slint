@@ -943,6 +943,9 @@ export component AppWindow inherits Window {
     in property <string> refresh-status;
     in property <bool> refresh-error;
     in property <bool> refresh-has-panel;
+    // The refresh waits for another provider's import: `refresh-status`
+    // says whose, in the panel too.
+    in property <bool> refresh-waiting;
     // Search (SPEC 8.2): the filter, and whether typing edits it. While
     // searching, the side panes fold away and the list takes the width.
     in property <string> query;
@@ -3570,8 +3573,9 @@ export component AppWindow inherits Window {
                                 padding-top: 18px;
                                 padding-bottom: 18px;
                                 spacing: 6px;
-                                // Before the stages: the account check.
-                                if refresh-stages.length == 0 : Text {
+                                // Before the stages: the account check. Then
+                                // whose import they wait for.
+                                if refresh-stages.length == 0 || refresh-waiting : Text {
                                     text: refresh-status;
                                     font-size: 20px;
                                     color: refresh-error ? Palette.warn : Palette.dim;
@@ -3736,7 +3740,7 @@ export component AppWindow inherits Window {
         // The refresh panel: bottom right, above the status bar, over the
         // screen without blocking it. Left of the detail panel, so it does
         // not cover Recently played; 0 px wide in search and manage mode.
-        if refresh-panel-open && refresh-stages.length > 0 && !first-run : Rectangle {
+        if refresh-panel-open && refresh-has-panel && !first-run : Rectangle {
             x: parent.width - (guide-open ? 0px : detail-pane.width) - self.width - 16px;
             y: status-bar.y - self.height - 12px;
             width: 300px;
@@ -3778,6 +3782,14 @@ export component AppWindow inherits Window {
                             color: stages-close.has-hover ? Palette.text : Palette.dim;
                         }
                     }
+                }
+                if refresh-waiting : Text {
+                    // Fixed, so the card's height counts the wrapped lines.
+                    width: 272px;
+                    text: refresh-status;
+                    font-size: 13px;
+                    color: Palette.dim;
+                    wrap: word-wrap;
                 }
                 for stage in refresh-stages : VerticalLayout {
                     spacing: 2px;

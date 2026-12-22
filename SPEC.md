@@ -1335,6 +1335,9 @@ All three reference players have reports of provider IP bans.
 
 - At most one request in flight per provider.
 - At least 2 s between requests to the same provider.
+- Providers take turns to import (7.2): a refresh sends a stage's first
+  request once its turn has come, so its download never waits on another
+  provider's import with the request's 300 s timeout running.
 - On 429 or 5xx: exponential backoff starting at 30 s, capped at 30 min.
 - A fixed, honest `User-Agent` (`vidicon/<version>`).
 - The account check runs once per refresh, not per request. It also runs
@@ -1683,6 +1686,21 @@ screenshot names no real broadcaster or competition (sports hub ticket
   about 70 MB each against 21 MB for the channels (6.1). The same 15 min
   check looks at them.
 - Manual refresh key forces all four, still subject to 6.2.
+- **Providers take turns** (refresh stalls ticket 01). All share one writer
+  (3), which an import holds from its body's first byte to its last, so
+  one turn is shared by every provider's refresher, first come, first
+  served. A turn is one stage: taken before its first request, given up
+  once its import is stored, or when the provider is removed. In the EPG
+  stage the provider's guide and each guide source are a turn each. So a
+  provider's channels wait for a stage or two of another's, not for its
+  whole refresh. The look at what is stale that starts a refresh is a
+  short turn of its own. The account check needs none, and a backoff
+  (6.2) is waited out before the turn, so a busy provider does not hold
+  up the others. While a refresh waits it says `Waiting for <provider>…`,
+  naming the one whose turn it is (8.2). Any other async task that
+  writes waits for the writer off the runtime's threads (or in
+  `block_in_place`): blocking the one that polls the network stops the
+  import's download, and so the wait never ends.
 - Channels refresh before EPG, and both before movies and series, so live
   data lands first. The EPG stage is the provider's guide, unless it is
   off, then each enabled guide source in the file's order (EPG sources
@@ -2576,7 +2594,9 @@ branch).
   plays or the user plays or controls something else; giving up says
   `Can't play <channel>: <reason>` in amber, as for any stream that fails
   (stream recovery ticket 02). While a refresh runs a thin accent line sweeps along its
-  top edge; it exists only then, so an idle window does not redraw. A
+  top edge; it exists only then, so an idle window does not redraw.
+  `Waiting for <provider>…` is the refresh state while another provider
+  imports (7.2). A
   click on the line, or on the refresh state, opens the refresh panel.
   A gear at its right end opens the Settings view.
 - **Refresh panel** (refresh panel ticket 01): a 300 px card at the
@@ -2591,7 +2611,10 @@ branch).
   04): its progress, `✓ 1.2k`, `✓ unchanged`, `at its cap` with `20/20
   in 24 h, next 14:05` under it, `busy until 15:10`, or failed with the
   reason; while one marked by a manual mapping waits or runs,
-  `re-importing for new mappings` under it (EPG sources ticket 05). A failed stage reads
+  `re-importing for new mappings` under it (EPG sources ticket 05). While
+  the refresh waits for another provider's import (7.2),
+  `Waiting for <provider>…` shows above the rows (the last refresh's
+  until this one's stages are known), or alone before there are any. A failed stage reads
   `failed` with the reason under it in amber (7.2). It opens for `r`, for
   a click on the sweep line or refresh state, and for a refresh that
   fails or backs off; a background one (launch, the 15-minute check)
@@ -2604,7 +2627,8 @@ branch).
   channels were never imported (7.2), the refresh panel's rows
   full-window, in large type on a card, in place of the main screen and
   under the app logo (`assets/vidicon.svg`) and `Loading <provider>`;
-  before the stages, the account check's state.
+  before the stages, the account check's state, and above them
+  `Waiting for <provider>…` as in the panel.
   The status bar stays. Once the channels stage is done, the main screen
   shows and the refresh panel opens on the stages left, closing as for
   `r`. A failure before then stays full-window, with the failed row's

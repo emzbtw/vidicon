@@ -8,7 +8,7 @@ use crate::store;
 use crate::xtream::{self, Blocked, Client};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{MutexGuard, mpsc, watch};
 
 /// How often the scheduler looks at the data's age while running.
 pub const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
@@ -154,6 +154,8 @@ impl From<Outcome> for StageState {
 pub enum Update {
     /// A refresh is running: what it is doing, e.g. `Updating guide… 34 MB`.
     Busy(String),
+    /// Waiting for the import of the provider named, whose turn it is.
+    Waiting(String),
     /// The stages of the refresh running or last run, each time one moves.
     Stages(Stages),
     Account(Box<AccountInfo>),
@@ -174,9 +176,28 @@ pub enum Update {
     },
 }
 
+/// Whose turn it is to import (SPEC 7.2), shared by every [`Refresher`]:
+/// they have one writer, and an import holds it from its first byte to its
+/// last. First come, first served.
+pub struct Turns {
+    turn: tokio::sync::Mutex<()>,
+    /// The id and name of the provider that took the last turn.
+    holder: watch::Sender<Option<(String, String)>>,
+}
+
+impl Turns {
+    pub fn new() -> Self {
+        Self {
+            turn: tokio::sync::Mutex::new(()),
+            holder: watch::Sender::new(None),
+        }
+    }
+}
+
 pub struct Refresher {
     pub client: Arc<Client>,
     pub writer: Writer,
+    pub turns: Arc<Turns>,
     pub provider: Provider,
     /// `refresh_hours`, in seconds.
     pub max_age: i64,
@@ -199,6 +220,11 @@ fn stale(last: Option<i64>, now: i64, max_age: i64) -> bool {
     last.is_none_or(|t| now - t >= max_age)
 }
 
+/// The older of the channels' and EPG's refresh times.
+fn older(channels: Option<i64>, epg: Option<i64>) -> Option<i64> {
+    channels.into_iter().chain(epg).min()
+}
+
 impl Refresher {
     /// Runs until `manual` closes. Each request on it forces a refresh or
     /// an account check, still subject to the client's rate limits.
@@ -212,8 +238,11 @@ impl Refresher {
     pub async fn run(mut self, mut manual: mpsc::UnboundedReceiver<Request>) {
         let (mut force, mut check_account) = (false, true);
         let mut stages = Stages::new();
+        let mut updated = None;
         loop {
-            let result = self.pass(force, check_account, &mut stages).await;
+            let result = self
+                .pass(force, check_account, &mut stages, &mut updated)
+                .await;
             check_account = false;
             // Presses during a full refresh asked for the one that just ran.
             // A dashboard opened meanwhile still gets its own check, as the
@@ -256,7 +285,11 @@ impl Refresher {
             if retry.is_none() {
                 stages.clear();
             }
-            self.idle(result.err(), retry_at);
+            self.send(Update::Idle {
+                updated,
+                error: result.err(),
+                retry_at,
+            });
             if dashboard || sources {
                 (force, check_account) = (false, dashboard);
                 continue;
@@ -283,14 +316,16 @@ impl Refresher {
     /// One look at the data: refreshes channels, then EPG, then movies and
     /// series, whichever is stale, or all if `force`; or, with `stages`
     /// kept from a refresh that backed off, those not done. True if
-    /// channels and EPG both were.
+    /// channels and EPG both were. `updated` is kept at when the data was
+    /// last refreshed, for [`Update::Idle`], which waits for no turn.
     async fn pass(
         &self,
         force: bool,
         check_account: bool,
         stages: &mut Stages,
+        updated: &mut Option<i64>,
     ) -> Result<bool, String> {
-        self.try_pass(force, check_account, stages)
+        self.try_pass(force, check_account, stages, updated)
             .await
             .map_err(|e| {
                 let e = xtream::redact(&e);
@@ -304,12 +339,15 @@ impl Refresher {
         force: bool,
         check_account: bool,
         stages: &mut Stages,
+        updated: &mut Option<i64>,
     ) -> Result<bool, String> {
+        let turn = self.turn().await;
         let now = import::unix_now();
+        let (channels_at, epg_at) = self.last_refreshes()?;
+        *updated = older(channels_at, epg_at);
         let mut sources = self.sync_sources(now)?;
         let m3u = self.provider.source == Source::M3u;
         if stages.is_empty() {
-            let (channels_at, epg_at) = self.last_refreshes()?;
             let (movies_at, series_at) = {
                 let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
                 store::last_vod_refreshes(&conn, &self.provider.id)
@@ -351,6 +389,7 @@ impl Refresher {
                 }
             }
         }
+        drop(turn);
         // An M3U provider has no account to check.
         let check_account = check_account && !m3u;
         if stages.is_empty() && !check_account {
@@ -375,8 +414,11 @@ impl Refresher {
             let provider = self.client.provider();
             let (client, writer, provider) = (&self.client, &self.writer, &provider);
             let mut state = None;
+            // Held until the stage's import and what follows it are stored.
+            let turn;
             let n = match stage {
                 Stage::Channels if provider.source == Source::M3u => {
+                    turn = self.request_turn(stages, i).await;
                     let import = import::playlist(client, writer, provider, force);
                     let (n, s) = match self.progress(stages, i, import).await? {
                         Some((rows, 0)) => (rows, StageState::Done(rows)),
@@ -389,15 +431,22 @@ impl Refresher {
                     n
                 }
                 Stage::Channels => {
+                    turn = self.request_turn(stages, i).await;
                     let import = import::channels(client, writer, provider, ext);
                     self.progress(stages, i, import).await?
                 }
-                Stage::Epg => self.epg(stages, i, provider, &sources, force).await?,
+                Stage::Epg => {
+                    let n;
+                    (n, turn) = self.epg(stages, i, provider, &sources, force).await?;
+                    n
+                }
                 Stage::Movies => {
+                    turn = self.request_turn(stages, i).await;
                     self.progress(stages, i, import::movies(client, writer, provider))
                         .await?
                 }
                 Stage::Series => {
+                    turn = self.request_turn(stages, i).await;
                     self.progress(stages, i, import::series(client, writer, provider))
                         .await?
                 }
@@ -411,6 +460,9 @@ impl Refresher {
                     log::error!("matching schedules: {e}");
                 }
             }
+            let (channels_at, epg_at) = self.last_refreshes()?;
+            *updated = older(channels_at, epg_at);
+            drop(turn);
             self.send(Update::Stages(stages.clone()));
             self.send(match stage {
                 Stage::Channels => Update::Channels(n),
@@ -421,6 +473,63 @@ impl Refresher {
             ran.push(stage);
         }
         Ok(ran.contains(&Stage::Channels) && ran.contains(&Stage::Epg))
+    }
+
+    /// This provider's turn to use the writer, once those before it have
+    /// had theirs; meanwhile says whose it is. Dropping it gives it up, as
+    /// stopping the refresher does.
+    async fn turn(&self) -> MutexGuard<'_, ()> {
+        let mut holder = self.turns.holder.subscribe();
+        // The one importing now, not only the next.
+        holder.mark_changed();
+        let turn = self.turns.turn.lock();
+        tokio::pin!(turn);
+        loop {
+            tokio::select! {
+                biased;
+                turn = &mut turn => {
+                    let holder = (self.provider.id.clone(), self.client.provider().name);
+                    self.turns.holder.send_replace(Some(holder));
+                    // A removed provider's import can outlast its turn by
+                    // a moment: wait for it off the runtime's threads.
+                    let writer = self.writer.clone();
+                    let free = move || drop(writer.lock().unwrap_or_else(|e| e.into_inner()));
+                    if let Err(e) = tokio::task::spawn_blocking(free).await {
+                        log::error!("waiting for the writer: {e}");
+                    }
+                    return turn;
+                }
+                Ok(()) = holder.changed() => {
+                    // Its own is from its last turn: the next is about to
+                    // be named.
+                    if let Some((id, name)) = &*holder.borrow_and_update()
+                        && *id != self.provider.id
+                    {
+                        self.send(Update::Waiting(name.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Refresher::turn`] for stage `i`, which asks the provider: a
+    /// backoff, up to 30 min, is waited out first, so it does not hold up
+    /// the other providers.
+    async fn request_turn(&self, stages: &mut Stages, i: usize) -> MutexGuard<'_, ()> {
+        loop {
+            while let Some(until) = self.client.backing_off() {
+                self.progress(stages, i, tokio::time::sleep_until(until.into()))
+                    .await;
+                stages[i].1 = StageState::Waiting;
+                self.send(Update::Stages(stages.clone()));
+            }
+            let turn = self.turn().await;
+            // A logo or a guide table may have been refused meanwhile, or
+            // be about to be.
+            if self.client.ready().await {
+                return turn;
+            }
+        }
     }
 
     /// Stores the provider's guide sources in their order and returns the
@@ -477,7 +586,9 @@ impl Refresher {
     /// source in order that is due, or all with `force`, within its limits
     /// (SPEC 7.2). A source that fails is logged and stored with it, and
     /// the stage goes on. Each source taking a turn has its own row after
-    /// the stage's, with its own progress. Returns the programmes imported.
+    /// the stage's, with its own progress. The provider's guide and each
+    /// source take a turn each. Returns the programmes imported and the last
+    /// turn, still held.
     async fn epg(
         &self,
         stages: &mut Stages,
@@ -485,7 +596,13 @@ impl Refresher {
         provider: &Provider,
         sources: &[Planned],
         force: bool,
-    ) -> Result<usize, String> {
+    ) -> Result<(usize, MutexGuard<'_, ()>), String> {
+        // An M3U provider's guide is not asked of its client.
+        let mut turn = if provider.source == Source::Xtream {
+            self.request_turn(stages, i).await
+        } else {
+            self.turn().await
+        };
         let (on, shift) = {
             let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
             store::provider_guide(&conn, &provider.id)
@@ -510,7 +627,7 @@ impl Refresher {
         let end = (i + 1..stages.len())
             .find(|&j| !is_source(&stages[j].0))
             .unwrap_or(stages.len());
-        let turns: Vec<&Planned> = sources.iter().filter(|s| force || s.turn).collect();
+        let fetches: Vec<&Planned> = sources.iter().filter(|s| force || s.turn).collect();
         // Named as Settings › EPG names them.
         let feeds = {
             let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
@@ -527,18 +644,20 @@ impl Refresher {
         };
         stages.splice(
             i + 1..end,
-            turns.iter().map(|s| {
+            fetches.iter().map(|s| {
                 let (label, reimport) = (label(s), s.reimport);
                 (Stage::Source { label, reimport }, StageState::Waiting)
             }),
         );
-        if !turns.is_empty() {
+        if !fetches.is_empty() {
             self.send(Update::Stages(stages.clone()));
         }
         // Rows of sources that turned out not due, dropped at the end.
         let mut idle = Vec::new();
-        for (k, source) in turns.into_iter().enumerate() {
+        for (k, source) in fetches.into_iter().enumerate() {
             let j = i + 1 + k;
+            drop(turn);
+            turn = self.turn().await;
             let meter = Meter::default();
             let import = epg_sources::import(&self.writer, &provider.id, source, force, &meter);
             match self
@@ -558,7 +677,7 @@ impl Refresher {
         for j in idle.into_iter().rev() {
             stages.remove(j);
         }
-        Ok(n)
+        Ok((n, turn))
     }
 
     /// Awaits `work`, stage `i` of `stages`, reporting how far it has got
@@ -607,21 +726,7 @@ impl Refresher {
         }
     }
 
-    fn idle(&self, error: Option<String>, retry_at: Option<i64>) {
-        let updated = self
-            .last_refreshes()
-            .inspect_err(|e| log::error!("{e}"))
-            .ok()
-            .and_then(|(c, e)| c.into_iter().chain(e).min());
-        self.send(Update::Idle {
-            updated,
-            error,
-            retry_at,
-        });
-    }
-
     fn last_refreshes(&self) -> Result<(Option<i64>, Option<i64>), String> {
-        // Uncontended: only this task writes, and imports are awaited first.
         let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         store::last_refreshes(&conn, &self.provider.id)
             .map_err(|e| format!("reading provider: {e}"))
@@ -651,6 +756,7 @@ mod tests {
     struct Setup {
         _dir: tempfile::TempDir,
         writer: Writer,
+        turns: Arc<Turns>,
     }
 
     fn setup() -> Setup {
@@ -659,6 +765,7 @@ mod tests {
         Setup {
             _dir: dir,
             writer: Arc::new(Mutex::new(conn)),
+            turns: Arc::new(Turns::new()),
         }
     }
 
@@ -671,6 +778,7 @@ mod tests {
         let r = Refresher {
             client: Arc::new(Client::with_limits(fake.provider(), FAST)),
             writer: setup.writer.clone(),
+            turns: setup.turns.clone(),
             provider: fake.provider(),
             max_age: hours * HOUR,
             check_every: Duration::from_secs(3600),
@@ -682,7 +790,8 @@ mod tests {
     impl Refresher {
         /// One pass, as the scheduler's first.
         async fn once(&self, force: bool, check_account: bool) -> Result<bool, String> {
-            self.pass(force, check_account, &mut Stages::new()).await
+            self.pass(force, check_account, &mut Stages::new(), &mut None)
+                .await
         }
     }
 
@@ -812,24 +921,21 @@ mod tests {
     /// A refresh that has to wait for another provider's import says so
     /// rather than showing nothing.
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "fails until refresh-stalls ticket 01"]
     async fn waiting_for_another_provider_is_reported() {
         let setup = setup();
         let (_slow, _task) = slow_import(&setup, Duration::from_secs(3)).await;
 
         let fake = FakeXtream::start(fake_xtream::active).await;
-        let (mut r, mut rx) = refresher(&fake, &setup, 12);
-        r.provider.id = "q".into();
-        r.client.set_provider(r.provider.clone());
+        let (r, mut rx) = refresher(&fake, &setup, 12);
+        let r = as_other(r);
         let _waiting = tokio::spawn(async move { r.once(true, false).await });
         let update = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await;
-        assert!(update.is_ok(), "no update while another provider imports");
+        assert_eq!(update, Ok(Some(Update::Waiting("Fake".into()))));
     }
 
     /// Another provider's import, longer than the request timeout, does
     /// not fail this one's.
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "fails until refresh-stalls ticket 01"]
     async fn another_providers_import_does_not_time_out_a_download() {
         const TIMEOUT: Duration = Duration::from_secs(4);
         let setup = setup();
@@ -864,6 +970,184 @@ mod tests {
         let (_slow, slow) = slow_import(&setup, TIMEOUT * 2).await;
         assert_eq!(task.await.unwrap(), Ok(true));
         assert_eq!(slow.await.unwrap(), Ok(true));
+    }
+
+    /// A provider answering with `body`, each download taking `delay` to
+    /// arrive.
+    async fn slow_downloads(
+        delay: Duration,
+        body: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> FakeXtream {
+        FakeXtream::start_with(move |target| fake_xtream::Reply {
+            status: 200,
+            body: body(target).into_bytes(),
+            delay: if is_download(target) {
+                delay
+            } else {
+                Duration::ZERO
+            },
+        })
+        .await
+    }
+
+    /// A list, playlist or guide, not the account or categories.
+    fn is_download(target: &str) -> bool {
+        !target.starts_with("/player_api.php")
+            || fake_xtream::action(target) != "account" && !target.contains("_categories")
+    }
+
+    /// Asserts that `n` downloads were made of `fakes` in all, each asked
+    /// for only after the one before had taken `delay` to arrive.
+    fn assert_in_turn(fakes: [&FakeXtream; 2], delay: Duration, n: usize) {
+        let mut asked: Vec<Instant> = fakes
+            .iter()
+            .flat_map(|f| f.times().into_iter().zip(f.targets()))
+            .filter(|(_, target)| is_download(target))
+            .map(|(at, _)| at)
+            .collect();
+        asked.sort();
+        assert_eq!(asked.len(), n);
+        for pair in asked.windows(2) {
+            assert!(pair[1] - pair[0] >= delay, "{:?}", pair[1] - pair[0]);
+        }
+    }
+
+    /// `r` as the provider with id `q`.
+    fn as_other(mut r: Refresher) -> Refresher {
+        r.provider.id = "q".into();
+        r.client.set_provider(r.provider.clone());
+        r
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_stale_providers_take_turns() {
+        const DELAY: Duration = Duration::from_millis(150);
+        let setup = setup();
+        let one = slow_downloads(DELAY, |t| fake_xtream::active(t).1).await;
+        let two = slow_downloads(DELAY, |t| fake_xtream::active(t).1).await;
+        let (a, _a) = refresher(&one, &setup, 12);
+        let (b, _b) = refresher(&two, &setup, 12);
+        let b = as_other(b);
+        let (a, b) = tokio::join!(a.once(false, false), b.once(false, false));
+        assert_eq!((a, b), (Ok(true), Ok(true)));
+        assert_eq!((one.actions(), two.actions()), (to_vec(FULL), to_vec(FULL)));
+        assert_in_turn([&one, &two], DELAY, 8);
+    }
+
+    fn to_vec(actions: [&str; 8]) -> Vec<String> {
+        actions.map(str::to_owned).to_vec()
+    }
+
+    /// An M3U provider's playlist and its guide feed are turns too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_playlist_and_its_feed_take_turns() {
+        const DELAY: Duration = Duration::from_millis(150);
+        let setup = setup();
+        let one = slow_downloads(DELAY, |t| fake_xtream::active(t).1).await;
+        let feed = Arc::new(Mutex::new(String::new()));
+        let url = feed.clone();
+        let two = slow_downloads(DELAY, move |target| {
+            if target.starts_with("/g.xml") {
+                return "<tv></tv>".into();
+            }
+            let url = url.lock().unwrap();
+            M3U.replace("#EXTM3U", &format!("#EXTM3U x-tvg-url=\"{url}\""))
+        })
+        .await;
+        *feed.lock().unwrap() = format!("{}/g.xml", two.url());
+        let (a, _a) = refresher(&one, &setup, 12);
+        let (b, _b) = m3u_refresher(&setup, format!("{}/tv.m3u", two.url()));
+        let b = as_other(b);
+        let (a, b) = tokio::join!(a.once(false, false), b.once(false, false));
+        assert_eq!((a, b), (Ok(true), Ok(true)));
+        assert_eq!(two.targets(), ["/tv.m3u", "/g.xml"]);
+        assert_in_turn([&one, &two], DELAY, 6);
+    }
+
+    /// `r` during a provider's backoff waits for its end without the turn.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_backoff_does_not_hold_up_another_provider() {
+        let calls = AtomicUsize::new(0);
+        let busy = FakeXtream::start(move |_| match calls.fetch_add(1, Ordering::SeqCst) {
+            0 => (429, String::new()),
+            _ => (200, M3U.into()),
+        })
+        .await;
+        let setup = setup();
+        let (mut r, _rx) = m3u_refresher(&setup, format!("{}/tv.m3u", busy.url()));
+        let limits = Limits {
+            backoff_start: Duration::from_secs(3),
+            ..FAST
+        };
+        r.client = Arc::new(Client::with_limits(r.provider.clone(), limits));
+        let r = as_other(r);
+        assert!(r.once(true, false).await.is_err());
+        let task = tokio::spawn(async move { r.once(true, false).await });
+
+        let fake = FakeXtream::start(fake_xtream::active).await;
+        let (other, _rx) = refresher(&fake, &setup, 12);
+        assert_eq!(other.once(true, false).await, Ok(true));
+        assert!(!task.is_finished(), "the backoff ended first");
+        assert_eq!(busy.targets().len(), 1);
+        assert_eq!(task.await.unwrap(), Ok(true));
+    }
+
+    /// A logo refused while the provider waits for its turn, or in flight
+    /// as it comes, starts a backoff: the turn is given back until it ends.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_backoff_begun_while_waiting_gives_the_turn_back() {
+        gives_the_turn_back(Duration::ZERO).await;
+        gives_the_turn_back(Duration::from_millis(300)).await;
+    }
+
+    async fn gives_the_turn_back(logo_delay: Duration) {
+        let busy = FakeXtream::start_with(move |_| fake_xtream::Reply {
+            status: 429,
+            body: Vec::new(),
+            delay: logo_delay,
+        })
+        .await;
+        let setup = setup();
+        let (mut r, _rx) = refresher(&busy, &setup, 12);
+        let limits = Limits {
+            backoff_start: Duration::from_secs(1),
+            ..FAST
+        };
+        r.client = Arc::new(Client::with_limits(r.provider.clone(), limits));
+        let client = r.client.clone();
+        let held = setup.turns.turn.lock().await;
+        let task = tokio::spawn(async move {
+            let mut stages = vec![(Stage::Channels, StageState::Waiting)];
+            drop(r.request_turn(&mut stages, 0).await);
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let logo = format!("{}/logo.png", busy.url()).parse().unwrap();
+        let asked = client.clone();
+        let logo = tokio::spawn(async move { asked.logo(logo, 1000).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(logo.is_finished(), logo_delay.is_zero());
+        drop(held);
+        logo.await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!task.is_finished());
+        assert!(setup.turns.turn.try_lock().is_ok());
+        task.await.unwrap();
+        assert!(client.backing_off().is_none());
+    }
+
+    /// Removing a provider in Settings aborts its refresher.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_provider_removed_during_its_turn_gives_it_up() {
+        let setup = setup();
+        let (_slow, slow) = slow_import(&setup, Duration::from_secs(60)).await;
+        let fake = FakeXtream::start(fake_xtream::active).await;
+        let (r, mut rx) = refresher(&fake, &setup, 12);
+        let r = as_other(r);
+        let task = tokio::spawn(async move { r.once(true, false).await });
+        assert_eq!(rx.recv().await, Some(Update::Waiting("Fake".into())));
+        slow.abort();
+        let done = tokio::time::timeout(Duration::from_secs(10), task).await;
+        assert_eq!(done.expect("still waiting").unwrap(), Ok(true));
     }
 
     /// Movies and series refresh once a day, each on its own age.
@@ -1383,6 +1667,7 @@ mod tests {
         let r = Refresher {
             client: Arc::new(Client::with_limits(provider.clone(), FAST)),
             writer: setup.writer.clone(),
+            turns: setup.turns.clone(),
             provider,
             max_age: 12 * HOUR,
             check_every: Duration::from_secs(3600),
