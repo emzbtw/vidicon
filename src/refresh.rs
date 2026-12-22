@@ -782,6 +782,90 @@ mod tests {
         assert_eq!(fake.actions()[8..], LIVE);
     }
 
+    /// A provider whose channel list takes `delay` to arrive, refreshing
+    /// in the background, with its import holding the writer.
+    async fn slow_import(
+        setup: &Setup,
+        delay: Duration,
+    ) -> (FakeXtream, tokio::task::JoinHandle<Result<bool, String>>) {
+        let fake = FakeXtream::start_with(move |target| {
+            let (status, body) = fake_xtream::active(target);
+            let slow = fake_xtream::action(target) == "get_live_streams";
+            fake_xtream::Reply {
+                status,
+                body: body.into_bytes(),
+                delay: if slow { delay } else { Duration::ZERO },
+            }
+        })
+        .await;
+        let (r, _) = refresher(&fake, setup, 12);
+        let slow = tokio::spawn(async move { r.once(false, false).await });
+        while !fake.actions().iter().any(|a| a == "get_live_streams") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        while setup.writer.try_lock().is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        (fake, slow)
+    }
+
+    /// A refresh that has to wait for another provider's import says so
+    /// rather than showing nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "fails until refresh-stalls ticket 01"]
+    async fn waiting_for_another_provider_is_reported() {
+        let setup = setup();
+        let (_slow, _task) = slow_import(&setup, Duration::from_secs(3)).await;
+
+        let fake = FakeXtream::start(fake_xtream::active).await;
+        let (mut r, mut rx) = refresher(&fake, &setup, 12);
+        r.provider.id = "q".into();
+        r.client.set_provider(r.provider.clone());
+        let _waiting = tokio::spawn(async move { r.once(true, false).await });
+        let update = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await;
+        assert!(update.is_ok(), "no update while another provider imports");
+    }
+
+    /// Another provider's import, longer than the request timeout, does
+    /// not fail this one's.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "fails until refresh-stalls ticket 01"]
+    async fn another_providers_import_does_not_time_out_a_download() {
+        const TIMEOUT: Duration = Duration::from_secs(4);
+        let setup = setup();
+        // A channel list larger than the chunks in flight and the socket
+        // buffers hold, as a real one is. The account check leaves time
+        // for the other import to start.
+        let fake = FakeXtream::start_with(|target| {
+            let (status, mut body) = fake_xtream::active(target);
+            let mut delay = Duration::ZERO;
+            match fake_xtream::action(target) {
+                "account" => delay = Duration::from_secs(1),
+                "get_live_streams" => body.push_str(&" ".repeat(32 << 20)),
+                _ => {}
+            }
+            fake_xtream::Reply {
+                status,
+                body: body.into_bytes(),
+                delay,
+            }
+        })
+        .await;
+        let (mut r, _rx) = refresher(&fake, &setup, 12);
+        r.provider.id = "q".into();
+        r.client = Arc::new(Client::with_timeout(r.provider.clone(), FAST, TIMEOUT));
+        assert_eq!(r.once(true, false).await, Ok(true), "on its own");
+
+        let asked = fake.actions().len();
+        let task = tokio::spawn(async move { r.once(true, false).await });
+        while fake.actions().len() == asked {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let (_slow, slow) = slow_import(&setup, TIMEOUT * 2).await;
+        assert_eq!(task.await.unwrap(), Ok(true));
+        assert_eq!(slow.await.unwrap(), Ok(true));
+    }
+
     /// Movies and series refresh once a day, each on its own age.
     #[tokio::test(flavor = "multi_thread")]
     async fn movies_and_series_refresh_daily() {

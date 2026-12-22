@@ -30,6 +30,8 @@ Built for one user first, may be published later. Licensed GPL-3.0-or-later
 - `.scratch/sports-hub/`: sports hub milestone tickets, same rules.
 - `.scratch/schema-check/`: one ticket, refusing a database newer than
   the build, same rules.
+- `.scratch/refresh-stalls/`: one ticket, providers taking turns to import,
+  same rules.
 - `.scratch/website/`: website milestone tickets (`site/`, Astro and
   Starlight on GitHub Pages), same rules.
 - `docs/adr/`: settled decisions and the reasoning. Don't relitigate them;

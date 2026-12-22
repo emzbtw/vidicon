@@ -594,6 +594,17 @@ impl Client {
         }
     }
 
+    /// [`Client::with_limits`] with requests given up after `timeout`, not
+    /// 300 s.
+    #[cfg(test)]
+    pub fn with_timeout(provider: Provider, limits: Limits, timeout: Duration) -> Self {
+        let http = reqwest::Client::builder().timeout(timeout).build().unwrap();
+        Self {
+            http,
+            ..Self::with_limits(provider, limits)
+        }
+    }
+
     /// The provider as last set.
     pub fn provider(&self) -> Provider {
         self.provider
