@@ -1,6 +1,6 @@
 # 08: Screenshot, docs and milestone review
 
-Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25 (done), 26 (done), 27 (done), 28, 29. Started from `ad1724d`.
+Status: done (2026-12-25). Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25 (done), 26 (done), 27 (done), 28 (done), 29 (done). Started from `ad1724d`.
 
 ## Goal
 
@@ -21,7 +21,7 @@ Close the milestone: the hub shown, documented and reviewed whole.
 - [x] Screenshot taken and committed: the hub with the demo
   competitions followed, the first live match selected (keys in
   `tools/demo/README.md`; retaken in ticket 25 without the Tab hint).
-- [ ] Checked by the user on both providers.
+- [x] Checked by the user on both providers (2026-12-25).
 - [x] `code-review` of the ticket's diff; findings fixed: glossary
   terms in SPEC 2, the status line's order, the demo recipe's place.
 - [x] `code-review` of the whole milestone since 0c634a1 (the commit
@@ -55,3 +55,8 @@ Close the milestone: the hub shown, documented and reviewed whole.
 - 2026-12-25: a listed match on the hub with one provider was missing
   with the other. Team names with numbers in them (ticket 27) and
   titles with ` at ` or a dash (ticket 28).
+- 2026-12-25, after tickets 25 to 29: `cargo test`, `cargo clippy` and
+  the site build pass; the hub against the demo provider still looks as
+  the screenshot does. `cargo fmt --check`, which the release workflow
+  runs, failed in 8 places in `epg_sources.rs`, `import.rs` and `ui.rs`:
+  formatted, no other change.

@@ -2125,7 +2125,7 @@ impl Hub {
         let id = self.provider_id.borrow();
         let (mut best, channels) = store::listed_channels(&self.conn, &id, now, &t.key, 1)
             .inspect_err(|e| log::error!("reading fixture channels: {e}"))
-        .ok()?;
+            .ok()?;
         let row = store::FixtureRow {
             start: t.start,
             stop: t.stop,
@@ -2222,10 +2222,10 @@ impl Hub {
         let id = self.provider_id.borrow();
         store::listed_channels(&self.conn, &id, now, &r.key, limit)
             .map(|(channels, _)| channels)
-        .unwrap_or_else(|e| {
-            log::error!("reading fixture channels: {e}");
-            Vec::new()
-        })
+            .unwrap_or_else(|e| {
+                log::error!("reading fixture channels: {e}");
+                Vec::new()
+            })
     }
 }
 
@@ -15145,7 +15145,10 @@ mod tests {
         let settings = save(&toggle_follow(&[], entry));
         assert_eq!(settings.follow, [entry]);
         let names = std::collections::HashMap::new();
-        assert_eq!(hub_note(&settings.follow, &[], &names).0, "Fetching schedules");
+        assert_eq!(
+            hub_note(&settings.follow, &[], &names).0,
+            "Fetching schedules"
+        );
         let stored = [FollowedStatus {
             follow: entry.into(),
             ok_at: Some(1),

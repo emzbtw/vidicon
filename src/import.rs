@@ -2605,12 +2605,14 @@ pub(crate) mod tests {
 
     /// The guide's rows marked by the match (ticket 28), by title.
     fn marked_by_listing(conn: &Connection) -> Vec<String> {
-        conn.prepare("SELECT title FROM programme WHERE listed AND fixture IS NOT NULL ORDER BY title")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
+        conn.prepare(
+            "SELECT title FROM programme WHERE listed AND fixture IS NOT NULL ORDER BY title",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
     }
 
     /// Ticket 28: airings titled with ` at ` or a dash are on their listed
@@ -2638,7 +2640,12 @@ pub(crate) mod tests {
             assert_eq!(rows[0].2, 2, "{title}");
             // Titled only this way, the match still has its row.
             let (_dir, conn) = listed_hub(&[(1, 5, title)], 5, JUNIPER, NORTHWIND);
-            let row = (5, "Juniper v Northwind Town".to_string(), 1, "Channel 1".to_string());
+            let row = (
+                5,
+                "Juniper v Northwind Town".to_string(),
+                1,
+                "Channel 1".to_string(),
+            );
             assert_eq!(listed_rows(&conn), [row], "{title}");
         }
     }
@@ -2750,8 +2757,11 @@ pub(crate) mod tests {
             ["Northwind at Juniper", "Quarry - Summit"]
         );
         let shift = |by: i64| {
-            conn.execute("UPDATE listed_event SET start = start + ?1 WHERE event_id = '1'", [by])
-                .unwrap();
+            conn.execute(
+                "UPDATE listed_event SET start = start + ?1 WHERE event_id = '1'",
+                [by],
+            )
+            .unwrap();
             store::match_listed(&conn, "p", NOW).unwrap();
         };
         // Moved a day on: its airing is outside the new window.
@@ -3374,8 +3384,9 @@ pub(crate) mod tests {
                 .map(|r| (r.start - NOW, r.title, r.channels, r.best.name))
                 .collect()
         };
-        let row =
-            |h: i64, title: &str, n: i64, ch: &str| (h * 3600, title.to_string(), n, ch.to_string());
+        let row = |h: i64, title: &str, n: i64, ch: &str| {
+            (h * 3600, title.to_string(), n, ch.to_string())
+        };
         assert_eq!(
             hub(&conn),
             [

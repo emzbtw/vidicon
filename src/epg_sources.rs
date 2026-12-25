@@ -1317,7 +1317,10 @@ mod tests {
         write_source(&mut conn, "p", a, body.as_bytes(), 0, NOW).unwrap();
         listed(
             &conn,
-            &[(NOW + H, "Northwind", "Juniper"), (NOW + H, "Summit", "Juniper")],
+            &[
+                (NOW + H, "Northwind", "Juniper"),
+                (NOW + H, "Summit", "Juniper"),
+            ],
         );
         let hub = |conn: &Connection| -> Vec<(i64, String, i64)> {
             hub_rows(conn)

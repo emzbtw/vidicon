@@ -214,3 +214,13 @@ followed the hub offers the follow picker on every `b` (ticket 08, the
 user's call after unfollowing everything), and points to Settings ›
 Sports once it is closed. `docs/adding-sports.md` says how to add a
 competition, sport, source or icon.
+
+- **Ticket 26 (done 2026-12-15, checked by the user):** the follow
+  picker shows every competition at once, in a box per sport.
+- **Ticket 27 (done 2026-12-25, checked by the user):** numbers inside
+  a team's name no longer hide its matches.
+- **Ticket 28 (done 2026-12-25, checked by the user on both
+  providers):** listed matches titled with ` at `, a dash, ` x ` or
+  ` / `, both sides named.
+- **Ticket 29 (done 2026-12-25, checked by the user):** a team with a
+  listed team's short name is not on that team's row.
