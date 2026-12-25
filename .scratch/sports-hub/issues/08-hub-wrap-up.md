@@ -1,6 +1,6 @@
 # 08: Screenshot, docs and milestone review
 
-Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25 (done), 26 (done), 27, 28. Started from `ad1724d`.
+Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25 (done), 26 (done), 27 (done), 28, 29. Started from `ad1724d`.
 
 ## Goal
 
