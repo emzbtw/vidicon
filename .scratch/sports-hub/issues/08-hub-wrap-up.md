@@ -1,6 +1,6 @@
 # 08: Screenshot, docs and milestone review
 
-Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25 (done), 26. Started from `ad1724d`.
+Status: open. Blocked by: 05 (done), 06 (done), 07 (done), 09 (done), 10 (done), 12 (done), 13 (done), 14 (done), 15 (done), 16 (done), 17 (done), 18 (done), 19 (done), 21 (done), 22 (done), 23 (done), 24 (done), 25 (done), 26 (done), 27, 28. Started from `ad1724d`.
 
 ## Goal
 
@@ -52,3 +52,6 @@ Close the milestone: the hub shown, documented and reviewed whole.
   an empty hub. The user's call: offer it on every `b` while nothing
   is followed. The dismissal is gone (migration 44, test
   `migration_44_forgets_the_follow_picker`); SPEC 8.2 and 8.3 updated.
+- 2026-12-25: a listed match on the hub with one provider was missing
+  with the other. Team names with numbers in them (ticket 27) and
+  titles with ` at ` or a dash (ticket 28).
