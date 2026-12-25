@@ -1,6 +1,6 @@
 # 29: Two teams with one short name
 
-Status: open. Blocked by: none.
+Status: done. Blocked by: none. Started from `16ac24b`.
 
 ## Goal
 
@@ -50,6 +50,46 @@ after (`AFTER`), so a wrong match at a near time passes.
   `listed_fetch`, as migration 45 does.
 - SPEC 8.2 (matching).
 
+## Counted, and the pick (2026-12-25)
+
+On a copy of the user's database, every distinct airing matched by one
+side, read:
+
+| | Xtream | M3U |
+|---|---|---|
+| distinct airings (guide rows) | 37 (about 110) | 26 (49) |
+| wrong | 8 (9) | 5 (6) |
+| wrong, matched by a short name | 3 | 3 |
+| wrong, matched by a full name | 5 | 2 |
+| wrong, the title names another sport | 3 | 3 |
+| wrong, kick-off from the listed start | 120 min before to 21 after | 120 to 30 min before |
+| right, kick-off from the listed start | 75 min before to 10 after | 90 min before to 5 after |
+| right, the other side has a word of the other team, or its start | all but 3 | all but 1 |
+| right, only the title names the other team | 3 (24) | 1 (15) |
+
+- **Another sport's words** leave the wrong ones by a full name: old
+  matches, friendlies and other cups of the same team.
+- **A nearer kick-off** loses right ones: both kinds are at the same
+  distances.
+- **The other side looks like the other team** splits them with no error,
+  for a short or a full name alike.
+
+**Picked:** a match by one side needs the other team too, by either:
+
+- a word of the airing's other side that is a word of the other team's
+  names or the start of one, 3 letters or more (`Jun`, `Anchors City`,
+  `Junip'r` by its part before the apostrophe). `city`, `united`, `utd`,
+  `town`, `real`, `new` and `los` do not count: they are in several listed
+  teams' names. Nor do `women`, `ladies` and `u21`-like marks (review);
+- one of the other team's names, whole, in a title of the airing, outside
+  the side already named (`HAR - HERONS VS JUN - ANCHORS`, whose key's
+  side is only a code).
+
+A code that is not the start of a word, in a title without the name, is
+lost; the counts have none. An event with no stored name for its other
+team is matched by one side as before. No migration: the names stored are
+enough.
+
 ## Tests
 
 Invented names only.
@@ -63,14 +103,27 @@ Invented names only.
 
 ## Acceptance
 
-- [ ] The counts and the pick written here before building.
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Counted again after, on both providers: wrong airings left, right
+- [x] The counts and the pick written here before building.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Counted again after, on both providers: wrong airings left, right
   ones lost. Rounded counts only in the repo.
-- [ ] Checked by the user.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] Checked by the user.
+- [x] `code-review` of the ticket's diff; findings fixed.
 
 No new fetch or parsing of untrusted input: no `security-audit` box.
+
+## Outcome (2026-12-25)
+
+Matched again on the same copy, at the same time of day: the 8 and 5
+wrong airings are gone, no other airing is lost or added, and as many
+listed events have airings as before (41 and 49). The same again after
+the review's fixes.
+
+The review found that the named team's own words in a title could stand
+for the other team (`Harbor Herons v Summit` for `Harbor Herons v
+Harbor`), that `Uni` passed for `United` and `U21` for a team, and that a
+number inside a name or a hyphen hid the right team. All fixed, with a
+test (`the_other_team_is_told_by_its_own_words`).
 
 ## Out of scope
 

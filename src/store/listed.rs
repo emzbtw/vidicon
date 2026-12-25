@@ -407,7 +407,8 @@ fn mark_events(
 /// event's side, and whose kick-off falls from [`BEFORE`] before to
 /// [`AFTER`] after that event's start, is that match. With one side
 /// named, the other must be no other listed event's team
-/// ([`other_listed_team`], ticket 21). Both sides named beat one, then
+/// ([`other_listed_team`], ticket 21), and must be the event's other team
+/// as far as the guide says ([`has_other_team`], ticket 29). Both sides named beat one, then
 /// the nearer start. Events from a day back are read, so live ones stay
 /// matched; their airings are read by `programme_fixture` in that span
 /// only, after [`mark_events`] has marked those titled with ` at `, a
@@ -436,24 +437,28 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
                 continue;
             };
             let fixture = fixture.as_str();
-            let both = |e: &Listed| both_named(&e.home, &e.away, fixture);
             let other_team = |e: &Listed| {
                 let key = format!("{}\t{}", e.follow, e.id);
                 other_listed_team(&e.home, &e.away, fixture, &key, &teams)
             };
-            let best = [a, b]
-                .iter()
-                .filter_map(|k| by_side.get(k))
-                .flatten()
-                .filter(|&&i| {
-                    let e = &events[i];
-                    e.near(kickoff) && (both(e) || !other_team(e))
-                })
-                .min_by_key(|&&i| {
-                    let e = &events[i];
-                    (!both(e), (kickoff - e.start).abs())
-                });
-            if let Some(&i) = best {
+            let mut best: Option<((bool, i64), usize)> = None;
+            for &i in [a, b].iter().filter_map(|k| by_side.get(k)).flatten() {
+                let e = &events[i];
+                if !e.near(kickoff) {
+                    continue;
+                }
+                let both = both_named(&e.home, &e.away, fixture);
+                if !both
+                    && (other_team(e) || !has_other_team(conn, provider_id, e, fixture, kickoff)?)
+                {
+                    continue;
+                }
+                let rank = (!both, (kickoff - e.start).abs());
+                if best.is_none_or(|(r, _)| rank < r) {
+                    best = Some((rank, i));
+                }
+            }
+            if let Some((_, i)) = best {
                 matched.push((fixture.to_owned(), kickoff, i));
             }
         }
@@ -1055,6 +1060,57 @@ pub fn both_named(home: &[String], away: &[String], fixture: &str) -> bool {
     let (a, b) = fixture.split_once(" v ").unwrap_or((fixture, ""));
     let has = |side: &[String], k: &str| side.iter().any(|s| s == k);
     has(home, a) && has(away, b) || has(home, b) && has(away, a)
+}
+
+/// Whether `provider_id`'s airing `(fixture, kickoff)`, which names one
+/// side of the listed event `e` exactly, has its other team too (ticket
+/// 29): its other side looks like that team, or one of its titles has a
+/// name of it. True when no name of that team is stored.
+fn has_other_team(
+    conn: &Connection,
+    provider_id: &str,
+    e: &Listed,
+    fixture: &str,
+    kickoff: i64,
+) -> rusqlite::Result<bool> {
+    let (a, b) = fixture.split_once(" v ").unwrap_or((fixture, ""));
+    // Each way one side is named: that side, the airing's other side and
+    // the names of the event's other team, which it should be.
+    let ways: Vec<(&str, &str, &[String])> = [(a, b), (b, a)]
+        .into_iter()
+        .flat_map(|(named, other)| {
+            [(&e.home, &e.away), (&e.away, &e.home)]
+                .into_iter()
+                .filter(move |(side, _)| side.iter().any(|s| s == named))
+                .map(move |(_, names)| (named, other, names.as_slice()))
+        })
+        .collect();
+    if ways
+        .iter()
+        .any(|(_, other, names)| names.is_empty() || crate::fixture::looks_like(other, names))
+    {
+        return Ok(true);
+    }
+    let titles = airing_titles(conn, provider_id, fixture, kickoff)?;
+    Ok(titles.iter().any(|t| {
+        ways.iter()
+            .any(|(named, _, names)| crate::fixture::title_has_team(t, named, names))
+    }))
+}
+
+/// The titles of `provider_id`'s airing `(fixture, kickoff)`.
+fn airing_titles(
+    conn: &Connection,
+    provider_id: &str,
+    fixture: &str,
+    kickoff: i64,
+) -> rusqlite::Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT DISTINCT title FROM programme INDEXED BY programme_teams
+         WHERE provider_id = ?1 AND fixture = ?2 AND kickoff = ?3",
+    )?
+    .query_map(params![provider_id, fixture, kickoff], |r| r.get(0))?
+    .collect()
 }
 
 /// Whether the side of `fixture` that the listed event `key` does not

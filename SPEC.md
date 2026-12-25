@@ -2219,9 +2219,16 @@ branch).
   a side of its teams key is exactly one of that event's sides' folded
   names, and it starts from 2 h before to 30 min after the listed start
   (the build-up to a late kick-off; sports hub ticket 21); both sides
-  named beat one, then the nearer start. One side is enough, as a short
-  name or a city for the club is common (6.1), unless the other side is
-  a side of another listed event, any day stored: then it is that other
+  named beat one, then the nearer start. One side is enough when the
+  other looks like the other team, as a short name or a city for the club
+  is common (6.1): it has a word of that team's names or the start of
+  one, 3 letters or more (`Jun` for `Juniper`), or a title of the airing
+  has one of those names whole, outside the side already named. Words
+  several teams have (`City`, `United`) and marks such as `Women` and
+  `U21` do not count. With no name of the other team stored, one side is
+  enough alone. So another team with a listed team's short name
+  is not on its row (sports hub ticket 29). Nor is an airing whose other
+  side is a side of another listed event, any day stored: it is that other
   team's match. A title with ` at `, a dash, ` x ` or ` / ` needs both
   sides named (ticket 28, 7.1). Youth and women's sides are named otherwise. Later
   airings are reruns or delayed showings and not the match's. A match's

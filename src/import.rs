@@ -3099,6 +3099,81 @@ pub(crate) mod tests {
         assert_eq!(listed_rows_at(&conn, NOW), [(0, 135, 1)]);
     }
 
+    /// Ticket 29: another team that shares a listed team's name, short or
+    /// full, is not on its row, nor a row alone. A side that shortens the
+    /// other team's name is, or one whose title names that team.
+    #[test]
+    fn one_side_named_needs_the_other_team() {
+        let event: (i64, &[&str], &[&str]) = (
+            60,
+            &["Harbor Herons", "Herons"],
+            &["Juniper City Anchors", "Anchors"],
+        );
+        let count = |titles: &[&str]| {
+            let slots: Vec<(i64, i64, i64, &str)> = titles
+                .iter()
+                .zip(1..)
+                .map(|(t, n)| (n, 0, 120, *t))
+                .collect();
+            let (_dir, conn) = listed_hub_with(&slots, "Basketball", &[event]);
+            let rows = listed_rows_at(&conn, NOW).len();
+            let (_, n) = store::listed_channels(&conn, "p", NOW, "fake:cup\t1", 8).unwrap();
+            (rows, n)
+        };
+        for wrong in [
+            "Herons v Summit",
+            "Rugby: Summit v Herons",
+            "Harbor Herons v Summit",
+            "Herons v Summit City",
+        ] {
+            assert_eq!(count(&[wrong]), (0, 0), "{wrong}");
+            assert_eq!(count(&["Herons v Anchors", wrong]), (1, 1), "{wrong}");
+        }
+        for right in [
+            "Herons v Anchors",
+            "Herons v Jun",
+            "Herons v Anchors City",
+            "Live Cup Anchors @ Herons",
+            "Harbor Herons v Junip'r",
+            "LIVE | HAR - HERONS VS JCA - ANCHORS | Cup",
+        ] {
+            assert_eq!(count(&[right]), (1, 1), "{right}");
+        }
+    }
+
+    /// Ticket 29: what does not tell the other team: a word both teams
+    /// have, one many teams have, an age side's mark. And what does, spelled
+    /// otherwise: a number inside its name, a hyphen.
+    #[test]
+    fn the_other_team_is_told_by_its_own_words() {
+        let on_row = |title: &str, home: &[&str], away: &[&str]| {
+            let slots = [(1, 0, 120, title)];
+            let (_dir, conn) = listed_hub_with(&slots, "Basketball", &[(60, home, away)]);
+            !listed_rows_at(&conn, NOW).is_empty()
+        };
+        let herons: &[&str] = &["Harbor Herons", "Herons"];
+        for (title, home, away) in [
+            ("Harbor Herons v Summit", herons, &["Harbor"][..]),
+            ("Herons v Summit", herons, &["Juniper Herons", "Herons"]),
+            ("Herons v Uni Summit", herons, &["Juniper United"]),
+            ("Herons v Summit City", herons, &["Juniper", "City"]),
+            ("Harbor U21 v Summit U21", &["Harbor U21"], &["Juniper U21"]),
+            (
+                "Harbor Women v Summit Women",
+                &["Harbor Women"],
+                &["Juniper Women"],
+            ),
+        ] {
+            assert!(!on_row(title, home, away), "{title}");
+        }
+        for (title, away) in [
+            ("HAR - HERONS VS JCV - JUNIPER 04 VALE", "Juniper Vale"),
+            ("Herons v Juniper-City", "Juniper Anchors"),
+        ] {
+            assert!(on_row(title, herons, &[away]), "{title}");
+        }
+    }
+
     /// Ticket 27: a team with a number in its name matches its listed event
     /// whichever side it is on, with both sides named.
     #[test]

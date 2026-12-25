@@ -261,6 +261,63 @@ pub fn side_key(name: &str) -> Option<String> {
     Some(fold(&words[home])).filter(|k| !k.is_empty())
 }
 
+/// Whether a word of a team's name tells the team (sports hub ticket 29):
+/// not one several listed teams have (`City`), nor a women's or age side's
+/// mark (`U21`).
+fn tells_team(w: &str) -> bool {
+    const SHARED: [&str; 9] = [
+        "city", "united", "utd", "town", "real", "new", "los", "women", "ladies",
+    ];
+    !SHARED.contains(&w) && !w.strip_prefix('u').is_some_and(bare_number)
+}
+
+/// Whether `side`, one side of a [`teams`] key, looks like the team of
+/// `names`, its [`side_key`]s (sports hub ticket 29): a word of it is a
+/// word of theirs or the start of one (`Jun` for `Juniper`), its part
+/// before an apostrophe if it has one (`Junip'r`), 3 letters or more. Only
+/// words that tell the team count ([`tells_team`]).
+pub fn looks_like(side: &str, names: &[String]) -> bool {
+    side.split([' ', '-']).any(|w| {
+        let w = w.split(['\'', '’']).next().unwrap_or(w);
+        let w = w.trim_end_matches('.');
+        w.chars().count() >= 3
+            && tells_team(w)
+            && names
+                .iter()
+                .flat_map(|n| n.split([' ', '-']))
+                .any(|n| tells_team(n) && n.starts_with(w))
+    })
+}
+
+/// Whether `title` has one of `names`, a team's [`side_key`]s, as whole
+/// words anywhere but in `named`, the key's side that is the other team
+/// (sports hub ticket 29): `HAR - HERONS VS JUN - ANCHORS` has `anchors`,
+/// though its key's side is `jun`. A name of no word that tells the team
+/// ([`tells_team`]) does not count.
+pub fn title_has_team(title: &str, named: &str, names: &[String]) -> bool {
+    // Less what [`fold`] drops, as the names are.
+    let folded_words = |s: &str| -> Vec<String> {
+        unaccented(&s.to_lowercase())
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty() && !FILLER.contains(w) && !bare_number(w))
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut title = folded_words(title);
+    let named = folded_words(named);
+    if !named.is_empty() {
+        for i in 0..(title.len() + 1).saturating_sub(named.len()) {
+            if title[i..].starts_with(&named) {
+                title[i..i + named.len()].fill(String::new());
+            }
+        }
+    }
+    names.iter().any(|n| {
+        let n = folded_words(n);
+        n.iter().any(|w| tells_team(w)) && title.windows(n.len()).any(|t| t == n)
+    })
+}
+
 /// The match a fixture's title names, for the sports hub (ticket 12, SPEC
 /// 8.2): its [`sides`] as the title spells them, in its order, home and
 /// away, for the hub to join by ` v `. Club tags and filler words stay.
