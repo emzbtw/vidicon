@@ -4,7 +4,7 @@
 
 use super::{
     FixtureChannel, FixtureRow, FixtureText, LONGEST_MATCH, MATCH_LENGTH, MATCH_STOP, NOT_HIDDEN,
-    NOT_RULED, airing,
+    NOT_RULED, airing, drop_single_slot_kickoffs,
 };
 use crate::schedule::Listing;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -257,45 +257,48 @@ pub fn provider_ids(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         .collect()
 }
 
-/// Matches `provider_id`'s guide to the listed events (ticket 16, SPEC
-/// 8.2): a fixture airing whose key has a side named exactly as a listed
-/// event's side, and whose kick-off falls from [`BEFORE`] before to
-/// [`AFTER`] after that event's start, is that match. With one side
-/// named, the other must be no other listed event's team
-/// ([`other_listed_team`], ticket 21). Both sides named beat one, then
-/// the nearer start. Events from a day back are read, so live ones stay
-/// matched; their airings are read by `programme_fixture` in that span
-/// only. Returns the airings matched.
-pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<usize> {
-    struct Listed {
-        follow: String,
-        id: String,
-        start: i64,
-        home: Vec<String>,
-        away: Vec<String>,
+/// A listed event as the match reads it.
+struct Listed {
+    follow: String,
+    id: String,
+    start: i64,
+    home: Vec<String>,
+    away: Vec<String>,
+}
+
+impl Listed {
+    /// Whether an airing with this kick-off may be the event's.
+    fn near(&self, kickoff: i64) -> bool {
+        (self.start - BEFORE..=self.start + AFTER).contains(&kickoff)
     }
-    let events: Vec<Listed> = conn
-        .prepare_cached(
-            "SELECT follow, event_id, start, home_keys, away_keys FROM listed_event
+}
+
+/// The listed events starting at `from` or later, by start.
+fn events_from(conn: &Connection, from: i64) -> rusqlite::Result<Vec<Listed>> {
+    conn.prepare_cached(
+        "SELECT follow, event_id, start, home_keys, away_keys FROM listed_event
              WHERE start >= ?1 ORDER BY start",
-        )?
-        .query_map([now - LONGEST_MATCH], |r| {
-            let split = |s: String| -> Vec<String> {
-                s.split('\n')
-                    .filter(|k| !k.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            };
-            Ok(Listed {
-                follow: r.get(0)?,
-                id: r.get(1)?,
-                start: r.get(2)?,
-                home: split(r.get(3)?),
-                away: split(r.get(4)?),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let teams = listed_sides(conn)?;
+    )?
+    .query_map([from], |r| {
+        let split = |s: String| -> Vec<String> {
+            s.split('\n')
+                .filter(|k| !k.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        Ok(Listed {
+            follow: r.get(0)?,
+            id: r.get(1)?,
+            start: r.get(2)?,
+            home: split(r.get(3)?),
+            away: split(r.get(4)?),
+        })
+    })?
+    .collect()
+}
+
+/// Each side's key, to its events' places in `events`.
+fn by_side(events: &[Listed]) -> HashMap<&str, Vec<usize>> {
     let mut by_side: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, e) in events.iter().enumerate() {
         for k in e.home.iter().chain(&e.away) {
@@ -305,6 +308,117 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
             }
         }
     }
+    by_side
+}
+
+/// Marks a guide just written, in its import's transaction, so the hub
+/// does not lose these airings until the next [`match_listed`], which
+/// comes after every other source of the refresh.
+pub(super) fn mark_listed(tx: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<()> {
+    let events = events_from(tx, now - LONGEST_MATCH)?;
+    mark_events(tx, provider_id, &events, &by_side(&events))
+}
+
+/// Marks the programmes of `provider_id` that name a match by ` at `, a
+/// dash, ` x ` or ` / ` (ticket 28): fixtures only when both sides are one
+/// listed event's, near its start ([`crate::fixture::split_teams`]). Rows
+/// marked before that no longer are, as the listing changed, are unmarked.
+/// Only rows that change are held and written. A scan of the provider's
+/// guide: no index has titles, and one on import cost more.
+fn mark_events(
+    tx: &Connection,
+    provider_id: &str,
+    events: &[Listed],
+    by_side: &HashMap<&str, Vec<usize>>,
+) -> rusqlite::Result<()> {
+    // An event channel's slots start before the kick-off in their title.
+    // With no events the range is empty, and only marked rows are read.
+    let (from, until) = match (events.first(), events.last()) {
+        (Some(first), Some(last)) => (first.start - LONGEST_MATCH, last.start + AFTER),
+        _ => (1, 0),
+    };
+    let named = |key: &str, kickoff: i64| {
+        key.split_once(" v ")
+            .and_then(|(a, _)| by_side.get(a))
+            .is_some_and(|of| {
+                of.iter().any(|&i| {
+                    let e = &events[i];
+                    e.near(kickoff) && both_named(&e.home, &e.away, key)
+                })
+            })
+    };
+    // Each `(channel, start)` with its key, kick-off and whether that is
+    // the title's, or none to unmark it.
+    type Mark = (String, i64, bool);
+    let mut changed: Vec<(String, i64, Option<Mark>)> = Vec::new();
+    let mut stmt = tx.prepare_cached(
+        "SELECT epg_channel_id, start, title, fixture FROM programme
+         WHERE provider_id = ?1
+           AND (fixture IS NULL AND start BETWEEN ?2 AND ?3 OR listed)",
+    )?;
+    let mut rows = stmt.query(params![provider_id, from, until])?;
+    while let Some(r) = rows.next()? {
+        let start: i64 = r.get(1)?;
+        let title = r.get_ref(2)?.as_str()?;
+        let mut titled = None;
+        let key = crate::fixture::split_teams(title, start, |key| {
+            // The kick-off is read only for a listed team's title.
+            key.split_once(" v ")
+                .is_some_and(|(a, _)| by_side.contains_key(a))
+                && {
+                    titled = crate::fixture::kickoff(title, start);
+                    named(key, titled.unwrap_or(start))
+                }
+        });
+        if key.as_deref() != r.get_ref(3)?.as_str_or_null()? {
+            let mark = key.map(|k| (k, titled.unwrap_or(start), titled.is_some()));
+            changed.push((r.get(0)?, start, mark));
+        }
+    }
+    drop(rows);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let mut update = tx.prepare_cached(
+        "UPDATE programme SET fixture = ?4, competition = NULL, kickoff = ?5,
+             kickoff_from_title = ?6, listed = iif(?4 IS NULL, NULL, 1)
+         WHERE provider_id = ?1 AND epg_channel_id = ?2 AND start = ?3",
+    )?;
+    for (channel, start, mark) in &changed {
+        let (key, kickoff, from_title) = match mark {
+            Some((k, at, titled)) => (Some(k), Some(at), Some(titled)),
+            None => (None, None, None),
+        };
+        update.execute(params![
+            provider_id,
+            channel,
+            start,
+            key,
+            kickoff,
+            from_title
+        ])?;
+    }
+    // As an import does once its fixtures are marked.
+    drop_single_slot_kickoffs(tx, provider_id)
+}
+
+/// Matches `provider_id`'s guide to the listed events (ticket 16, SPEC
+/// 8.2): a fixture airing whose key has a side named exactly as a listed
+/// event's side, and whose kick-off falls from [`BEFORE`] before to
+/// [`AFTER`] after that event's start, is that match. With one side
+/// named, the other must be no other listed event's team
+/// ([`other_listed_team`], ticket 21). Both sides named beat one, then
+/// the nearer start. Events from a day back are read, so live ones stay
+/// matched; their airings are read by `programme_fixture` in that span
+/// only, after [`mark_events`] has marked those titled with ` at `, a
+/// dash, ` x ` or ` / `. Returns the airings matched.
+pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite::Result<usize> {
+    let events = events_from(conn, now - LONGEST_MATCH)?;
+    let teams = listed_sides(conn)?;
+    let by_side = by_side(&events);
+    let tx = conn.unchecked_transaction()?;
+    mark_events(&tx, provider_id, &events, &by_side)?;
+    tx.commit()?;
     let mut matched: Vec<(String, i64, usize)> = Vec::new();
     if let (Some(first), Some(last)) = (events.first(), events.last()) {
         let mut stmt = conn.prepare_cached(
@@ -333,9 +447,7 @@ pub fn match_listed(conn: &Connection, provider_id: &str, now: i64) -> rusqlite:
                 .flatten()
                 .filter(|&&i| {
                     let e = &events[i];
-                    kickoff >= e.start - BEFORE
-                        && kickoff <= e.start + AFTER
-                        && (both(e) || !other_team(e))
+                    e.near(kickoff) && (both(e) || !other_team(e))
                 })
                 .min_by_key(|&&i| {
                     let e = &events[i];

@@ -2600,6 +2600,185 @@ pub(crate) mod tests {
         );
     }
 
+    const NORTHWIND: &[&str] = &["Northwind Town", "Northwind"];
+    const JUNIPER: &[&str] = &["Juniper"];
+
+    /// The guide's rows marked by the match (ticket 28), by title.
+    fn marked_by_listing(conn: &Connection) -> Vec<String> {
+        conn.prepare("SELECT title FROM programme WHERE listed AND fixture IS NOT NULL ORDER BY title")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// Ticket 28: airings titled with ` at ` or a dash are on their listed
+    /// match's one row, with a ` vs. ` one.
+    #[test]
+    fn at_and_dash_titles_join_their_match() {
+        let titles = [
+            "Northwind at Juniper",
+            "JUNIPER - NORTHWIND",
+            "Coastal Cup: Juniper – Northwind",
+            "Coastal Cup - Juniper - Northwind - Live",
+            "Juniper — Northwind Town (HD)",
+            "Juniper X Northwind - Coastal Cup",
+            "Coming up: Juniper / Northwind",
+        ];
+        for title in titles {
+            let (_dir, conn) = listed_hub(
+                &[(1, 5, "Juniper vs. Northwind"), (2, 5, title)],
+                5,
+                JUNIPER,
+                NORTHWIND,
+            );
+            let rows = listed_rows(&conn);
+            assert_eq!(rows.len(), 1, "{title}");
+            assert_eq!(rows[0].2, 2, "{title}");
+            // Titled only this way, the match still has its row.
+            let (_dir, conn) = listed_hub(&[(1, 5, title)], 5, JUNIPER, NORTHWIND);
+            let row = (5, "Juniper v Northwind Town".to_string(), 1, "Channel 1".to_string());
+            assert_eq!(listed_rows(&conn), [row], "{title}");
+        }
+    }
+
+    /// Ticket 28: one side, a show, a replay or an airing out of the
+    /// window is no match.
+    #[test]
+    fn at_and_dash_titles_need_both_listed_sides() {
+        let (_dir, conn) = listed_hub_with(
+            &[
+                (1, 300, 30, "Live at Juniper"),
+                (1, 330, 30, "Juniper - The Story"),
+                (2, 300, 30, "Breakfast at Northwind"),
+                (2, 330, 30, "Highlights: Northwind at Juniper"),
+                (3, 300, 30, "2019: Juniper - Northwind"),
+                // Before and after the window of the match at 300.
+                (3, 179, 60, "Northwind at Juniper"),
+                (3, 331, 60, "Juniper - Northwind"),
+            ],
+            "Football",
+            &[(300, JUNIPER, NORTHWIND)],
+        );
+        assert_eq!(listed_rows(&conn), []);
+        assert_eq!(marked_by_listing(&conn), Vec::<String>::new());
+    }
+
+    /// Ticket 28: each title goes to its own of two matches at one time,
+    /// a team with a number (ticket 27) in each shape.
+    #[test]
+    fn at_and_dash_titles_go_to_their_own_match() {
+        for (one, two) in [
+            ("Harbor 88ers at Juniper", "Summit at Quarry 04"),
+            ("Juniper - Harbor 88ers", "Quarry 04 - Summit"),
+            ("Cup: Juniper – Harbor 88ers", "Cup - Quarry 04 — Summit"),
+        ] {
+            let (_dir, conn) = listed_hub_with(
+                &[(1, 300, 120, one), (2, 300, 120, two)],
+                "Football",
+                &[
+                    (300, JUNIPER, &["Harbor 88ers"]),
+                    (300, &["Quarry 04"], &["Summit"]),
+                ],
+            );
+            let mut rows = listed_rows(&conn);
+            rows.sort();
+            let row = |title: &str, ch: &str| (5, title.to_string(), 1, ch.to_string());
+            assert_eq!(
+                rows,
+                [
+                    row("Juniper v Harbor 88ers", "Channel 1"),
+                    row("Quarry 04 v Summit", "Channel 2"),
+                ],
+                "{one}"
+            );
+        }
+    }
+
+    /// Ticket 28: a schedule of a match's kick-off follows it when an
+    /// import moves the kick-off of a title with ` at `.
+    #[test]
+    fn a_schedule_follows_an_at_titles_kickoff() {
+        // 23:00 US Eastern is 04:00 UTC, k; the slot is before it.
+        let k = 1_700_020_800;
+        let slot = (k - NOW) / 60 - 240;
+        let (_dir, mut conn) = listed_hub_with(
+            &[(1, slot, 60, "Northwind at Juniper (2023-11-14 23:00:00)")],
+            "Football",
+            &[(slot + 240, JUNIPER, NORTHWIND)],
+        );
+        conn.execute(
+            "INSERT INTO recording (provider_id, stream_id, channel, guide_id, start, stop,
+                 padded_start, padded_stop, state, fixture)
+             VALUES ('p', 1, 'Channel 1', 'e1', ?1, ?1 + 7200, ?1 - 60, ?1 + 7260, 'scheduled',
+                 (SELECT fixture FROM programme WHERE listed AND kickoff = ?1))",
+            [k],
+        )
+        .unwrap();
+        let start = k - 4 * 3600;
+        let body = format!(
+            r#"<tv><programme start="{}" stop="{}" channel="e1"><title>Northwind at Juniper (2023-11-14 23:15:00)</title></programme></tv>"#,
+            xmltv_stamp(start, 0),
+            xmltv_stamp(start + 3600, 0),
+        );
+        // The import alone marks and follows, before the next match.
+        epg_import(&mut conn, body.as_bytes()).unwrap();
+        assert_eq!(marked_by_listing(&conn).len(), 1);
+        let times: (i64, i64) = conn
+            .query_row("SELECT start, padded_start FROM recording", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(times, (k + 900, k + 840));
+    }
+
+    /// Ticket 28: a listing that drops or moves an event unmarks its
+    /// airings, and marks them again when it is back.
+    #[test]
+    fn a_changed_listing_unmarks_at_titles() {
+        let (_dir, conn) = listed_hub_with(
+            &[
+                (1, 300, 120, "Northwind at Juniper"),
+                (2, 300, 120, "Quarry - Summit"),
+            ],
+            "Football",
+            &[(300, JUNIPER, NORTHWIND), (300, &["Quarry"], &["Summit"])],
+        );
+        assert_eq!(
+            marked_by_listing(&conn),
+            ["Northwind at Juniper", "Quarry - Summit"]
+        );
+        let shift = |by: i64| {
+            conn.execute("UPDATE listed_event SET start = start + ?1 WHERE event_id = '1'", [by])
+                .unwrap();
+            store::match_listed(&conn, "p", NOW).unwrap();
+        };
+        // Moved a day on: its airing is outside the new window.
+        shift(86_400);
+        assert_eq!(marked_by_listing(&conn), ["Quarry - Summit"]);
+        assert_eq!(listed_rows(&conn).len(), 1);
+        shift(-86_400);
+        assert_eq!(marked_by_listing(&conn).len(), 2);
+        conn.execute("DELETE FROM listed_event WHERE event_id = '1'", [])
+            .unwrap();
+        store::match_listed(&conn, "p", NOW).unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM programme WHERE title LIKE '% at %'
+                     AND coalesce(fixture, competition, kickoff, kickoff_from_title, listed)
+                         IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+        // Nor with no event left at all.
+        conn.execute("DELETE FROM listed_event", []).unwrap();
+        store::match_listed(&conn, "p", NOW).unwrap();
+        assert_eq!(marked_by_listing(&conn), Vec::<String>::new());
+    }
+
     /// Ticket 19: pages of 3 seek across a section's end with no row
     /// twice or lost, and a row's place counts the rows before it.
     #[test]

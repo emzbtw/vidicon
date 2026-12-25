@@ -1,6 +1,6 @@
 # 28: Listed matches titled with `at`, a dash and other separators
 
-Status: open. Blocked by: 27.
+Status: done but for the user's check. Blocked by: 27. Started from `b20101e`.
 
 ## Goal
 
@@ -62,6 +62,29 @@ fill `programme_fixture` with shows.
 - SPEC 3 (Fixtures), 6.1, 7.1, 8.2; `docs/adding-sports.md` if its
   check changes.
 
+## Measured, and the pick (2026-12-25)
+
+On a copy of the user's database, 50 listed events over about 3 days:
+
+| | Xtream | M3U |
+|---|---|---|
+| programmes | about 1.08M | about 450k |
+| unmarked rows in the events' days | about 990k | about 390k |
+| reading them, titles included | 0.9 s | 0.3 s |
+| of those with a separator | about 400k | about 120k |
+
+- **In `match_listed`:** that read, on each match, in the background. A
+  sport followed from the guide (ticket 17) already costs the same scan.
+- **On import:** about 550k candidate rows over both providers. Writing
+  their keys took 4.6 s and an index on them 0.9 s, and the database
+  grew by 60 MB. The match then reads them in 0.1 s.
+
+**Picked: `match_listed`.** It costs less in all, writes only the rows
+that match (a few thousand), and no index. One column
+was needed after all: `programme.listed` says the match marked the row,
+so a changed listing can unmark it. A table of marks would go wrong when
+an import replaces a marked row, and pins' copies would not carry it.
+
 ## Tests
 
 Invented names only.
@@ -80,17 +103,72 @@ Invented names only.
 
 ## Acceptance
 
-- [ ] The measurement and the pick written here before building.
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] The first table counted again after, on both providers, and every
+- [x] The measurement and the pick written here before building.
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] The first table counted again after, on both providers, and every
   distinct title newly matched read for wrong ones. Rounded counts only
   in the repo.
-- [ ] Import, matching and hub opening times before and after, written
+- [x] Import, matching and hub opening times before and after, written
   here.
 - [ ] Checked by the user on both providers on a match day.
-- [ ] `security-audit` (guidance mode) of the diff, as it parses
+- [x] `security-audit` (guidance mode) of the diff, as it parses
   untrusted titles; findings fixed.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.
+
+## Outcome (2026-12-25)
+
+**Separators:** ` at `, ` - `, ` – `, ` — `, and also ` x ` and ` / `:
+they added about 70 distinct titles, none wrong.
+
+**The ticket's table counted again** on a copy of the user's database,
+rows naming both teams within an hour of the listed start, and those on
+the hub:
+
+| Between the teams | Xtream | on the hub | M3U | on the hub |
+|---|---|---|---|---|
+| ` vs. ` | about 1,140 | all but 1 | about 750 | all but 2 |
+| ` vs `, ` v `, ` @ ` | about 220 | all but 4 | 96 | 76 |
+| ` at ` | about 2,060 | all but 3 | about 1,700 | all but 3 |
+| dashes | about 680 | about 640 | 22 | 21 |
+| ` x ` | 50 | 50 | 0 | |
+| ` / ` | 29 | 29 | 0 | |
+
+| | Xtream before | after | M3U before | after |
+|---|---|---|---|---|
+| hub airings | about 2,390 | about 4,350 | about 2,940 | about 5,010 |
+| hub rows | 21 | 34 | 27 | 35 |
+| airings of the last 24 h | 94 | about 650 | about 430 | about 1,170 |
+
+**Titles read:** about 500 distinct. Six were wrong, a show of old
+matches at the same hour; its word (`legendás`) is now a replay's, for
+` v ` titles too, those from their next import. Two are a build-up show
+(`<team> Pregame - A at B`), kept as ` v ` ones are.
+
+**Times,** Xtream then M3U: a match took about 0.4 and 0.15 s before,
+2.0 and 0.64 s now, in the background. Each import of a guide source ends
+with the scan, 1.6 to 2.0 and 0.5 to 0.6 s. The hub's first page is
+39 and 28 ms; on the stress guide its pages are as before.
+Migration 46 takes a few ms.
+
+**Changed by the review:**
+
+- An import marks its rows in its own transaction. Before, the hub lost
+  these airings until the refresh's other sources had downloaded.
+- With no listed event left, the marked rows are unmarked.
+- The rows read start a day before the first event, for an event
+  channel's slots before the kick-off in their title.
+
+**Security:** no slicing, bound parameters, at most 8 passes over a title
+and a year check, each linear: a hostile title of 1.6 MB took under 9 s
+in a debug build. No findings.
+
+**Not covered:**
+
+- Dashes without spaces (`Juniper-Northwind`), 21 rows.
+- A channel's or show's own words on a team's side (`<show> Juniper -
+  Northwind`).
+- 20 M3U rows with ` v ` whose title gives the kick-off in another
+  region's time, read as US Eastern (SPEC 7.1). They were missing before.
 
 ## Out of scope
 

@@ -566,3 +566,37 @@ What was tried on the way, all at 7.4k rows live:
 - A bound at `now` beside the rows to come's key: SQLite sought on it,
   84 ms a page, as ticket 07 found with its lower bound. The block
   starts after `(now + 1, "")` instead.
+
+## Ticket 28: titles without a ` v `
+
+Measured 2026-12-25, with ticket 17's run (`cargo test --release
+listed_read_time -- --ignored --nocapture`). Each match now also reads
+the title of every unmarked programme in the listed events' days
+(`mark_events` in `src/store/listed.rs`), in the background as the session scan does. The
+generated guide has no such title. Three runs, release:
+
+| Metric | Budget | Measured | |
+|---|---|---|---|
+| Match, 400 events, the session scan and the title scan | | 442 to 457 ms, 400 airings | |
+| Count of the window's rows | | 3.8 to 4.1 ms, 400 rows | |
+| The sections | | 3.6 to 4.0 ms, 3 sections | |
+| A page of 100 rows | < 16 ms | median 6.40 to 9.72 ms, max 6.58 to 10.36 ms | met |
+| The filter's texts, all rows | | 6.8 to 9.5 ms | |
+
+On a copy of the user's database (about 1.08M and 450k programmes, 50
+listed events), release, file in the page cache:
+
+| | Xtream | M3U |
+|---|---|---|
+| Match, before (the session scan is nearly all of it) | about 0.4 s | about 0.15 s |
+| Match, after | 2.0 to 2.1 s | 0.62 to 0.65 s |
+| The title scan at the end of each import | 1.6 to 2.0 s | 0.5 to 0.6 s |
+| Hub, the sections' rows counted | 52 ms | 34 ms |
+| Hub, the first page | 39 ms | 28 ms |
+
+Each import of a guide source ends with the same scan, in its
+transaction, so the hub does not lose these airings while the refresh's
+other sources download. Keying the titles as the import writes them
+instead would write about 550k candidate rows with an index, about 5.5 s
+and 60 MB. The match holds the writer's connection meanwhile, as an
+import does for longer; the hub reads on its own.

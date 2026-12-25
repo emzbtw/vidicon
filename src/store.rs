@@ -552,6 +552,11 @@ const MIGRATIONS: &[&str] = &[
     // only, so every schedule request is due again; the events stay until
     // each answers.
     "DELETE FROM listed_fetch;",
+    // 46: whether [`match_listed`] marked the row as a fixture, 1 or NULL
+    // (sports hub ticket 28): its title has ` at `, a dash, ` x ` or ` / `, so only a
+    // listed event with both its teams makes it a match, and a changed
+    // listing unmarks it. The schedule pass at launch marks the stored rows.
+    "ALTER TABLE programme ADD COLUMN listed INTEGER;",
 ];
 
 mod listed;
@@ -3773,6 +3778,7 @@ pub fn finish_epg_import(tx: &Connection, provider_id: &str, now: i64) -> rusqli
     if let Some(own) = own_source(tx, provider_id)? {
         copy_pins(tx, provider_id, own)?;
     }
+    mark_listed(tx, provider_id, now)?;
     follow_schedules(tx, provider_id)?;
     resolve_guides(tx, provider_id)?;
     stamp_epg(tx, provider_id, now)
@@ -4018,11 +4024,11 @@ fn copy_pins(tx: &Connection, provider_id: &str, source: i64) -> rusqlite::Resul
             "WITH {PINNED}
              INSERT OR IGNORE INTO programme
                  (provider_id, epg_channel_id, start, stop, title, description, archive,
-                  fixture, competition, kickoff, kickoff_from_title)
+                  fixture, competition, kickoff, kickoff_from_title, listed)
              SELECT p.provider_id, g.guide, p.start + 60 * g.shift, p.stop + 60 * g.shift,
                  p.title, p.description, p.archive, p.fixture, p.competition,
                  iif(p.kickoff_from_title, p.kickoff, p.kickoff + 60 * g.shift),
-                 p.kickoff_from_title
+                 p.kickoff_from_title, p.listed
              FROM (SELECT DISTINCT base, guide, shift FROM pinned
                    WHERE source_id = ?2 AND shift != 0) g
              JOIN programme p ON p.provider_id = ?1 AND p.epg_channel_id = g.base"
@@ -4152,6 +4158,7 @@ pub fn finish_source_import(
     tx.execute("DROP TABLE temp.past_programme", [])?;
     drop_single_slot_kickoffs(tx, provider_id)?;
     copy_pins(tx, provider_id, source)?;
+    mark_listed(tx, provider_id, now)?;
     follow_schedules(tx, provider_id)?;
     resolve_guides(tx, provider_id)?;
     tx.execute(
@@ -5930,7 +5937,7 @@ mod tests {
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-                 PRAGMA user_version = 29;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 29;",
             )
             .unwrap();
         }
@@ -5965,7 +5972,7 @@ mod tests {
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-                 PRAGMA user_version = 31;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 31;",
             )
             .unwrap();
         }
@@ -6008,7 +6015,7 @@ mod tests {
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-                 PRAGMA user_version = 36;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 36;",
             )
             .unwrap();
         }
@@ -6037,7 +6044,7 @@ mod tests {
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-                 PRAGMA user_version = 35;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 35;",
             )
             .unwrap();
         }
@@ -6070,7 +6077,7 @@ mod tests {
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-                 PRAGMA user_version = 34;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 34;",
             )
             .unwrap();
         }
@@ -6116,7 +6123,7 @@ mod tests {
                  INSERT INTO category_sport VALUES ('p', 'live', '1', 'Sport');
                  INSERT INTO category_override (provider_id, kind, category_id, name, shown)
                      VALUES ('p', 'live', '1', 'Sport', 0);
-                 PRAGMA user_version = 42;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 42;",
             )
             .unwrap();
         }
@@ -6166,7 +6173,7 @@ mod tests {
                  INSERT INTO listed_event VALUES
                      ('espn:x', '1', {now}, 'Juniper v 88ers', 'juniper', '', 'http://x/1');
                  INSERT INTO listed_fetch VALUES ('http://x/1', 'espn:x', {now});
-                 PRAGMA user_version = 44;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 44;",
             ))
             .unwrap();
         }
@@ -6223,7 +6230,7 @@ mod tests {
             conn.execute_batch(
                 "INSERT INTO app_state (key, value) VALUES ('follow_picker', 'dismissed');
                  INSERT INTO app_state (key, value) VALUES ('last_provider', 'p');
-                 PRAGMA user_version = 43;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 43;",
             )
             .unwrap();
         }
@@ -6256,7 +6263,7 @@ mod tests {
              ALTER TABLE recording DROP COLUMN fixture;
              DROP TABLE listed_event; DROP TABLE listed_fetch;
              DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-             PRAGMA user_version = 32;";
+             ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 32;";
         let before_34 = "DROP INDEX programme_teams;
                  DROP INDEX programme_fixture;
              ALTER TABLE programme DROP COLUMN kickoff_from_title;
@@ -6267,7 +6274,7 @@ mod tests {
              ALTER TABLE recording DROP COLUMN fixture;
              DROP TABLE listed_event; DROP TABLE listed_fetch;
              DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-             PRAGMA user_version = 33;";
+             ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 33;";
         for schema in [before_33, before_34] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("v.db");
@@ -6351,7 +6358,7 @@ mod tests {
                  ALTER TABLE recording DROP COLUMN fixture;
                  DROP TABLE listed_event; DROP TABLE listed_fetch;
                  DROP TABLE followed; DROP TABLE listed_airing; DROP TABLE listed_programme;
-                 PRAGMA user_version = 27;",
+                 ALTER TABLE programme DROP COLUMN listed; PRAGMA user_version = 27;",
             )
             .unwrap();
         }

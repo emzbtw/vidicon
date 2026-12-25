@@ -68,7 +68,7 @@ pub fn detect(title: &str, start: i64) -> Option<Fixture> {
 /// (`2024/25`, `2024-25`, `16/17`) before the one under way then, which
 /// starts in July.
 pub(crate) fn replay(lower: &str, start: i64) -> bool {
-    const WORDS: [&str; 17] = [
+    const WORDS: [&str; 18] = [
         "replay",
         "highlights",
         "hl",
@@ -84,6 +84,7 @@ pub(crate) fn replay(lower: &str, start: i64) -> bool {
         "recap",
         "review",
         "best of",
+        "legendás",
         "preview",
         "post-game",
     ];
@@ -186,6 +187,51 @@ pub fn teams(title: &str) -> Option<String> {
         (away, home)
     };
     Some(format!("{a} v {b}"))
+}
+
+/// The [`teams`] key of a title that is no fixture, with one of its words
+/// ` at `, ` x `, ` / ` or a dash read as ` v ` (sports hub ticket 28): the
+/// first that `listed` takes, as a dash also splits a competition or a
+/// label off. Alone they say little, so `listed` is to take only a key
+/// whose sides are both one listed event's. None for a title [`detect`]
+/// reads or a [`replay`].
+pub fn split_teams(
+    title: &str,
+    start: i64,
+    mut listed: impl FnMut(&str) -> bool,
+) -> Option<String> {
+    // A real title has a few. Each is a pass over the title, so a hostile
+    // one of only dashes must not get one per word.
+    const SPLITS: usize = 8;
+    let separator =
+        |w: &str| matches!(w, "-" | "–" | "—" | "/" | "x" | "X") || w.eq_ignore_ascii_case("at");
+    // Most titles have none, and are passed over before any allocation.
+    if !title.split_whitespace().any(separator) {
+        return None;
+    }
+    let mut words: Vec<&str> = title.split_whitespace().collect();
+    let at: Vec<usize> = (0..words.len())
+        .filter(|&i| separator(words[i]))
+        .take(SPLITS)
+        .collect();
+    let key = at.into_iter().find_map(|i| {
+        let word = std::mem::replace(&mut words[i], "v");
+        let key = teams(&words.join(" ")).filter(|k| listed(k));
+        // Left in for the year or season before the teams.
+        if key.is_none() {
+            words[i] = word;
+        }
+        key
+    })?;
+    // Last, as almost no title gets here.
+    let detected = has_pattern(
+        &title
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase(),
+    );
+    (!detected && !replay(&words.join(" ").to_lowercase(), start)).then_some(key)
 }
 
 /// A side's words lowercased, accents folded, filler words and club tags
@@ -1057,6 +1103,58 @@ pub fn sport(sources: [&str; 4]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sports hub ticket 28: each ` at `, dash, ` x ` or ` / ` is tried as the
+    /// one between the teams.
+    #[test]
+    fn at_and_dashes_split_teams() {
+        let at = days_from_civil(2026, 12, 25) * 86_400;
+        // Every key tried, and whether one would be taken.
+        let split = |t: &str| {
+            let mut tried = Vec::new();
+            split_teams(t, at, |k| {
+                tried.push(k.to_owned());
+                false
+            });
+            tried
+        };
+        let taken = |t: &str| split_teams(t, at, |k| k == "juniper v northwind");
+        assert_eq!(split("Northwind at Juniper"), ["juniper v northwind"]);
+        assert_eq!(split("Northwind AT  Juniper"), ["juniper v northwind"]);
+        assert_eq!(
+            split("Coastal Cup - Juniper – Northwind — Live"),
+            ["coastal cup v juniper", "juniper v northwind"]
+        );
+        assert_eq!(split("Juniper x Northwind"), ["juniper v northwind"]);
+        assert_eq!(split("Juniper / Northwind"), ["juniper v northwind"]);
+        assert_eq!(
+            split("1. FC Juniper - Harbor 88ers"),
+            ["harbor 88ers v juniper"]
+        );
+        assert!(taken("Cup - Juniper - Northwind").is_some());
+        for none in [
+            "Northwind v Juniper - Live",
+            "Replay: Northwind at Juniper",
+            "Northwind - Juniper (Highlights)",
+            "Legendás: Juniper - Northwind",
+            "2019 Final: Northwind - Juniper",
+        ] {
+            assert_eq!(taken(none), None, "{none}");
+        }
+        for none in [
+            "Northwind v Juniper",
+            "Northwind-Juniper",
+            "Live at Juniper",
+            "News at 7pm",
+            "at",
+            "- - -",
+            "",
+        ] {
+            assert_eq!(split(none), Vec::<String>::new(), "{none}");
+        }
+        // Untrusted titles: no split per dash.
+        assert!(split(&"a - ".repeat(100_000)).len() <= 8);
+    }
 
     /// 2026-12-01 00:00 UTC.
     const DEC_2026: i64 = 1_796_083_200;

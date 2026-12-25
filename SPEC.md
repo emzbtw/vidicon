@@ -403,7 +403,7 @@ episode    (provider_id, series_id INTEGER, season INTEGER, episode_num INTEGER,
             stream_id INTEGER, title, extension, length INTEGER, sort INTEGER,
             PK (provider_id, series_id, stream_id))
 programme  (provider_id, epg_channel_id, start INTEGER, stop INTEGER, title, description,
-            archive INTEGER NULL, fixture NULL, competition NULL,
+            archive INTEGER NULL, fixture NULL, competition NULL, listed NULL,
             PK (provider_id, epg_channel_id, start))
 favourite  (provider_id, kind, stream_id INTEGER, name_norm, group_id INTEGER NULL,
             position INTEGER, name, PK (provider_id, kind, stream_id))
@@ -491,6 +491,10 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   before its first `:` or `|` when that comes before the pattern (a `:`
   between digits is a clock time, not one); both
   NULL otherwise. A replay is not a fixture (7.1, 6.1). The import sets them as it writes each programme (7.1).
+  A title with ` at `, a spaced dash, ` x ` or ` / ` between its teams
+  (ticket 28) is a fixture only when both its sides are one listed
+  event's, so it is marked against the listing (7.1), with `listed` 1
+  and no `competition`; `listed` is NULL on every other row.
   `kickoff` (ticket 07) is when the match starts: the title's day and
   time read in US Eastern time (6.1, "Event channels' runs"), else the
   programme's start; `kickoff_from_title` says which, as a title's
@@ -1320,6 +1324,24 @@ of reach.
 - The probe reads both providers in about 1 s. Findings and sources:
   `research/fixtures-sources.md`.
 
+**Titles without a ` v `, counted 2026-12-25 (sports hub ticket 28)** on
+a copy of the user's database: programmes naming both teams of one of 50
+listed events, within an hour of its start, by what is between the
+teams, and how many the hub had before and after. Xtream, then M3U:
+
+| Between the teams | Rows | Before | After |
+|---|---|---|---|
+| ` vs. ` | about 1,140 and 750 | nearly all | nearly all |
+| ` vs `, ` v `, ` @ ` | about 220 and 96 | about 210 and 76 | the same |
+| ` at ` | about 2,060 and 1,700 | none | all but 3 each |
+| ` - `, ` – `, ` — ` | about 680 and 22 | none | about 640 and 21 |
+| ` x ` | 50 and 0 | none | all |
+| ` / ` | 29 and 0 | none | all |
+
+Left out: dashes without spaces (21 rows), a show of old matches at the
+same hour (its word is now a replay's, 7.1), a channel's own label on a
+side, and a few that air just outside the window.
+
 **Listed matches' airings over a day, counted 2026-12-13 (sports hub
 ticket 21)** with `vidicon --probe-listed`, events that started in the
 last 24 h, while airings counted from 2 h before to 3 h after the
@@ -1594,7 +1616,8 @@ screenshot names no real broadcaster or competition (sports hub ticket
   in any case and spacing, and is marked when it has one, keyed by its
   teams (5). Not when it is a replay (ticket 09, 6.1): the word `replay`,
   `highlights`, `HL`, `HLs`, `Hlts`, `90 in 30`, `classic`, `classics`, `condensed`, `mini match`,
-  `reloaded`, `rewind`, `recap`, `review`, `best of`, `preview` or
+  `reloaded`, `rewind`, `recap`, `review`, `best of`, `legendás` (ticket
+  28), `preview` or
   `post-game` (whole words, any case), or a year before the teams that is
   before the year the programme airs (`2022: A v B`), or a season before
   the one under way when it airs, which starts in July (`2025/26`,
@@ -1620,6 +1643,17 @@ screenshot names no real broadcaster or competition (sports hub ticket
   titles newly fixtures, and empties `listed_fetch`, as listed events
   hold keys and not the names. It took 8.4 s on a copy of the user's
   database, once, at launch.
+  A title with ` at `, ` - `, ` – `, ` — `, ` x ` or ` / ` (sports hub
+  ticket 28) is not marked by itself: over 4 days about 550k rows had
+  one, nearly all of them shows. The end of each guide import, in its
+  transaction, and each match of the guide to the listed events (8.2)
+  read the unmarked rows from a day before the first event to 30 min
+  after the last, take each such word in turn (the first 8) as
+  the one between the teams, as a dash also splits a competition or a
+  label off, and mark a row when both sides are exactly one listed
+  event's, its kick-off in that event's window, and it is no replay. They
+  unmark the rows marked before that no longer are. Migration 46 adds
+  the column; the schedule pass at launch marks the stored rows.
   Migration 35 took 12.5 s on a copy of the user's database (with a
   344 MB write-ahead log), once, at launch.
 - **Guide sources** (EPG sources ticket 02, 4.1): each enabled source is
@@ -2188,7 +2222,8 @@ branch).
   named beat one, then the nearer start. One side is enough, as a short
   name or a city for the club is common (6.1), unless the other side is
   a side of another listed event, any day stored: then it is that other
-  team's match. Youth and women's sides are named otherwise. Later
+  team's match. A title with ` at `, a dash, ` x ` or ` / ` needs both
+  sides named (ticket 28, 7.1). Youth and women's sides are named otherwise. Later
   airings are reruns or delayed showings and not the match's. A match's
   row ends its sport's length after the listed start, a usual length
   with a margin: football 2 h 15 min, basketball 2 h 30 min, ice hockey
