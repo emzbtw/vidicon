@@ -1,6 +1,6 @@
 # 28: Listed matches titled with `at`, a dash and other separators
 
-Status: done but for the user's check. Blocked by: 27. Started from `b20101e`.
+Status: done. Blocked by: 27. Started from `b20101e`.
 
 ## Goal
 
@@ -110,7 +110,7 @@ Invented names only.
   in the repo.
 - [x] Import, matching and hub opening times before and after, written
   here.
-- [ ] Checked by the user on both providers on a match day.
+- [x] Checked by the user on both providers on a match day.
 - [x] `security-audit` (guidance mode) of the diff, as it parses
   untrusted titles; findings fixed.
 - [x] `code-review` of the ticket's diff; findings fixed.
