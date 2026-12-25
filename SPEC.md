@@ -473,11 +473,20 @@ source_mapping (provider_id, ident, stream_id INTEGER, channel_id, name_norm,
   (`@` puts the away side first, and US titles often do with `vs`). A day
   or month word of 5 letters or fewer, `at` or `on` is left out only when
   a date or time follows it, past separators and labels, as it may be a
-  team's (`Juniper Wed`). So
-  `Coastal Cup - Final: Northwind vs. Juniper (2026-12-08 19:45:00)` and
-  `Juniper @ Northwind 7:30 PM ET` are both `juniper v northwind`. When a
-  side is left empty it is the title lowercased with spaces collapsed and
-  ` vs ` and ` vs. ` as ` v `, as before ticket 09. It also has
+  team's (`Juniper Wed`). A number in a team's name does not end its
+  side (ticket 27): digits then two letters or more (`88ers`), unless a
+  time, ordinal, length or engine power (`7pm`, `2nd`, `45min`, `700hp`;
+  `10h` and `1080p` have one letter), are a word of the key; a bare
+  number next to the pattern (`Northwind 04 vs.`, `vs. 1. FC Juniper`),
+  or one from `01` to `09` after a word of the name (`Juniper 04 Vale`),
+  not after a word such as `Round`, `Week` or a month, is passed over:
+  shown in the name, left out of the key. Any other bare number ends a
+  side, as those inside a home side were the competition's when counted
+  (`Week 15 Northwind`). So `Coastal Cup - Final: Northwind vs. Juniper
+  (2026-12-08 19:45:00)` and `Juniper @ Northwind 7:30 PM ET` are both
+  `juniper v northwind`. When a side is left empty it is the title
+  lowercased with spaces collapsed and ` vs ` and ` vs. ` as ` v `, as
+  before ticket 09. It also has
   `competition`, the title's prefix
   before its first `:` or `|` when that comes before the pattern (a `:`
   between digits is a clock time, not one); both
@@ -1580,7 +1589,8 @@ screenshot names no real broadcaster or competition (sports hub ticket
   and 2 h after; none leaves it.
 - **Fixtures** (sports hub ticket 03, 5): every programme written, from
   any guide source, a catch-up table or a pin's copy, has its title
-  checked for ` v `, ` vs `, ` vs. ` and ` @ ` (not ` @ ` before a digit),
+  checked for ` v `, ` vs `, ` vs. ` and ` @ ` (not ` @ ` before a digit,
+  unless it starts a name such as `88ers`, ticket 27),
   in any case and spacing, and is marked when it has one, keyed by its
   teams (5). Not when it is a replay (ticket 09, 6.1): the word `replay`,
   `highlights`, `HL`, `HLs`, `Hlts`, `90 in 30`, `classic`, `classics`, `condensed`, `mini match`,
@@ -1590,7 +1600,8 @@ screenshot names no real broadcaster or competition (sports hub ticket
   the one under way when it airs, which starts in July (`2025/26`,
   `2025-26` or `25/26` from July 2026; two digits only with `/`, as
   `16-17` may be a score); this year, the season under way and a date
-  (`2026-12-08`) are not. Migration 32
+  (`2026-12-08`) are not, nor is a year right before the pattern
+  (`Coastal 1999 v`), a team's. Migration 32
   marks the programmes stored before it; migration 35 keys them by teams
   and unmarks replays, and 36 again for the rules the user's check added. A fixture's `kickoff` (ticket
   07, 5) is read from its title as it is written: a
@@ -1604,6 +1615,11 @@ screenshot names no real broadcaster or competition (sports hub ticket
   to back on its channel is a replay: it is at its start too, set after
   each import writes its programmes. Migrations 33 and 34 fill it and
   `kickoff_from_title` for the fixtures stored before them, and 35 again.
+  Migration 45 keys them again for team numbers (ticket 27), with the
+  scheduled recordings of a match and the matched airings, marks the
+  titles newly fixtures, and empties `listed_fetch`, as listed events
+  hold keys and not the names. It took 8.4 s on a copy of the user's
+  database, once, at launch.
   Migration 35 took 12.5 s on a copy of the user's database (with a
   344 MB write-ahead log), once, at launch.
 - **Guide sources** (EPG sources ticket 02, 4.1): each enabled source is

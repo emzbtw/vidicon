@@ -2920,6 +2920,49 @@ pub(crate) mod tests {
         assert_eq!(listed_rows_at(&conn, NOW), [(0, 135, 1)]);
     }
 
+    /// Ticket 27: a team with a number in its name matches its listed event
+    /// whichever side it is on, with both sides named.
+    #[test]
+    fn numbered_teams_match_with_both_sides_named() {
+        let (_dir, conn) = listed_hub_with(
+            &[
+                (1, 0, 120, "Cup: Harbor 88ers @ Juniper"),
+                (2, 0, 120, "Juniper vs. 88ers"),
+                (3, 0, 120, "Cup - Northwind 04 v Coast City"),
+                (1, 180, 120, "Coast City v Northwind 04 (HD)"),
+                (2, 180, 120, "1. FC Summit v Harbor 88ers"),
+                (3, 180, 120, "88ers v Summit"),
+            ],
+            "Football",
+            &[
+                (0, &["Juniper"], &["Harbor 88ers", "88ers"]),
+                (0, &["Northwind 04"], &["Coast City"]),
+                (180, &["Coast City"], &["Northwind 04"]),
+                (180, &["1. FC Summit"], &["Harbor 88ers", "88ers"]),
+            ],
+        );
+        let mut rows: Vec<(String, bool)> = conn
+            .prepare(
+                "SELECT a.event_id, a.fixture, e.home_keys, e.away_keys FROM listed_airing a
+                 JOIN listed_event e USING (follow, event_id)",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                let keys = |s: String| s.lines().map(str::to_owned).collect::<Vec<_>>();
+                let (home, away) = (keys(r.get(2)?), keys(r.get(3)?));
+                Ok((
+                    r.get(0)?,
+                    store::both_named(&home, &away, &r.get::<_, String>(1)?),
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        rows.sort();
+        let want = ["1", "1", "2", "3", "4", "4"].map(|id| (id.to_owned(), true));
+        assert_eq!(rows, want);
+    }
+
     /// Ticket 21: each sport's row ends at its own length; a sport with
     /// none at `MATCH_LENGTH`. A sport stored as spelled before ticket 26
     /// (`Ice hockey`), until the next fetch pass rewrites it, too.

@@ -1,6 +1,6 @@
 # 27: Team names with numbers in them
 
-Status: open. Blocked by: none.
+Status: done. Blocked by: none. Started from `6dd31e4`.
 
 ## Goal
 
@@ -105,18 +105,56 @@ Invented names only.
 
 ## Acceptance
 
-- [ ] Tests above pass; `cargo test` and `cargo clippy` clean.
-- [ ] Counted before and after on both providers: listed events with an
+- [x] Tests above pass; `cargo test` and `cargo clippy` clean.
+- [x] Counted before and after on both providers: listed events with an
   empty side (none left from ESPN), airings matched
   (`--probe-listed`), and every distinct title whose key changed read
   for wrong ones. Rounded counts only in the repo.
-- [ ] The migration's time on a copy of the user's database written
-  here.
-- [ ] Checked by the user: a match of a team with a number in its name
-  is on the hub with both providers.
-- [ ] `security-audit` (guidance mode) of the diff, as it parses
+- [x] The migration's time on a copy of the user's database written
+  here: 8.4 s, release build.
+- [x] Checked by the user: a match of a team with a number in its name
+  is on the hub with both providers (one match, 2026-12-25; no other was
+  listed then).
+- [x] `security-audit` (guidance mode) of the diff, as it parses
   untrusted titles (panics on slicing, running time); findings fixed.
-- [ ] `code-review` of the ticket's diff; findings fixed.
+- [x] `code-review` of the ticket's diff; findings fixed.
+
+## Outcome (2026-12-25)
+
+**Numbers inside a name.** Inside a home side, all but the zero-led ones
+were the competition's (`Week 15 Northwind`, `SF 1 Northwind`). So only
+`01` to `09` after a word of the name is passed over, unless that word
+counts something (`Round`, `Court`, a month). Listed names are read by
+the same rule, not whole, so that they equal the guide's sides.
+
+**Counted on a copy of the user's database, both runs at the same
+moment:**
+
+| | Xtream before | after | M3U before | after |
+|---|---|---|---|---|
+| hub airings | about 2,370 | about 2,390 | about 2,810 | about 2,940 |
+| hub rows | 20 | 20 | 25 | 27 |
+| airings of the last 24 h | 80 | 99 | about 310 | about 430 |
+
+- 8 listed events from ESPN had an empty side, none after. The names
+  were not fetched again: the keys of those 8 were filled in by hand on
+  the copy, as `side_key` gives them.
+- No listed event lost its match; 4 gained one, over both providers.
+- About 120 distinct titles changed key or name. Each was read: the odd
+  ones are car shows and news programmes, which no listed event names.
+
+**Security:** slices are at pattern or whole-word boundaries, and the
+time is linear: a title of 1.6 MB takes about 60 ms. No findings.
+
+**Not covered:**
+
+- Any other bare number inside a name (`TSV 1860 Juniper`) still gives
+  `juniper` as the home side and `tsv` as the away side.
+- The name shown loses a number at a side's outer end when it may be a
+  year or a date: `1899 Juniper v`, `v Coastal 1999`. The key is right.
+- A year right before the pattern is now a team's, not a past match's
+  (`Coastal 1999 v` was a replay), so `Northwind 2019 v Juniper` is a
+  fixture. It shows only if it airs at a listed event's time.
 
 ## Out of scope
 

@@ -20,8 +20,9 @@ pub struct Fixture {
 
 /// The fixture `title` names, if it has ` v `, ` vs `, ` vs. ` or ` @ `
 /// in any case and spacing. ` @ ` before a digit is a time (`@ 19:45`),
-/// not a fixture. Nor is a [`replay`] of one, judged by the year of
-/// `start`, when the programme airs.
+/// not a fixture, unless it starts a [`numbered_name`]. Nor is a
+/// [`replay`] of one, judged by the year of `start`, when the programme
+/// airs.
 pub fn detect(title: &str, start: i64) -> Option<Fixture> {
     // Every pattern starts with a space before `v` or `@`: most titles
     // have none, and are passed over before the allocations below.
@@ -138,7 +139,8 @@ pub(crate) fn has_word(lower: &str, w: &str) -> bool {
 
 /// The first year (1950 to 2100) before a fixture's ` v `, ` vs ` or
 /// ` @ ` in `lower`, and whether it starts a season (`2024/25`,
-/// `2024-25`). A date (`2024-12-08`) is not one.
+/// `2024-25`). A date (`2024-12-08`) is not one, nor a year right before
+/// the pattern, a team's (ticket 27).
 pub(crate) fn year_before_teams(lower: &str) -> Option<(i64, bool)> {
     let end = [" v ", " vs ", " vs. ", " @ "]
         .iter()
@@ -151,6 +153,10 @@ pub(crate) fn year_before_teams(lower: &str) -> Option<(i64, bool)> {
             || digit(i + 4)
             || (i > 0 && digit(i - 1))
         {
+            return None;
+        }
+        // Next to the pattern it is the home team's (`Coastal 1999 v`).
+        if i > 0 && i + 4 == end {
             return None;
         }
         let y: i64 = lower[i..i + 4].parse().ok()?;
@@ -184,9 +190,12 @@ pub fn teams(title: &str) -> Option<String> {
 
 /// A side's words lowercased, accents folded, filler words and club tags
 /// dropped: one half of a [`teams`] key.
+/// Bare numbers go too (ticket 27): titles of one team differ there
+/// (`Northwind 04`, `Northwind`).
 fn fold(side: &[&str]) -> String {
     let lower: Vec<String> = side
         .iter()
+        .filter(|w| !bare_number(w))
         .map(|w| unaccented(&w.to_lowercase()).into_owned())
         .collect();
     let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
@@ -303,7 +312,15 @@ fn words(spaced: &str) -> Vec<&str> {
 /// bracket) or a word starting with a digit, less clock, zone, day and
 /// label words at the outer ends. So the competition prefix, stamps,
 /// dates, times and labels such as ` - MD 6` or `(HD)` are out. None when
-/// a side is left empty.
+/// a side is left empty or has only a number.
+///
+/// Numbers that are a team's (ticket 27) stay in: a [`numbered_name`], a
+/// bare number next to the pattern (`Northwind 04 vs.`, `vs. 1. FC
+/// Juniper`), and one of two digits starting with 0 after a word of the
+/// name (`Juniper 04 Vale`). So is one with a full stop before a club tag
+/// (`1. FC Juniper v`), for the name shown. Other bare numbers inside a home side were
+/// all the competition's when counted (`Week 15 Northwind`, `SF 1
+/// Northwind`), so they end it.
 fn sides(words: &[&str]) -> Option<(Range<usize>, Range<usize>)> {
     // The rules read lowercase and unaccented (`déc.` is a month); most
     // words are already.
@@ -322,17 +339,31 @@ fn sides(words: &[&str]) -> Option<(Range<usize>, Range<usize>)> {
     // (`-Cup`) ends a side, as a separator does.
     let stop = |w: &str| {
         matches!(w, "|" | "-" | "@" | "()")
-            || w.starts_with(|c: char| c.is_ascii_digit())
+            || other_number(w)
             || w.len() > 1 && w.starts_with('-')
             || w.chars().any(superscript)
     };
     let pattern = |i: usize| match words[i] {
         "v" | "vs" | "vs." => true,
-        "@" => !words
-            .get(i + 1)
-            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit())),
+        "@" => !words.get(i + 1).is_some_and(|w| other_number(w)),
         _ => false,
     };
+    // A word a team's number can follow: not `Week 15`, `Dec 08`, `HD 04`.
+    let takes_number = |w: &str| !stop(w) && !label(w) && !dated_word(w) && !counted(w);
+    // `04` in `Juniper 04 Vale`, or at the end of `Juniper 04`.
+    let inside = |i: usize| {
+        let b = words[i].as_bytes();
+        matches!(b, [b'0', b'1'..=b'9'])
+            && i > 0
+            && !pattern(i - 1)
+            && takes_number(words[i - 1])
+            && words.get(i + 1).is_none_or(|w| {
+                pattern(i + 1)
+                    || matches!(*w, "|" | "-" | "()")
+                    || !stop(w) && !label(w) && !day_or_month(w)
+            })
+    };
+    let ends = |i: usize| stop(words[i]) && !inside(i);
     let at = (1..words.len().saturating_sub(1)).find(|&i| pattern(i))?;
     // A bracket between the home side and the pattern (`Viking (Nor) vs.`)
     // is passed over.
@@ -340,17 +371,25 @@ fn sides(words: &[&str]) -> Option<(Range<usize>, Range<usize>)> {
         .iter()
         .rposition(|w| *w != "()")
         .map_or(0, |i| i + 1);
-    let mut home = words[..inner]
-        .iter()
-        .rposition(|w| stop(w))
-        .map_or(0, |i| i + 1)..inner;
+    // A number between a side's name and the pattern is passed over too.
+    let near = if inner > 1 && bare_number(words[inner - 1]) && takes_number(words[inner - 2]) {
+        inner - 1
+    } else {
+        inner
+    };
+    let mut home = (0..near).rev().find(|&i| ends(i)).map_or(0, |i| i + 1)..inner;
+    let far = if words[at] != "@"
+        && bare_number(words[at + 1])
+        && words.get(at + 2).is_some_and(|w| !day_or_month(w))
+    {
+        at + 2
+    } else {
+        at + 1
+    };
     let mut away = at + 1
-        ..at + 1
-            + words[at + 1..]
-                .iter()
-                .enumerate()
-                .position(|(k, w)| stop(w) || pattern(at + 1 + k))
-                .unwrap_or(words.len() - at - 1);
+        ..(far..words.len())
+            .find(|&i| ends(i) || pattern(i))
+            .unwrap_or(words.len());
     // Beyond a side's outer end, past separators and labels: whether a
     // date or time comes next, so a short day or month word, `at` or `on`
     // at that end is not the team's.
@@ -372,7 +411,58 @@ fn sides(words: &[&str]) -> Option<(Range<usize>, Range<usize>)> {
     {
         away.end -= 1;
     }
-    (!home.is_empty() && !away.is_empty()).then_some((home, away))
+    // `1. FC Juniper`: the number is the club's, not a list's.
+    if home.start > 0
+        && !home.is_empty()
+        && words[home.start - 1].ends_with('.')
+        && bare_number(words[home.start - 1])
+        && CLUB.contains(&words[home.start])
+    {
+        home.start -= 1;
+    }
+    let named = |side: &Range<usize>| words[side.clone()].iter().any(|w| !bare_number(w));
+    (named(&home) && named(&away)).then_some((home, away))
+}
+
+/// A number alone, or with a full stop (`04`, `1.`).
+fn bare_number(w: &str) -> bool {
+    let w = w.strip_suffix('.').unwrap_or(w);
+    !w.is_empty() && w.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// A lowercased word of digits then two letters or more, a team's name
+/// (`88ers`, ticket 27), unless it is a time (`7pm`), an ordinal (`2nd`)
+/// or a length (`45min`). One letter is a time, a quality or a decade
+/// (`10h`, `4k`, `80s`).
+fn numbered_name(w: &str) -> bool {
+    const UNITS: [&str; 18] = [
+        "am", "pm", "st", "nd", "rd", "th", "min", "mins", "minute", "minutes", "hr", "hrs",
+        "hour", "hours", "sec", "secs", "fps", "hp",
+    ];
+    let w = w.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let letters = w.trim_start_matches(|c: char| c.is_ascii_digit());
+    letters.len() < w.len()
+        && letters.chars().count() > 1
+        && letters
+            .chars()
+            .all(|c| c.is_alphabetic() && !superscript(c))
+        && !UNITS.contains(&letters)
+}
+
+/// `w` starts with a digit and is no [`numbered_name`]: a time, date or
+/// score, which ends a side, and makes ` @ ` before it a time.
+fn other_number(w: &str) -> bool {
+    w.starts_with(|c: char| c.is_ascii_digit()) && !numbered_name(w)
+}
+
+/// A word whose number counts the competition's parts (`Round 9`).
+fn counted(w: &str) -> bool {
+    const WORDS: [&str; 25] = [
+        "round", "week", "day", "matchday", "md", "game", "match", "event", "part", "episode",
+        "ep", "stage", "group", "race", "no", "player", "court", "session", "season", "leg",
+        "heat", "channel", "test", "sf", "qf",
+    ];
+    WORDS.contains(&w.trim_end_matches('.'))
 }
 
 const CLUB: [&str; 12] = [
@@ -729,7 +819,7 @@ fn has_pattern(plain: &str) -> bool {
     [" v ", " vs ", " vs. "].iter().any(|p| plain.contains(p))
         || plain
             .match_indices(" @ ")
-            .any(|(i, _)| !plain[i + 3..].starts_with(|c: char| c.is_ascii_digit()))
+            .any(|(i, _)| !other_number(plain[i + 3..].split(' ').next().unwrap_or_default()))
 }
 
 /// Sports and their words, lowercased, matched as whole words (sports
@@ -1065,6 +1155,120 @@ mod tests {
             key("Northwind @ Juniper @ 19:45").as_deref(),
             Some("juniper v northwind")
         );
+    }
+
+    /// A team with a number in its name has one key on both sides, the one
+    /// [`side_key`] gives its listed name (sports hub ticket 27).
+    #[test]
+    fn numbers_in_team_names() {
+        for (team, folded) in [
+            ("Harbor 88ers", "harbor 88ers"),
+            ("88ers", "88ers"),
+            ("Northwind 04", "northwind"),
+            ("Coastal 1999", "coastal"),
+            ("Juniper 04 Vale", "juniper vale"),
+            ("1. FC Juniper", "juniper"),
+            ("1899 Juniper", "juniper"),
+        ] {
+            assert_eq!(side_key(team).as_deref(), Some(folded), "{team}");
+            for pattern in ["v", "vs", "vs.", "@"] {
+                // ` @ ` before a bare number stays a time.
+                let mut titles = vec![format!("Cup: {team} {pattern} Summit (HD)")];
+                if pattern != "@" || !team.starts_with('1') {
+                    titles.push(format!("Cup - Summit {pattern} {team} | 19:45"));
+                }
+                for title in titles {
+                    let mut sides = [folded, "summit"];
+                    sides.sort_unstable();
+                    assert_eq!(key(&title), Some(sides.join(" v ")), "{title}");
+                }
+            }
+        }
+        assert_eq!(
+            key("Harbor 88ers v Northwind 04").as_deref(),
+            Some("harbor 88ers v northwind")
+        );
+        assert_eq!(key("88ers @ 77ers").as_deref(), Some("77ers v 88ers"));
+        // Not a team's: only numbers on a side, as before.
+        assert_eq!(teams("Power Hour - 302 vs 305"), None);
+    }
+
+    /// Numbers that are not a team's still end a side (ticket 27).
+    #[test]
+    fn other_numbers_end_a_side() {
+        for title in [
+            "Northwind v Juniper 7pm",
+            "Northwind v Juniper 10h",
+            "Northwind v Juniper 19h45",
+            "Northwind v Juniper 2nd Half",
+            "Northwind v Juniper 3rd Test",
+            "Northwind v Juniper 5th Round",
+            "Northwind v Juniper 4k",
+            "Northwind v Juniper 1080p",
+            "Northwind v Juniper 45min",
+            "Northwind v Juniper 2 - 1",
+            "Northwind 2 v 1 Juniper",
+            "Northwind v Juniper Dec 8 19:45",
+            "Northwind v Juniper Dec 08",
+            "Northwind v Juniper 08 Dec 19:45",
+            "Northwind v Juniper MD 6",
+            "Northwind v Juniper 2026",
+            "Northwind v Juniper 2026/27 Cup",
+            "1st Cup 2nd Northwind v Juniper",
+            "Cup Round 9 Northwind v Juniper",
+            "Cup Round 09 Northwind v Juniper",
+            "Cup Week 15 Northwind v Juniper",
+            "Court 01 Northwind v Juniper",
+            "Cup SF 02 Northwind v Juniper",
+            "Northwind v Juniper 90minutes",
+            "Dec 08 Northwind v Juniper",
+            "08 Dec 05 Northwind v Juniper",
+        ] {
+            let want = if title.contains("MD 6") {
+                "juniper md v northwind"
+            } else {
+                "juniper v northwind"
+            };
+            assert_eq!(key(title).as_deref(), Some(want), "{title}");
+        }
+        for title in [
+            "Cup Show @ 19:45",
+            "Cup Show @ 7pm",
+            "Cup Show @ 8",
+            "Cup Show @ 5a",
+        ] {
+            assert_eq!(detect(title, DEC_2026), None, "{title}");
+        }
+        assert!(detect("Juniper @ 88ers", DEC_2026).is_some());
+        // A side that is only a date is empty.
+        assert_eq!(teams("Cup v 8 Dec 19:45"), None);
+        assert_eq!(teams("Cup Dec 8 v Juniper"), None);
+    }
+
+    /// The hub's name keeps a team's number (ticket 27).
+    #[test]
+    fn the_name_keeps_a_teams_number() {
+        let name = |t| super::name(t).map(|(h, a)| format!("{h} v {a}"));
+        for (title, want) in [
+            (
+                "Cup: Northwind 04 vs. Harbor 88ers (HD)",
+                "Northwind 04 v Harbor 88ers",
+            ),
+            (
+                "Cup: Harbor 88ers @ Northwind 04",
+                "Harbor 88ers v Northwind 04",
+            ),
+            (
+                "Juniper 04 Vale v 1. FC Coast",
+                "Juniper 04 Vale v 1. FC Coast",
+            ),
+            (
+                "Cup | 1. FC Coast v Juniper 04 Vale",
+                "1. FC Coast v Juniper 04 Vale",
+            ),
+        ] {
+            assert_eq!(name(title).as_deref(), Some(want), "{title}");
+        }
     }
 
     #[test]
@@ -1420,7 +1624,21 @@ mod tests {
 
     #[test]
     fn any_text_is_safe() {
-        for title in ["@", " @ ", "v", ":", "|", " vs. ", "ß v İ: x", "\u{0}"] {
+        for title in [
+            "@",
+            " @ ",
+            "v",
+            ":",
+            "|",
+            " vs. ",
+            "ß v İ: x",
+            "\u{0}",
+            "1 v 2",
+            "@ 1é",
+            "04 v 04 v 04",
+            "é 04 v 1.",
+            ". v .",
+        ] {
             let _ = detect(title, DEC_2026);
         }
         assert_eq!(

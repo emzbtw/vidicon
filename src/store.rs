@@ -546,6 +546,12 @@ const MIGRATIONS: &[&str] = &[
     // 44: the follow picker opens on every `b` while nothing is followed
     // (sports hub ticket 08), so its dismissal of ticket 18 goes.
     "DELETE FROM app_state WHERE key = 'follow_picker';",
+    // 45: a number in a team's name is part of it or passed over, and
+    // ` @ ` before such a name is a fixture (sports hub ticket 27).
+    // [`migrate`] keys the stored titles again. Listed events hold keys
+    // only, so every schedule request is due again; the events stay until
+    // each answers.
+    "DELETE FROM listed_fetch;",
 ];
 
 mod listed;
@@ -769,38 +775,91 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     }
     if version < 32 {
         fill_fixtures(&tx)?;
-    } else if version < 37 {
+    } else if version < 45 {
         rekey_fixtures(&tx)?;
     }
     if version < 35 {
         fill_kickoffs(&tx)?;
     }
-    tx.commit()
+    tx.commit()?;
+    if version < 45 {
+        // The airings matched before have the old keys. After the commit,
+        // as [`match_listed`] has its own transaction; if this fails, the
+        // next guide import or schedule fetch matches them.
+        for id in provider_ids(conn)? {
+            match_listed(conn, &id, crate::import::unix_now())?;
+        }
+    }
+    Ok(())
 }
 
-/// Migrations 35 to 37: keys the stored fixtures by their teams, and
-/// unmarks replays. Holds only the fixtures' keys, as [`fill_fixtures`] does.
+/// Migrations 35 to 37 and 45: keys the stored fixtures by their teams,
+/// unmarks replays, and marks titles whose ` @ ` was read as a time or
+/// whose home team's year (`Coastal 1999 v`) as a replay's.
+/// Scheduled recordings of a match's kick-off take its new key. Holds only the keys
+/// that change, as [`fill_fixtures`] does.
 fn rekey_fixtures(tx: &Connection) -> rusqlite::Result<()> {
+    // Before the programmes lose the keys the recordings have. The nearest
+    // kick-off last, so its key stays.
+    let recordings: Vec<(i64, String, i64)> = tx
+        .prepare(
+            "SELECT r.id, p.title, p.start FROM recording r
+             JOIN programme p ON p.provider_id = r.provider_id
+                 AND p.epg_channel_id = r.guide_id AND p.fixture = r.fixture
+             WHERE r.state IN ('scheduled', 'recording')
+             ORDER BY abs(p.kickoff - r.start) DESC",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, title, start) in recordings {
+        if let Some(f) = crate::fixture::detect(&title, start) {
+            tx.execute(
+                "UPDATE recording SET fixture = ?2 WHERE id = ?1",
+                params![id, f.key],
+            )?;
+        }
+    }
     let mut found = Vec::new();
     let mut rows = tx.prepare(
-        "SELECT provider_id, epg_channel_id, start, title FROM programme
-         WHERE fixture IS NOT NULL",
+        "SELECT provider_id, epg_channel_id, start, title, fixture FROM programme
+         WHERE fixture IS NOT NULL OR title LIKE '%@%' OR title GLOB '*[0-9] [vV]*'",
     )?;
     let mut rows = rows.query([])?;
     while let Some(r) = rows.next()? {
         let start = r.get(2)?;
-        let key = crate::fixture::detect(r.get_ref(3)?.as_str()?, start).map(|f| f.key);
-        found.push((r.get::<_, String>(0)?, r.get::<_, String>(1)?, start, key));
+        let columns = fixture_columns(r.get_ref(3)?.as_str()?, start);
+        if columns.0.as_deref() != r.get::<_, Option<String>>(4)?.as_deref() {
+            found.push((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                start,
+                columns,
+            ));
+        }
     }
+    // A fixture's kick-off stays: an import may have put it at its start
+    // ([`drop_single_slot_kickoffs`]).
     let mut update = tx.prepare(
-        "UPDATE programme SET fixture = ?4,
-             competition = iif(?4 IS NULL, NULL, competition),
-             kickoff = iif(?4 IS NULL, NULL, kickoff),
-             kickoff_from_title = iif(?4 IS NULL, NULL, kickoff_from_title)
+        "UPDATE programme SET fixture = ?4, competition = ?5,
+             kickoff = iif(?4 IS NULL, NULL, coalesce(kickoff, ?6)),
+             kickoff_from_title = iif(?4 IS NULL, NULL, coalesce(kickoff_from_title, ?7))
          WHERE provider_id = ?1 AND epg_channel_id = ?2 AND start = ?3",
     )?;
-    for (provider_id, guide_id, start, key) in found {
-        update.execute(params![provider_id, guide_id, start, key])?;
+    let mut providers = std::collections::BTreeSet::new();
+    for (provider_id, guide_id, start, (key, competition, kickoff, from_title)) in found {
+        update.execute(params![
+            provider_id,
+            guide_id,
+            start,
+            key,
+            competition,
+            kickoff,
+            from_title
+        ])?;
+        providers.insert(provider_id);
+    }
+    for provider_id in providers {
+        drop_single_slot_kickoffs(tx, &provider_id)?;
     }
     Ok(())
 }
@@ -6078,6 +6137,79 @@ mod tests {
             .query_row("SELECT count(*) FROM category_override", [], |r| r.get(0))
             .unwrap();
         assert_eq!(overrides, 1);
+    }
+
+    /// Migration 45 (sports hub ticket 27): titles are keyed again with a
+    /// team's numbers, an ` @ ` read as a time becomes a fixture with its
+    /// kick-off, a match's schedule and matched airing take the new key,
+    /// and every schedule request is due with its events kept.
+    #[test]
+    fn migration_45_keys_team_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        let now = crate::import::unix_now();
+        {
+            let conn = open(&path).unwrap();
+            conn.execute_batch(&format!(
+                "INSERT INTO provider (id, name) VALUES ('p', 'P');
+                 INSERT INTO programme (provider_id, epg_channel_id, start, stop, title,
+                     fixture, competition, kickoff, kickoff_from_title) VALUES
+                     ('p', 'a', {now}, {now} + 60, 'Cup: Harbor 88ers v Juniper',
+                         'cup: harbor 88ers v juniper', 'Cup', {now} + 5, 1),
+                     ('p', 'a', {now} + 60, {now} + 120, 'Juniper @ 88ers', NULL, NULL, NULL, NULL),
+                     ('p', 'a', {now} + 120, {now} + 180, 'Cup Show @ 7pm', NULL, NULL, NULL, NULL),
+                     ('p', 'a', {now} + 180, {now} + 240, 'Coastal 1999 v Summit', NULL, NULL, NULL, NULL);
+                 INSERT INTO recording (provider_id, stream_id, channel, guide_id, start, stop,
+                     padded_start, padded_stop, state, fixture) VALUES
+                     ('p', 1, 'A', 'a', {now} + 5, {now} + 7205, {now}, {now} + 7205, 'scheduled',
+                         'cup: harbor 88ers v juniper');
+                 INSERT INTO listed_event VALUES
+                     ('espn:x', '1', {now}, 'Juniper v 88ers', 'juniper', '', 'http://x/1');
+                 INSERT INTO listed_fetch VALUES ('http://x/1', 'espn:x', {now});
+                 PRAGMA user_version = 44;",
+            ))
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        type Marked = (Option<String>, Option<String>, Option<i64>, Option<bool>);
+        let marked: Vec<Marked> = conn
+            .prepare(
+                "SELECT fixture, competition, kickoff - ?1, kickoff_from_title
+                 FROM programme ORDER BY start",
+            )
+            .unwrap()
+            .query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            marked,
+            [
+                (
+                    Some("harbor 88ers v juniper".into()),
+                    Some("Cup".into()),
+                    Some(5),
+                    Some(true)
+                ),
+                (Some("88ers v juniper".into()), None, Some(60), Some(false)),
+                (None, None, None, None),
+                (
+                    Some("coastal v summit".into()),
+                    None,
+                    Some(180),
+                    Some(false)
+                ),
+            ]
+        );
+        let one = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(one("SELECT count(*) FROM listed_fetch"), 0);
+        assert_eq!(one("SELECT count(*) FROM listed_event"), 1);
+        assert_eq!(
+            one("SELECT count(*) FROM listed_airing WHERE fixture LIKE '%88ers%'"),
+            2
+        );
+        let match_recorded = match_recording(&conn, "p", 1, "harbor 88ers v juniper", now + 5);
+        assert!(match_recorded.unwrap().is_some());
     }
 
     /// Migration 44: the follow picker's dismissal goes, the rest of
