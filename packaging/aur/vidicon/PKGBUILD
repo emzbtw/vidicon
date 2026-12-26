@@ -1,6 +1,6 @@
 # Maintainer: emz <307707176+emzbtw@users.noreply.github.com>
 pkgname=vidicon
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc='A fast, keyboard-driven IPTV player for Linux'
 arch=('x86_64')
@@ -13,7 +13,7 @@ depends=('gcc-libs' 'glibc' 'fontconfig' 'inter-font' 'mpv' 'ffmpeg'
          'libx11' 'libxcursor' 'libxi')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('c01c26b1b2d306664f5ede06c9db031dbd8d04d254a07f3970555be0a2bf6728')
+sha256sums=('42a5d3e70b4f14153096e5af0da2d883abf87a8854c97019b0a8d0d23cfc6d88')
 
 prepare() {
   cd "$pkgname-$pkgver"
