@@ -111,7 +111,7 @@ jobs:
           - { image: 'debian:latest', package: vidicon_amd64.deb }
           - { image: 'ubuntu:22.04', package: vidicon_amd64.deb }
           - { image: 'ubuntu:latest', package: vidicon_amd64.deb }
-          - { image: 'fedora:43', package: vidicon.x86_64.rpm }
+          - { image: 'fedora:44', package: vidicon.x86_64.rpm }
           - { image: 'fedora:latest', package: vidicon.x86_64.rpm }
     steps:
       # The workflow's own commit, not the tag: an older tag may predate the

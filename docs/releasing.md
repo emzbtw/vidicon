@@ -50,9 +50,9 @@ installed. The workflow runs it on the
 oldest supported release of each distribution plus its `latest` image.
 
 - **Oldest releases** are the ones the README's Install section names.
-  At end of life, move both the workflow matrix and the README up: Fedora 43
-  around December 2026 (its repos move to the archive and `dnf` fails),
-  Ubuntu 22.04 in April 2027, Debian 12 around 2028.
+  At end of life, move both the workflow matrix and the README up:
+  Ubuntu 22.04 in April 2027, Fedora 44 in June 2027 (its repos move to
+  the archive and `dnf` fails), Debian 12 around 2028.
 - **Timings:** v0.3.0's and v0.4.0's runs took 9 to 11 min to build and
   about 1 min per install test, `ubuntu:22.04` included. In v0.1.1 that
   one took about 10 min, so a slow 22.04 test is not a hang. The

@@ -136,7 +136,7 @@ It pulls in mpv, ffmpeg and Inter as dependencies. Ubuntu 22.04's Inter is
 
 ### Fedora
 
-On Fedora 43 or newer, install the .rpm:
+On Fedora 44 or newer, install the .rpm:
 
 ```sh
 sudo dnf install https://github.com/emzbtw/vidicon/releases/latest/download/vidicon.x86_64.rpm
